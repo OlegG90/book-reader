@@ -557,20 +557,47 @@ pub(crate) fn open_library_book(
     Ok(())
 }
 
-/// Deletes books from the library, named by their content: each file goes to
-/// the Recycle Bin (a phone deletes it). Their reading positions and bookmarks
-/// stay, so a book picks up where it was if it comes back; the history forgets
-/// them. A history book that lies outside the library only leaves the history.
-/// One file that can't be deleted doesn't stop the others; the error names
-/// each such file.
+/// Deletes books from the library: those of Books by their library key, those
+/// of Continue reading by their history entry (`recent`, by fingerprint). Each
+/// file goes to the Recycle Bin (a phone deletes it). Their reading positions
+/// and bookmarks stay, so a book picks up where it was if it comes back; the
+/// history forgets them. A history book that lies outside the library only
+/// leaves the history. One file that can't be deleted doesn't stop the others;
+/// the error names each such file.
 #[tauri::command(async)]
-pub(crate) fn delete_library_books(app: AppHandle, store: State<Store>, books: State<LibraryBooks>, fingerprints: Vec<String>) -> CmdResult<()> {
+pub(crate) fn delete_library_books(
+    app: AppHandle,
+    store: State<Store>,
+    books: State<LibraryBooks>,
+    keys: Vec<String>,
+    recent: Vec<String>,
+) -> CmdResult<()> {
     let root = library_root(&store)?;
     let mut failed = Vec::new();
     let mut gone = HashSet::new();
-    for fingerprint in fingerprints {
-        if let Some(entry) = books.find_by_fingerprint(&store, &fingerprint) {
-            if let Err(e) = delete_entry(&store, &books, &root, &entry) {
+    for key in keys {
+        match books.entry(&key).and_then(|entry| delete_entry(&store, &books, &root, &entry).map(|()| entry.fingerprint)) {
+            Ok(fingerprint) => {
+                gone.insert(fingerprint);
+            }
+            Err(e) => failed.push(e),
+        }
+    }
+    // A history entry names its file: the library copy at that path, if any.
+    let paths: Vec<(String, Option<PathBuf>)> = store.read(|s| {
+        recent
+            .into_iter()
+            .map(|fingerprint| {
+                let path = s.recent.iter().find(|r| r.fingerprint == fingerprint).map(|r| r.path.clone());
+                (fingerprint, path)
+            })
+            .collect()
+    });
+    let library = if paths.is_empty() { Vec::new() } else { books.snapshot(&store, &root) };
+    for (fingerprint, path) in paths {
+        let entry = library.iter().find(|e| e.fingerprint == fingerprint && path.as_deref() == Some(e.absolute(&root).as_path()));
+        if let Some(entry) = entry {
+            if let Err(e) = delete_entry(&store, &books, &root, entry) {
                 failed.push(e);
                 continue;
             }
@@ -579,7 +606,8 @@ pub(crate) fn delete_library_books(app: AppHandle, store: State<Store>, books: S
     }
     store.update(|s| s.recent.retain(|r| !gone.contains(&r.fingerprint))).map_err(|e| e.to_string())?;
     let _ = app.emit("library-updated", ());
-    if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
+    if failed.is_empty() { Ok(()) } else { Err(failed.join("
+")) }
 }
 
 /// Deletes one library book's file and takes it out of the scan.

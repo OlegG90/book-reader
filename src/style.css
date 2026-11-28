@@ -536,9 +536,15 @@ body.library-mode .reader-only {
   box-shadow: var(--shadow);
 }
 
-/* The selection bar belongs to the library, never over a book */
-body:not(.library-mode) #selection-bar {
+/* The selection bar belongs to the library, never over a book; while it
+   shows, it takes the cloud offer's place, and the list makes room for it */
+body:not(.library-mode) #selection-bar,
+body:has(#selection-bar:not([hidden])) #cloud-offer {
   display: none;
+}
+
+.book-grid.selecting {
+  padding-bottom: 120px;
 }
 
 /* With the bottom bar shown, the bars sit above it */
@@ -1961,9 +1967,9 @@ body.library-mode #topbar {
 }
 
 /* Choosing books for one action: the switch stays lit while it lasts */
-.select-switch[aria-pressed='true'] {
+.layout-switch.select-switch[aria-pressed='true'] {
   color: var(--accent-text);
-  border-color: var(--accent) !important;
+  border-color: var(--accent);
 }
 
 /* A chosen book: framed, with a check on its cover (or at the line's start) */
