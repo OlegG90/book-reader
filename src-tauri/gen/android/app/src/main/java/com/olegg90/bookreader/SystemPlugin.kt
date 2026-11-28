@@ -46,6 +46,11 @@ class ReadingArgs {
 }
 
 @InvokeArg
+class NavigationBarArgs {
+  var shown: Boolean = false
+}
+
+@InvokeArg
 class UriArgs {
   lateinit var uri: String
 }
@@ -70,7 +75,8 @@ class IdsArgs {
  *   working) and opened from there, and the original is remembered so Move
  *   can delete it.
  * - Catalog passwords, encrypted with a key kept in the Android Keystore.
- * - Reading: the screen stays on, the status bar hides, volume keys turn pages.
+ * - Reading: the screen stays on, the system bars hide (the navigation bar
+ *   comes back with the reading menu), volume keys turn pages.
  */
 @TauriPlugin
 class SystemPlugin(private val activity: Activity) : Plugin(activity) {
@@ -88,6 +94,10 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
 
   /** Volume keys turn pages (a setting, and only while a book is open). */
   @Volatile var volumeKeys = false
+
+  /** A book is open; its reading menu is shown (the navigation bar then shows too). */
+  private var reading = false
+  private var menuShown = false
 
   /** A book handed to the app ("Open with", "Share") and not yet opened. */
   @Volatile private var pending: Uri? = null
@@ -279,8 +289,11 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
   // ---- Reading -------------------------------------------------------------------
 
   /**
-   * A book is open (or not): the screen stays on, the status bar hides, and
-   * the volume keys turn pages when `volumeKeys` (the setting) is on.
+   * A book is open (or not): the screen stays on, the status and navigation
+   * bars hide (a swipe from the edge brings them back for a moment), and the
+   * volume keys turn pages when `volumeKeys` (the setting) is on. Asked again
+   * while reading (a setting changed), it keeps the navigation bar as the
+   * reading menu has it.
    */
   @Command
   fun reading(invoke: Invoke) {
@@ -291,11 +304,33 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
       val window = activity.window
       if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-      val bars = WindowCompat.getInsetsController(window, window.decorView)
-      bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-      if (on) bars.hide(WindowInsetsCompat.Type.statusBars()) else bars.show(WindowInsetsCompat.Type.statusBars())
+      // A closed book takes its menu with it: the next one opens without.
+      if (!on) menuShown = false
+      reading = on
+      showBars()
       invoke.resolve(JSObject())
     }
+  }
+
+  /** While reading: the navigation bar shows with the reading menu and hides with it. */
+  @Command
+  fun navigationBar(invoke: Invoke) {
+    val shown = invoke.parseArgs(NavigationBarArgs::class.java).shown
+    activity.runOnUiThread {
+      menuShown = shown
+      showBars()
+      invoke.resolve(JSObject())
+    }
+  }
+
+  /** The system bars as reading has them: none over a book, the navigation bar with its menu, both elsewhere. On the UI thread. */
+  private fun showBars() {
+    val window = activity.window
+    val bars = WindowCompat.getInsetsController(window, window.decorView)
+    bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    if (reading) bars.hide(WindowInsetsCompat.Type.statusBars()) else bars.show(WindowInsetsCompat.Type.statusBars())
+    if (reading && !menuShown) bars.hide(WindowInsetsCompat.Type.navigationBars())
+    else bars.show(WindowInsetsCompat.Type.navigationBars())
   }
 
   // ---- Catalog passwords ---------------------------------------------------------

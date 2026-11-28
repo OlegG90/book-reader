@@ -109,10 +109,15 @@ impl Platform for Android {
         std::fs::remove_file(path).map_err(|e| e.to_string())
     }
 
-    /// A book is open (`on`) or closed: the screen stays on, the status bar
-    /// hides, and the volume keys turn pages if `volume_keys` (the setting) is on.
+    /// A book is open (`on`) or closed: the screen stays on, the system bars
+    /// hide, and the volume keys turn pages if `volume_keys` (the setting) is on.
     fn set_reading(on: bool, volume_keys: bool) -> Result<(), String> {
         call("reading", json!({ "on": on, "volumeKeys": volume_keys }))
+    }
+
+    /// While reading: the navigation bar shows with the reading menu, and hides with it.
+    fn set_navigation_bar(shown: bool) -> Result<(), String> {
+        call("navigationBar", json!({ "shown": shown }))
     }
 
     /// Keeps a catalog's password, encrypted with a key in the Android Keystore.

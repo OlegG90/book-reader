@@ -67,7 +67,7 @@ Inherited from Simple Reader unless noted:
 - Swipe to turn pages (a setting, on by default: **Swipe turns pages** in Settings › Reading; taps turn them either way).
 - **Swipe opens the navigation** (a setting, on by default, in Settings › Reading): on the library screen a swipe to the right opens the navigation drawer and a swipe to the left closes it. It takes a clear sideways move (half again as far as up or down, and quick); a swipe that starts on a field, a slider or anything that scrolls sideways is theirs, and the screen's edges belong to the system's back gesture.
 - Volume keys turn pages while a book is open (a setting, off by default).
-- Full screen with the status bar hidden while reading (a swipe from the top shows it for a moment).
+- Full screen while reading: the status bar and the navigation bar are hidden (a swipe from the edge shows them for a moment). The navigation bar comes back with the reading chrome (a tap in the page's middle) and goes with it; the status bar stays hidden. The bars come and go over the page, so it never reflows.
 - The screen stays on while a book is open.
 - Orientation follows the system; no orientation lock in the first version.
 - One window: a book opens in place of the library, and the library comes back in its place (the desktop keeps a window per book).

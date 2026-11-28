@@ -116,6 +116,7 @@ pub fn run() {
             system_cmds::open_incoming,
             library_cmds::delete_library_books,
             system_cmds::set_reading,
+            system_cmds::set_navigation_bar,
             system_cmds::pick_book,
             library_cmds::library_info,
             library_cmds::set_library,

@@ -29,7 +29,7 @@ import { sidebarResizer } from './sidebar-resize'
 import { createSourcesPanel } from './sources-panel'
 import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type SettingsSection } from './settings-panel'
 import { createRemovedView, type RemovedBook } from './removed-view'
-import { initBackButton, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, pollOauthAnswer, setReading } from './platform'
+import { initBackButton, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, pollOauthAnswer, setNavigationBar, setReading } from './platform'
 import { createReadingView, type AddMode, type Offer } from './reading-view'
 import { createLibraryView, type View } from './library-view'
 import { SYNC_EVERY_MS, SYNC_ON_CLOSE_MS } from './sync-manager'
@@ -712,10 +712,14 @@ function setNavVisible(nav: View, visible: boolean) {
 let hideChromeTimer: number | undefined
 const bottombar = $('bottombar')
 
-/** The reading chrome: the top bar and the bottom bar come and go together. */
+/**
+ * The reading chrome: the top bar and the bottom bar come and go together,
+ * and over a book the phone's navigation bar with them.
+ */
 function setChrome(shown: boolean) {
   clearTimeout(hideChromeTimer)
   hideChromeTimer = undefined
+  if (reading.book && shown !== topbar.classList.contains('shown')) setNavigationBar(shown)
   topbar.classList.toggle('shown', shown)
   bottombar.classList.toggle('shown', shown)
   if (!shown) closeMoreMenu()

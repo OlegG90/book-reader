@@ -13,9 +13,14 @@ export function deleteFileNote(count = 1): string {
   return isAndroid ? 'The files are deleted from the phone.' : 'The files go to the Recycle Bin.'
 }
 
-/** While a book is open: on a phone the screen stays on, the status bar hides, and the volume keys turn pages if the setting is on. Nothing to do on the desktop. */
+/** While a book is open: on a phone the screen stays on, the system bars hide, and the volume keys turn pages if the setting is on. Nothing to do on the desktop. */
 export function setReading(on: boolean, volumeKeys: boolean): void {
   if (isAndroid) void invoke('set_reading', { on, volumeKeys }).catch(console.error)
+}
+
+/** While a book is open on a phone: the navigation bar shows with the reading menu, and hides with it. Nothing to do on the desktop. */
+export function setNavigationBar(shown: boolean): void {
+  if (isAndroid) void invoke('set_navigation_bar', { shown }).catch(console.error)
 }
 
 /** Registers Android's Back button. Listening takes Back over from Android, which would otherwise leave the app on every press. Nothing to do on the desktop, which has no Back button. */

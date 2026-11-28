@@ -134,10 +134,12 @@ input[type='range'] {
   color: var(--muted);
 }
 
-/* The book (reader-core's book-view.css lays out the rest, and the footnote pop-up) */
+/* The book (reader-core's book-view.css lays out the rest, and the footnote
+   pop-up). It reaches the bottom edge: on a phone the navigation bar comes and
+   goes with the reading menu, over the page, so the page never reflows. */
 #stage {
   position: absolute;
-  inset: var(--safe-top) 0 var(--safe-bottom);
+  inset: var(--safe-top) 0 0;
 }
 
 /* What only the other platform does (main.ts marks the page on Android) */
