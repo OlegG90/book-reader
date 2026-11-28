@@ -557,24 +557,70 @@ pub(crate) fn open_library_book(
     Ok(())
 }
 
-/// Deletes a book from the library: the file goes to the Recycle Bin (a phone
-/// deletes it). Its reading position and bookmarks stay, by its content, so
-/// the book picks up where it was if it comes back; the history forgets it.
+/// Deletes books from the library: those of Books by their library key, those
+/// of Continue reading by their history entry (`recent`, by fingerprint). Each
+/// file goes to the Recycle Bin (a phone deletes it). Their reading positions
+/// and bookmarks stay, so a book picks up where it was if it comes back; the
+/// history forgets them. A history book that lies outside the library only
+/// leaves the history. One file that can't be deleted doesn't stop the others;
+/// the error names each such file.
 #[tauri::command(async)]
-pub(crate) fn delete_library_book(app: AppHandle, store: State<Store>, books: State<LibraryBooks>, key: String) -> CmdResult<()> {
-    let entry = books.entry(&key)?;
-    let path = entry.absolute(&library_root(&store)?);
-    // The clouds keep it until it is removed from them too (Removed books);
-    // noted first, so the engine never downloads it back in between.
-    store.update(|s| { s.removed_here.insert(entry.fingerprint.clone()); }).map_err(|e| e.to_string())?;
-    if let Err(e) = Active::delete_book(&path) {
-        let _ = store.update(|s| { s.removed_here.remove(&entry.fingerprint); });
-        return Err(format!("{}: {e}", paths::file_name(&path)));
+pub(crate) fn delete_library_books(
+    app: AppHandle,
+    store: State<Store>,
+    books: State<LibraryBooks>,
+    keys: Vec<String>,
+    recent: Vec<String>,
+) -> CmdResult<()> {
+    let root = library_root(&store)?;
+    let mut failed = Vec::new();
+    let mut entries = Vec::new();
+    for key in keys {
+        match books.entry(&key) {
+            Ok(entry) => entries.push(entry),
+            Err(e) => failed.push(e),
+        }
     }
-    books.forget(&key);
-    store.update(|s| s.recent.retain(|r| r.fingerprint != entry.fingerprint)).map_err(|e| e.to_string())?;
+    // A history book is the library copy at its path, if there is one.
+    let mut gone = HashSet::new();
+    for fingerprint in recent {
+        let entry = store
+            .read(|s| s.recent_path(&fingerprint))
+            .and_then(|path| library::relative(&root, &path))
+            .and_then(|key| books.find(&key))
+            .filter(|entry| entry.fingerprint == fingerprint);
+        match entry {
+            Some(entry) => entries.push(entry),
+            None => {
+                gone.insert(fingerprint);
+            }
+        }
+    }
+    // The clouds keep the books until they are removed from them too (Removed
+    // books); noted first, so the engine never downloads one back in between.
+    store.update(|s| s.removed_here.extend(entries.iter().map(|e| e.fingerprint.clone()))).map_err(|e| e.to_string())?;
+    let mut kept = HashSet::new();
+    for entry in entries {
+        let path = entry.absolute(&root);
+        match Active::delete_book(&path) {
+            Ok(()) => {
+                books.forget(&entry.path);
+                gone.insert(entry.fingerprint);
+            }
+            Err(e) => {
+                failed.push(format!("{}: {e}", paths::file_name(&path)));
+                kept.insert(entry.fingerprint);
+            }
+        }
+    }
+    store
+        .update(|s| {
+            s.removed_here.retain(|f| !kept.contains(f));
+            s.recent.retain(|r| !gone.contains(&r.fingerprint));
+        })
+        .map_err(|e| e.to_string())?;
     let _ = app.emit("library-updated", ());
-    Ok(())
+    if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
 }
 
 #[derive(Serialize, Default)]

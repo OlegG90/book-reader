@@ -92,6 +92,7 @@ const reading = createReadingView({
   closePanels,
   setTitle: title => void appWindow.setTitle(title).catch(console.error),
   embedSettings: embed => library.embedSettings(embed),
+  endSelection: () => library.endSelection(),
   setChrome: shown => setChrome(shown),
 })
 
@@ -482,6 +483,8 @@ function showView(to: View) {
   const was = view
   const wasSettings = !!was?.startsWith('settings:')
   view = to
+  // Books chosen on one page aren't carried to another.
+  if (to !== was) library.endSelection()
   if (!to.startsWith('settings:')) lastPage = to
   const settingsView = to.startsWith('settings:')
   $('setup').hidden = library.isReady() || settingsView

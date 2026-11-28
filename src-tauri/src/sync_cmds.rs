@@ -17,7 +17,7 @@ use crate::CmdResult;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use tauri::{Manager, State, Window};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
 
 mod engine;
 pub(crate) use engine::{start as start_engine, SyncEngine};
@@ -599,18 +599,72 @@ pub(crate) fn sync_queue_position(
     cfi: String,
     fraction: f64,
 ) -> CmdResult<()> {
-    let ids: Vec<&str> = transports().into_iter().filter(|t| enabled(&store, *t)).map(|t| t.id()).collect();
-    queue_jobs(
-        &store,
-        &engine,
-        ids.into_iter().map(|id| Job::Position {
-            transport: id.into(),
-            fingerprint: fingerprint.clone(),
-            document: document.clone(),
-            cfi: cfi.clone(),
-            fraction,
-        }),
-    )
+    let ids = enabled_ids(&store);
+    queue_jobs(&store, &engine, position_jobs(&ids, &fingerprint, Some(&document), &cfi, fraction))
+}
+
+/// The ids of the transports whose modules are on.
+fn enabled_ids(store: &Store) -> Vec<&'static str> {
+    transports().into_iter().filter(|t| enabled(store, *t)).map(|t| t.id()).collect()
+}
+
+/// A book's position as a job for each of the transports `ids`. KOSync knows
+/// a book by its document id, so without one it is left out.
+fn position_jobs<'a>(
+    ids: &'a [&'static str],
+    fingerprint: &'a str,
+    document: Option<&'a str>,
+    cfi: &'a str,
+    fraction: f64,
+) -> impl Iterator<Item = Job> + 'a {
+    ids.iter().filter(move |id| document.is_some() || **id != KOSYNC.id()).map(move |id| Job::Position {
+        transport: (*id).into(),
+        fingerprint: fingerprint.into(),
+        document: document.unwrap_or_default().into(),
+        cfi: cfi.into(),
+        fraction,
+    })
+}
+
+/// Marks books as read to the end: each one's position becomes 100% (its place
+/// in the text, if it had one, stays), the history forgets them, and the new
+/// positions go to every sync transport like a page turned in the book. KOSync
+/// knows a book by its file, so a book whose file is gone reaches the clouds only.
+#[tauri::command(async)]
+pub(crate) fn mark_finished(
+    app: AppHandle,
+    store: State<Store>,
+    engine: State<SyncEngine>,
+    books: State<LibraryBooks>,
+    fingerprints: Vec<String>,
+) -> CmdResult<()> {
+    let time = now_ms();
+    let marked: HashSet<&String> = fingerprints.iter().collect();
+    // Each book's place in the text, and its file as the history knows it.
+    let mut finished = Vec::new();
+    store
+        .update(|s| {
+            for fingerprint in &fingerprints {
+                let cfi = s.positions.get(fingerprint).map(|p| p.cfi.clone()).unwrap_or_default();
+                s.positions.insert(fingerprint.clone(), Position { cfi: cfi.clone(), fraction: 1.0, time, by: None });
+                finished.push((fingerprint, cfi, s.recent_path(fingerprint)));
+            }
+            s.recent.retain(|r| !marked.contains(&r.fingerprint));
+        })
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("library-updated", ());
+    let ids = enabled_ids(&store);
+    let kosync = ids.contains(&KOSYNC.id());
+    let root = library_root(&store).ok();
+    let mut jobs = Vec::new();
+    for (fingerprint, cfi, recent) in finished {
+        // The KOSync id hashes the file (the history's, else the library's
+        // copy): read only when KOSync takes part.
+        let file = || recent.or_else(|| Some(books.find_by_fingerprint(&store, fingerprint)?.absolute(root.as_ref()?)));
+        let document = if kosync { file().and_then(|path| kosync::document_id(&path).ok()) } else { None };
+        jobs.extend(position_jobs(&ids, fingerprint, document.as_deref(), &cfi, 1.0));
+    }
+    queue_jobs(&store, &engine, jobs)
 }
 
 /// Removes books from every cloud, for every device: they leave the other

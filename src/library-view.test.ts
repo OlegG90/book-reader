@@ -5,7 +5,9 @@ import type { Settings } from './settings'
 
 function setup(view: View | null, catalogsBack = false, seriesBack = false, hasBook = false) {
   // As on the library screen, where the settings sit in the content.
-  document.body.innerHTML = '<div id="settings" class="embedded"></div><div id="cloud-offer" hidden><span id="cloud-offer-text"></span><span id="cloud-offer-buttons"><button id="cloud-download">Download</button><button id="cloud-later">Not now</button></span></div><section id="book-details" hidden><h2 id="book-details-title"></h2><dl id="book-details-rows"></dl><p id="book-details-annotation"></p><p class="book-details-actions"><button id="book-details-close">Close</button></p></section>'
+  document.body.innerHTML = '<div id="settings" class="embedded"></div><div id="cloud-offer" hidden><span id="cloud-offer-text"></span><span id="cloud-offer-buttons"><button id="cloud-download">Download</button><button id="cloud-later">Not now</button></span></div><section id="book-details" hidden><h2 id="book-details-title"></h2><dl id="book-details-rows"></dl><p id="book-details-annotation"></p><p class="book-details-actions"><button id="book-details-close">Close</button></p></section>' +
+    '<button id="library-select"></button><button id="recent-select"></button><ul id="library-books"></ul><ol id="recent"></ol>' +
+    '<div id="selection-bar" hidden><span id="selection-count"></span><button id="selection-finished"></button><button id="selection-delete"></button><button id="selection-more"></button><button id="selection-all"></button><button id="selection-cancel"></button></div>'
   const shown: View[] = []
   const deps: LibraryDeps = {
     getSettings: () => ({}) as Settings,
@@ -55,6 +57,37 @@ describe('stepBack', () => {
     const { library, shown } = setup('settings:reading')
     expect(library.stepBack()).toBe(true)
     expect(shown).toEqual(['books'])
+  })
+})
+
+describe('selection', () => {
+  it('starts from the Select switch, and Esc / Back end it first', () => {
+    const { library, shown } = setup('recent')
+    const bar = document.getElementById('selection-bar')!
+    document.getElementById('recent-select')!.click()
+    expect(bar.hidden).toBe(false)
+    expect(document.getElementById('recent-select')!.getAttribute('aria-pressed')).toBe('true')
+    expect(document.getElementById('selection-count')!.textContent).toBe('Choose books')
+    expect((document.getElementById('selection-delete') as HTMLButtonElement).disabled).toBe(true)
+    expect(library.stepBack()).toBe(true)
+    expect(bar.hidden).toBe(true)
+    expect(library.stepBack()).toBe(false)
+    expect(shown).toEqual([])
+  })
+
+  it('chooses the cards with a click while it lasts', () => {
+    const { library } = setup('books')
+    const book = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, disabled: false }
+    const card = library.bookCard(book, 'books')
+    document.getElementById('library-books')!.append(card)
+    document.getElementById('library-select')!.click()
+    card.querySelector('button')!.click()
+    expect(card.classList.contains('selected')).toBe(true)
+    expect(document.getElementById('selection-count')!.textContent).toBe('1 selected')
+    expect(document.getElementById('selection-more')!.hidden).toBe(false)
+    // Unchoosing the last book ends the choosing.
+    card.querySelector('button')!.click()
+    expect(document.getElementById('selection-bar')!.hidden).toBe(true)
   })
 })
 

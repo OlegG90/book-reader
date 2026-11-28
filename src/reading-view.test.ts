@@ -48,6 +48,7 @@ function setup() {
     hideOffer: vi.fn(),
     setTitle: vi.fn(),
     embedSettings: vi.fn(),
+    endSelection: vi.fn(),
     setChrome: vi.fn(),
   })
   return { reading, library }

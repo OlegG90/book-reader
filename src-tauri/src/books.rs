@@ -176,9 +176,7 @@ pub(crate) fn recent_books(store: State<Store>, library: State<LibraryBooks>) ->
 /// frontend still never supplies a path.
 #[tauri::command(async)]
 pub(crate) fn open_recent(window: Window, store: State<Store>, key: String) -> CmdResult<()> {
-    let path = store
-        .read(|s| s.recent.iter().find(|r| r.fingerprint == key).map(|r| r.path.clone()))
-        .ok_or("That book is no longer in the recent list")?;
+    let path = store.read(|s| s.recent_path(&key)).ok_or("That book is no longer in the recent list")?;
     if let Some(reader) = formats::of(&path) {
         store.read(|s| formats::check(s, reader))?;
     }

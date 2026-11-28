@@ -48,6 +48,8 @@ export interface ReadingDeps {
   hideOffer(): void
   setTitle(title: string): void
   embedSettings(embed: boolean): void
+  /** A book shows: no books stay chosen in the library. */
+  endSelection(): void
   setChrome(shown: boolean): void
 }
 
@@ -223,6 +225,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     $('toc-tree').replaceChildren()
     $('start').hidden = true
     document.body.classList.remove('library-mode')
+    deps.endSelection()
     deps.embedSettings(false)
     $('error').hidden = true
     $('progress').hidden = true

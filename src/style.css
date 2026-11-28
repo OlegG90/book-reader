@@ -515,7 +515,8 @@ body.library-mode .reader-only {
 /* "Add to library" bar for books opened from outside the library */
 #offer,
 #sync-bar,
-#cloud-offer {
+#cloud-offer,
+#selection-bar {
   position: fixed;
   left: 50%;
   bottom: calc(24px + var(--safe-bottom));
@@ -535,6 +536,16 @@ body.library-mode .reader-only {
   box-shadow: var(--shadow);
 }
 
+/* While the selection bar shows, it takes the cloud offer's place, and the
+   list makes room for it */
+body:has(#selection-bar:not([hidden])) #cloud-offer {
+  display: none;
+}
+
+.book-grid.selecting {
+  padding-bottom: 120px;
+}
+
 /* With the bottom bar shown, the bars sit above it */
 body:has(#bottombar.shown) :is(#offer, #sync-bar, #cloud-offer) {
   bottom: calc(var(--bottombar-height) + 20px + var(--safe-bottom));
@@ -547,7 +558,8 @@ body:has(#bottombar.shown) :is(#offer, #sync-bar, #cloud-offer) {
 
 #offer-buttons,
 #cloud-offer-buttons,
-#sync-bar .bar-buttons {
+#sync-bar .bar-buttons,
+#selection-bar .bar-buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -1949,6 +1961,65 @@ body.library-mode #topbar {
   border: 1px solid var(--line);
 }
 
+.page-head .layout-switch + .layout-switch {
+  margin-inline-start: 0;
+}
+
+/* Choosing books for one action: the switch stays lit while it lasts */
+.layout-switch.select-switch[aria-pressed='true'] {
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+/* A chosen book: framed, with a check on its cover (or at the line's start) */
+.book-grid li.selected button {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.book-grid .pick {
+  display: none;
+}
+
+.book-grid.selecting .pick {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  color: transparent;
+  background: var(--panel);
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.book-grid.selecting li.selected .pick {
+  color: var(--bg);
+  background: var(--accent);
+}
+
+.book-grid .pick .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.book-grid.selecting li {
+  position: relative;
+}
+
+.book-grid.list.selecting button {
+  padding-inline-end: 40px;
+}
+
+.book-grid.list.selecting .pick {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
 /* Phone: the search and Add book on one line, the buttons under it; the sort
    shows only its icon (its menu names the choice), so they always fit. */
 .android .library-bar input {
@@ -2046,8 +2117,9 @@ body.library-mode #topbar {
   font-size: 13px;
 }
 
-/* The offer bar: the "more" button */
-#offer .icon-button {
+/* The offer and selection bars: the "more" button */
+#offer .icon-button,
+#selection-bar .icon-button {
   padding: 5px 8px;
 }
 
