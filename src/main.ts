@@ -92,6 +92,7 @@ const reading = createReadingView({
   closePanels,
   setTitle: title => void appWindow.setTitle(title).catch(console.error),
   embedSettings: embed => library.embedSettings(embed),
+  endSelection: () => library.endSelection(),
   setChrome: shown => setChrome(shown),
 })
 

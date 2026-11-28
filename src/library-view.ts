@@ -189,9 +189,8 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
   /** The library window without a book: the settings sit in its content, not over it. */
   const isSettingsEmbedded = () => $('settings').classList.contains('embedded')
 
-  /** Puts the settings in the library's content (`true`) or back over the window (a book shows: no books stay chosen). */
+  /** Puts the settings in the library's content (`true`) or back over the window. */
   function embedSettings(embed: boolean) {
-    if (!embed) endSelection()
     if (embed === isSettingsEmbedded()) return
     const settingsEl = $('settings')
     settingsEl.classList.toggle('embedded', embed)
@@ -570,9 +569,9 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     ]
   }
 
-  /** The keys of the books a page shows, in its order. */
+  /** The keys of the books a page shows, in its order (the cards are drawn in it). */
   function shownKeys(page: SelectPage): string[] {
-    return [...$(SELECT_PAGES[page].list).children].map(item => (item as HTMLElement).dataset.key ?? '')
+    return [...cards[page].keys()]
   }
 
   /**

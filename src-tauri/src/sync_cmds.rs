@@ -599,18 +599,31 @@ pub(crate) fn sync_queue_position(
     cfi: String,
     fraction: f64,
 ) -> CmdResult<()> {
-    let ids: Vec<&str> = transports().into_iter().filter(|t| enabled(&store, *t)).map(|t| t.id()).collect();
-    queue_jobs(
-        &store,
-        &engine,
-        ids.into_iter().map(|id| Job::Position {
-            transport: id.into(),
-            fingerprint: fingerprint.clone(),
-            document: document.clone(),
-            cfi: cfi.clone(),
-            fraction,
-        }),
-    )
+    let ids = enabled_ids(&store);
+    queue_jobs(&store, &engine, position_jobs(&ids, &fingerprint, Some(&document), &cfi, fraction))
+}
+
+/// The ids of the transports whose modules are on.
+fn enabled_ids(store: &Store) -> Vec<&'static str> {
+    transports().into_iter().filter(|t| enabled(store, *t)).map(|t| t.id()).collect()
+}
+
+/// A book's position as a job for each of the transports `ids`. KOSync knows
+/// a book by its document id, so without one it is left out.
+fn position_jobs<'a>(
+    ids: &'a [&'static str],
+    fingerprint: &'a str,
+    document: Option<&'a str>,
+    cfi: &'a str,
+    fraction: f64,
+) -> impl Iterator<Item = Job> + 'a {
+    ids.iter().filter(move |id| document.is_some() || **id != KOSYNC.id()).map(move |id| Job::Position {
+        transport: (*id).into(),
+        fingerprint: fingerprint.into(),
+        document: document.unwrap_or_default().into(),
+        cfi: cfi.into(),
+        fraction,
+    })
 }
 
 /// Marks books as read to the end: each one's position becomes 100% (its place
@@ -626,42 +639,31 @@ pub(crate) fn mark_finished(
     fingerprints: Vec<String>,
 ) -> CmdResult<()> {
     let time = now_ms();
+    let marked: HashSet<&String> = fingerprints.iter().collect();
     // Each book's place in the text, and its file as the history knows it.
-    let mut finished: Vec<(String, String, Option<PathBuf>)> = Vec::new();
+    let mut finished = Vec::new();
     store
         .update(|s| {
             for fingerprint in &fingerprints {
                 let cfi = s.positions.get(fingerprint).map(|p| p.cfi.clone()).unwrap_or_default();
                 s.positions.insert(fingerprint.clone(), Position { cfi: cfi.clone(), fraction: 1.0, time, by: None });
-                let recent = s.recent.iter().find(|r| &r.fingerprint == fingerprint).map(|r| r.path.clone());
-                finished.push((fingerprint.clone(), cfi, recent));
+                finished.push((fingerprint, cfi, s.recent_path(fingerprint)));
             }
-            s.recent.retain(|r| !fingerprints.contains(&r.fingerprint));
+            s.recent.retain(|r| !marked.contains(&r.fingerprint));
         })
         .map_err(|e| e.to_string())?;
     let _ = app.emit("library-updated", ());
-    let ids: Vec<&str> = transports().into_iter().filter(|t| enabled(&store, *t)).map(|t| t.id()).collect();
-    // The KOSync id hashes the file (the library's copy, else the history's):
-    // read only when KOSync takes part.
-    let documents: HashMap<&str, String> = if ids.contains(&KOSYNC.id()) {
-        let root = library_root(&store).ok();
-        finished
-            .iter()
-            .filter_map(|(fingerprint, _, recent)| {
-                let library = books.find_by_fingerprint(&store, fingerprint).zip(root.as_ref()).map(|(entry, root)| entry.absolute(root));
-                let path = library.or_else(|| recent.clone())?;
-                Some((fingerprint.as_str(), kosync::document_id(&path).ok()?))
-            })
-            .collect()
-    } else {
-        HashMap::new()
-    };
-    let jobs = ids.iter().flat_map(|id| {
-        finished.iter().filter_map(|(fingerprint, cfi, _)| {
-            let document = if *id == KOSYNC.id() { documents.get(fingerprint.as_str())?.clone() } else { String::new() };
-            Some(Job::Position { transport: (*id).into(), fingerprint: fingerprint.clone(), document, cfi: cfi.clone(), fraction: 1.0 })
-        })
-    });
+    let ids = enabled_ids(&store);
+    let kosync = ids.contains(&KOSYNC.id());
+    let root = library_root(&store).ok();
+    let mut jobs = Vec::new();
+    for (fingerprint, cfi, recent) in finished {
+        // The KOSync id hashes the file (the history's, else the library's
+        // copy): read only when KOSync takes part.
+        let file = || recent.or_else(|| Some(books.find_by_fingerprint(&store, fingerprint)?.absolute(root.as_ref()?)));
+        let document = if kosync { file().and_then(|path| kosync::document_id(&path).ok()) } else { None };
+        jobs.extend(position_jobs(&ids, fingerprint, document.as_deref(), &cfi, 1.0));
+    }
     queue_jobs(&store, &engine, jobs)
 }
 

@@ -120,6 +120,11 @@ impl State {
         self.recent.insert(0, book);
         self.recent.truncate(RECENT_LIMIT);
     }
+
+    /// The file the history knows for a book, by fingerprint.
+    pub fn recent_path(&self, fingerprint: &str) -> Option<PathBuf> {
+        self.recent.iter().find(|r| r.fingerprint == fingerprint).map(|r| r.path.clone())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

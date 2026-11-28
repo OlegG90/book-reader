@@ -12,9 +12,8 @@ export class Selection<Page extends string> {
 
   /** Starts choosing on `page`, anew, with `key` chosen if given. */
   start(page: Page, key?: string) {
+    this.clear()
     this.page = page
-    this.keys.clear()
-    this.anchor = null
     if (key != null) this.toggle(key)
   }
 

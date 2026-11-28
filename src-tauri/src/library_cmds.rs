@@ -574,54 +574,53 @@ pub(crate) fn delete_library_books(
 ) -> CmdResult<()> {
     let root = library_root(&store)?;
     let mut failed = Vec::new();
-    let mut gone = HashSet::new();
+    let mut entries = Vec::new();
     for key in keys {
-        match books.entry(&key).and_then(|entry| delete_entry(&store, &books, &root, &entry).map(|()| entry.fingerprint)) {
-            Ok(fingerprint) => {
-                gone.insert(fingerprint);
-            }
+        match books.entry(&key) {
+            Ok(entry) => entries.push(entry),
             Err(e) => failed.push(e),
         }
     }
-    // A history entry names its file: the library copy at that path, if any.
-    let paths: Vec<(String, Option<PathBuf>)> = store.read(|s| {
-        recent
-            .into_iter()
-            .map(|fingerprint| {
-                let path = s.recent.iter().find(|r| r.fingerprint == fingerprint).map(|r| r.path.clone());
-                (fingerprint, path)
-            })
-            .collect()
-    });
-    let library = if paths.is_empty() { Vec::new() } else { books.snapshot(&store, &root) };
-    for (fingerprint, path) in paths {
-        let entry = library.iter().find(|e| e.fingerprint == fingerprint && path.as_deref() == Some(e.absolute(&root).as_path()));
-        if let Some(entry) = entry {
-            if let Err(e) = delete_entry(&store, &books, &root, entry) {
-                failed.push(e);
-                continue;
+    // A history book is the library copy at its path, if there is one.
+    let mut gone = HashSet::new();
+    for fingerprint in recent {
+        let entry = store
+            .read(|s| s.recent_path(&fingerprint))
+            .and_then(|path| library::relative(&root, &path))
+            .and_then(|key| books.find(&key))
+            .filter(|entry| entry.fingerprint == fingerprint);
+        match entry {
+            Some(entry) => entries.push(entry),
+            None => {
+                gone.insert(fingerprint);
             }
         }
-        gone.insert(fingerprint);
     }
-    store.update(|s| s.recent.retain(|r| !gone.contains(&r.fingerprint))).map_err(|e| e.to_string())?;
+    // The clouds keep the books until they are removed from them too (Removed
+    // books); noted first, so the engine never downloads one back in between.
+    store.update(|s| s.removed_here.extend(entries.iter().map(|e| e.fingerprint.clone()))).map_err(|e| e.to_string())?;
+    let mut kept = HashSet::new();
+    for entry in entries {
+        let path = entry.absolute(&root);
+        match Active::delete_book(&path) {
+            Ok(()) => {
+                books.forget(&entry.path);
+                gone.insert(entry.fingerprint);
+            }
+            Err(e) => {
+                failed.push(format!("{}: {e}", paths::file_name(&path)));
+                kept.insert(entry.fingerprint);
+            }
+        }
+    }
+    store
+        .update(|s| {
+            s.removed_here.retain(|f| !kept.contains(f));
+            s.recent.retain(|r| !gone.contains(&r.fingerprint));
+        })
+        .map_err(|e| e.to_string())?;
     let _ = app.emit("library-updated", ());
-    if failed.is_empty() { Ok(()) } else { Err(failed.join("
-")) }
-}
-
-/// Deletes one library book's file and takes it out of the scan.
-fn delete_entry(store: &Store, books: &LibraryBooks, root: &Path, entry: &library::Entry) -> CmdResult<()> {
-    let path = entry.absolute(root);
-    // The clouds keep it until it is removed from them too (Removed books);
-    // noted first, so the engine never downloads it back in between.
-    store.update(|s| { s.removed_here.insert(entry.fingerprint.clone()); }).map_err(|e| e.to_string())?;
-    if let Err(e) = Active::delete_book(&path) {
-        let _ = store.update(|s| { s.removed_here.remove(&entry.fingerprint); });
-        return Err(format!("{}: {e}", paths::file_name(&path)));
-    }
-    books.forget(&entry.path);
-    Ok(())
+    if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
 }
 
 #[derive(Serialize, Default)]

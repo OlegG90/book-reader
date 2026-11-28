@@ -536,9 +536,8 @@ body.library-mode .reader-only {
   box-shadow: var(--shadow);
 }
 
-/* The selection bar belongs to the library, never over a book; while it
-   shows, it takes the cloud offer's place, and the list makes room for it */
-body:not(.library-mode) #selection-bar,
+/* While the selection bar shows, it takes the cloud offer's place, and the
+   list makes room for it */
 body:has(#selection-bar:not([hidden])) #cloud-offer {
   display: none;
 }

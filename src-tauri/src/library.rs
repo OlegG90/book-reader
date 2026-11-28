@@ -203,8 +203,8 @@ fn find_books(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     Ok(())
 }
 
-/// `path` relative to `root`, with `/` separators.
-fn relative(root: &Path, path: &Path) -> Option<String> {
+/// `path` relative to `root`, with `/` separators (a library key, for a path inside it).
+pub(crate) fn relative(root: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(root).ok()?;
     let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     Some(parts.join("/"))
