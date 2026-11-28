@@ -8,8 +8,9 @@ export const isAndroid = /Android/.test(navigator.userAgent)
 document.documentElement.classList.toggle('android', isAndroid)
 
 /** What the delete-book confirmation says about the file. */
-export function deleteFileNote(): string {
-  return isAndroid ? 'The file is deleted from the phone.' : 'The file goes to the Recycle Bin.'
+export function deleteFileNote(count = 1): string {
+  if (count === 1) return isAndroid ? 'The file is deleted from the phone.' : 'The file goes to the Recycle Bin.'
+  return isAndroid ? 'The files are deleted from the phone.' : 'The files go to the Recycle Bin.'
 }
 
 /** While a book is open: on a phone the screen stays on, the status bar hides, and the volume keys turn pages if the setting is on. Nothing to do on the desktop. */

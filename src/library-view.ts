@@ -15,6 +15,7 @@ import {
   type Status,
 } from './library'
 import { deleteFileNote, isAndroid } from './platform'
+import { Selection } from './selection'
 import type { Settings } from './settings'
 import type { SettingsSection } from './settings-panel'
 import { $ } from './dom'
@@ -108,7 +109,8 @@ export interface LibraryView {
   refreshRecent(quiet?: boolean): Promise<void>
   render(): void
   chooseLibrary(pick: boolean): Promise<void>
-  bookCard(book: LibraryBook): HTMLElement
+  /** A book's card; on Books or Continue reading (`page`) it can be chosen. */
+  bookCard(book: LibraryBook, page?: SelectPage): HTMLElement
   coverWithProgress(title: string, coverKey: string | null, fraction: number | null): HTMLElement
   loadLibraryInfo(): Promise<LibraryInfo>
   homeView(): View
@@ -121,6 +123,8 @@ export interface LibraryView {
   isSettingsEmbedded(): boolean
   /** Puts the settings in the library's content (`true`) or back over the window. */
   embedSettings(embed: boolean): void
+  /** Stops choosing books (another page shows, or a book opens). */
+  endSelection(): void
 }
 
 /** Where a library book is in the clouds: every cloud holds it, its upload
@@ -134,6 +138,21 @@ const CLOUD_MARKS: Record<CloudPlace, { icon: string; label: string }> = {
 }
 
 /** A small cloud mark for a book's card; nothing without a state. */
+/** The pages whose books can be chosen for one action. */
+type SelectPage = 'books' | 'recent'
+
+/** Each such page's list and its Select switch. */
+const SELECT_PAGES: Record<SelectPage, { list: string; button: string }> = {
+  books: { list: 'library-books', button: 'library-select' },
+  recent: { list: 'recent', button: 'recent-select' },
+}
+
+/** What a chosen card brings to the selection bar: its title (for a one-book question) and its menu. */
+interface Card {
+  title: string
+  menu(): MenuItem[]
+}
+
 export function cloudMark(place: CloudPlace | undefined): HTMLElement | string {
   if (!place) return ''
   const mark = icon(CLOUD_MARKS[place].icon)
@@ -158,6 +177,10 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
   let shownRecent = ''
   /** The reading history isn't empty (the desktop then opens on it). */
   let hasRecent = false
+  /** The books chosen for one action, by fingerprint. */
+  const selection = new Selection<SelectPage>()
+  /** The cards each page shows, by fingerprint, for the selection bar. */
+  const cards: Record<SelectPage, Map<string, Card>> = { books: new Map(), recent: new Map() }
 
   /** The library window without a book: the settings sit in its content, not over it. */
   const isSettingsEmbedded = () => $('settings').classList.contains('embedded')
@@ -181,6 +204,10 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
    */
   function stepBack(): boolean {
     if (deps.hasBook() || !isSettingsEmbedded()) return false
+    if (selection.page) {
+      endSelection()
+      return true
+    }
     const view = deps.getView()
     if (view === 'catalogs' && deps.backInCatalogs()) return true
     if (view === 'series' && deps.backInSeries()) return true
@@ -233,7 +260,9 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     const found = JSON.stringify(books)
     if (quiet && found === shownRecent) return
     shownRecent = found
+    cards.recent = new Map()
     $('recent').replaceChildren(...books.slice(0, deps.getSettings().historyLength).map(recentItem))
+    showSelection()
     $('recent-title').hidden = !books.length
     $('recent-empty').hidden = books.length > 0
     hasRecent = books.length > 0
@@ -441,7 +470,9 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     } else {
       showLibraryMessage(shown.length ? '' : 'No books match.')
     }
-    $('library-books').replaceChildren(...shown.map(bookCard))
+    cards.books = new Map()
+    $('library-books').replaceChildren(...shown.map(book => bookCard(book, 'books')))
+    showSelection()
     if (deps.getView() === 'series') deps.seriesShown()
   }
 
@@ -454,8 +485,12 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     return line
   }
 
-  /** One book in the grid: its cover and progress, a click to open (or choose where to start), and its menu. */
-  function bookCard(book: LibraryBook) {
+  /**
+   * One book in the grid: its cover and progress, a click to open (or choose
+   * where to start), and its menu. On a page whose books can be chosen
+   * (`page`), a long press or Ctrl / Shift and a click choose it instead.
+   */
+  function bookCard(book: LibraryBook, page?: SelectPage) {
     const status = statusOf(book)
     const progress =
       status === 'finished' ? 'Finished' : status === 'reading' ? percent(book.fraction ?? 0) : 'New'
@@ -471,13 +506,22 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
             { label: 'Start from the beginning', action: () => open(true) },
             details,
           ]
-    const withDelete = [...choices.filter(c => c !== details), details, { label: 'Delete from library…', danger: true, action: () => void deleteBook(book) }]
+    const withDelete = [
+      ...choices.filter(c => c !== details),
+      details,
+      ...bulkChoices(page, book.fingerprint, book.title, status !== 'finished'),
+    ]
+    if (page) cards[page].set(book.fingerprint, { title: book.title, menu: () => withDelete })
     const button = el(
       'button',
       {
         className: book.disabled ? 'off' : '',
         title: [book.title, book.authors.join(', '), seriesLabel(book)].filter(Boolean).join('\n'),
-        onclick: (e: MouseEvent) => (status === 'new' ? open() : showMenu(menuPlace(e, button), choices)),
+        onclick: (e: MouseEvent) => {
+          if (page && choose(e, page, book.fingerprint)) return
+          if (status === 'new') open()
+          else showMenu(menuPlace(e, button), choices)
+        },
         oncontextmenu: (e: MouseEvent) => {
           e.preventDefault()
           showMenu({ x: e.clientX, y: e.clientY }, withDelete)
@@ -494,9 +538,153 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
         [book.format, book.disabled ? 'turned off' : progress].filter(Boolean).join(' · '),
       ),
     )
-    onLongPress(button, at => showMenu(at, withDelete))
-    return el('li', {}, button)
+    onLongPress(button, at => (page ? chooseByPress(page, book.fingerprint) : showMenu(at, withDelete)))
+    return cardItem(button, book.fingerprint)
   }
+
+  /** A card's place in its list, with the check that shows while books are chosen. */
+  function cardItem(button: HTMLElement, fingerprint: string) {
+    const pick = el('span', { className: 'pick' }, icon('check'))
+    const item = el('li', {}, button, pick)
+    item.dataset.key = fingerprint
+    return item
+  }
+
+  /**
+   * The menu's choices for one book that also work on many: Mark as finished
+   * (unless it is finished), Select (on a page whose books can be chosen), and
+   * Delete from library.
+   */
+  function bulkChoices(page: SelectPage | undefined, fingerprint: string, title: string, unfinished: boolean): MenuItem[] {
+    return [
+      ...(unfinished ? [{ label: 'Mark as finished', action: () => void markFinished([fingerprint]) }] : []),
+      ...(page ? [{ label: 'Select', action: () => startSelection(page, fingerprint) }] : []),
+      { label: 'Delete from library…', danger: true, action: () => void deleteBooks([fingerprint], title, page === 'recent') },
+    ]
+  }
+
+  /** The fingerprints of the books a page shows, in its order. */
+  function shownKeys(page: SelectPage): string[] {
+    return [...$(SELECT_PAGES[page].list).children].map(item => (item as HTMLElement).dataset.key ?? '')
+  }
+
+  /**
+   * A click on a card while books are being chosen on its page, or with Ctrl /
+   * Shift (the desktop's way to start): chooses or unchooses the book (Shift
+   * takes in the books since the last one), and is true. Else false: the card
+   * acts as usual.
+   */
+  function choose(e: MouseEvent, page: SelectPage, fingerprint: string): boolean {
+    const adding = e.ctrlKey || e.metaKey || e.shiftKey
+    if (selection.page !== page && !adding) return false
+    if (selection.page !== page) selection.start(page)
+    if (e.shiftKey) selection.extend(shownKeys(page), fingerprint)
+    else selection.toggle(fingerprint)
+    // Unchoosing the last book ends the choosing.
+    if (!selection.keys.size) selection.clear()
+    showSelection()
+    return true
+  }
+
+  /** A long press: starts choosing with this book, or (while choosing) toggles it. */
+  function chooseByPress(page: SelectPage, fingerprint: string) {
+    if (selection.page === page) selection.toggle(fingerprint)
+    else selection.start(page, fingerprint)
+    if (!selection.keys.size) selection.clear()
+    showSelection()
+  }
+
+  /** Starts choosing on a page, with one book chosen if given. */
+  function startSelection(page: SelectPage, fingerprint?: string) {
+    selection.start(page, fingerprint)
+    showSelection()
+  }
+
+  /** Stops choosing books. */
+  function endSelection() {
+    if (!selection.page) return
+    selection.clear()
+    showSelection()
+  }
+
+  /**
+   * Shows what is chosen: the checks on the cards, the lit Select switch, and
+   * the bar with the count and the actions (More, for one book, opens its menu).
+   * Books the page no longer shows drop out first.
+   */
+  function showSelection() {
+    const page = selection.page
+    if (page) selection.keep(shownKeys(page))
+    for (const [p, { list, button }] of Object.entries(SELECT_PAGES)) {
+      const on = p === page
+      const grid = $(list)
+      grid.classList.toggle('selecting', on)
+      for (const item of grid.children) {
+        item.classList.toggle('selected', on && selection.keys.has((item as HTMLElement).dataset.key ?? ''))
+      }
+      $(button).setAttribute('aria-pressed', String(on))
+    }
+    const count = selection.keys.size
+    $('selection-bar').hidden = !page
+    $('selection-count').textContent = count ? `${count} selected` : 'Choose books'
+    for (const id of ['selection-finished', 'selection-delete']) $<HTMLButtonElement>(id).disabled = !count
+    $('selection-more').hidden = count !== 1
+  }
+
+  /** The chosen books, in the page's order. */
+  function chosenKeys(): string[] {
+    return selection.page ? shownKeys(selection.page).filter(k => selection.keys.has(k)) : []
+  }
+
+  /** Marks books as finished: 100% read, out of Continue reading, synced like a page turn. */
+  async function markFinished(fingerprints: string[]) {
+    endSelection()
+    // The library redraws on "library-updated".
+    await invoke('mark_finished', { fingerprints }).catch(e => deps.showError(undefined, e))
+  }
+
+  /** Bar: marks the chosen books as finished. */
+  function markChosenFinished() {
+    void markFinished(chosenKeys())
+  }
+
+  /** Bar: deletes the chosen books, after asking. */
+  function deleteChosen() {
+    const page = selection.page
+    const keys = chosenKeys()
+    if (!page || !keys.length) return
+    void deleteBooks(keys, cards[page].get(keys[0])?.title ?? '', page === 'recent')
+  }
+
+  /** Bar, with one book chosen: opens that book's own menu under the button; a choice ends the choosing. */
+  function showChosenMenu() {
+    const page = selection.page
+    const card = page && cards[page].get(chosenKeys()[0] ?? '')
+    if (!card) return
+    const items = card.menu().filter(item => item.label !== 'Select')
+    showMenu(
+      under($('selection-more')),
+      items.map(item => ({
+        ...item,
+        action: () => {
+          endSelection()
+          item.action()
+        },
+      })),
+    )
+  }
+
+  $('library-select').addEventListener('click', () => (selection.page === 'books' ? endSelection() : startSelection('books')))
+  $('recent-select').addEventListener('click', () => (selection.page === 'recent' ? endSelection() : startSelection('recent')))
+  $('selection-finished').addEventListener('click', markChosenFinished)
+  $('selection-delete').addEventListener('click', deleteChosen)
+  $('selection-more').addEventListener('click', showChosenMenu)
+  $('selection-all').addEventListener('click', () => {
+    if (!selection.page) return
+    selection.all(shownKeys(selection.page))
+    showSelection()
+  })
+  $('selection-cancel').addEventListener('click', endSelection)
 
   /** Where a menu opened by a click shows: at the mouse, or under the button for a key press. */
   function menuPlace(e: MouseEvent, button: HTMLElement) {
@@ -547,40 +735,69 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     return el('div', { className: 'cover-box' }, cover, line)
   }
 
-  /** A "Continue reading" book: a card like the library's. */
+  /**
+   * A "Continue reading" book: a card like the library's. A click opens it (a
+   * missing file leaves the list); its menu, a long press and Ctrl / Shift and
+   * a click work as in the library.
+   */
   function recentItem(book: RecentBook) {
     const title = book.title || book.fileName
     const read = book.fraction == null ? '' : percent(book.fraction)
+    const act = book.exists
+      ? () => void invoke('open_recent', { key: book.key }).catch(console.error)
+      : () => void invoke('forget_recent', { key: book.key }).then(() => refreshRecent(), console.error)
+    const menu: MenuItem[] = [
+      { label: book.exists ? 'Continue' : 'Remove from the list', action: act },
+      ...bulkChoices('recent', book.key, title, true),
+    ]
+    cards.recent.set(book.key, { title, menu: () => menu })
     const button = el(
       'button',
-      book.exists
-        ? { title: [title, book.author].filter(Boolean).join('\n'), onclick: () => void invoke('open_recent', { key: book.key }).catch(console.error) }
-        : {
-            className: 'missing',
-            title: 'File not found. Click to remove it from the list.',
-            onclick: () => void invoke('forget_recent', { key: book.key }).then(() => refreshRecent(), console.error),
-          },
+      {
+        ...(book.exists
+          ? { title: [title, book.author].filter(Boolean).join('\n') }
+          : { className: 'missing', title: 'File not found. Click to remove it from the list.' }),
+        onclick: (e: MouseEvent) => {
+          if (!choose(e, 'recent', book.key)) act()
+        },
+        oncontextmenu: (e: MouseEvent) => {
+          e.preventDefault()
+          showMenu({ x: e.clientX, y: e.clientY }, menu)
+        },
+      },
       coverWithProgress(title, book.coverKey, book.fraction),
       el('span', { className: 'title', textContent: title }),
       el('span', { className: 'author', textContent: book.author }),
       el('span', { className: 'meta', textContent: book.exists ? read : 'File not found' }),
     )
-    return el('li', {}, button)
+    onLongPress(button, () => chooseByPress('recent', book.key))
+    return cardItem(button, book.key)
   }
 
   /** The book details dialog is open. */
   const isDetailsOpen = () => !$('book-details').hidden
 
-  /** Deletes a book from the library, after asking: the file goes to the Recycle Bin (a phone deletes it). */
-  async function deleteBook(book: LibraryBook) {
+  /**
+   * Deletes books from the library, after asking: the files go to the Recycle
+   * Bin (a phone deletes them). `title` names a lone book in the question;
+   * Continue reading (`fromRecent`) adds that books from elsewhere only leave
+   * the list.
+   */
+  async function deleteBooks(fingerprints: string[], title: string, fromRecent: boolean) {
+    const one = fingerprints.length === 1
+    const kept = one
+      ? 'Its reading position and bookmarks are kept, should it come back.'
+      : 'Their reading positions and bookmarks are kept, should they come back.'
+    const elsewhere = fromRecent ? ` ${one ? 'A book' : 'Books'} from outside the library only ${one ? 'leaves' : 'leave'} Continue reading.` : ''
     const ok = await confirmDialog({
-      title: `Delete “${book.title}” from the library?`,
-      text: `${deleteFileNote()} Its reading position and bookmarks are kept, should it come back.`,
+      title: one ? `Delete “${title}” from the library?` : `Delete ${fingerprints.length} books from the library?`,
+      text: `${deleteFileNote(fingerprints.length)} ${kept}${elsewhere}`,
       confirm: 'Delete',
     })
     if (!ok) return
+    endSelection()
     // The library redraws on "library-updated".
-    await invoke('delete_library_book', { key: book.key }).catch(e => deps.showError(book.title, e))
+    await invoke('delete_library_books', { fingerprints }).catch(e => deps.showError(one ? title : undefined, e))
   }
 
   /** The dialog key it shows, to ignore late cloud answers after a switch. */
@@ -741,5 +958,6 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     isReady: () => libraryReady,
     isSettingsEmbedded,
     embedSettings,
+    endSelection,
   }
 }
