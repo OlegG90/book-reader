@@ -65,6 +65,11 @@ impl Platform for Desktop {
         Ok(())
     }
 
+    /// The desktop has no navigation bar.
+    fn set_navigation_bar(_shown: bool) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Keeps a catalog's password in the OS credential store (the Windows Credential Manager).
     fn save_password(source_id: &str, password: &str) -> Result<(), String> {
         credential(&format!("catalog:{source_id}"))?.set_password(password).map_err(|e| e.to_string())

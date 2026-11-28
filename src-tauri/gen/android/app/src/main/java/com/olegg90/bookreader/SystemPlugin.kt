@@ -46,6 +46,11 @@ class ReadingArgs {
 }
 
 @InvokeArg
+class NavigationBarArgs {
+  var shown: Boolean = false
+}
+
+@InvokeArg
 class UriArgs {
   lateinit var uri: String
 }
@@ -70,7 +75,8 @@ class IdsArgs {
  *   working) and opened from there, and the original is remembered so Move
  *   can delete it.
  * - Catalog passwords, encrypted with a key kept in the Android Keystore.
- * - Reading: the screen stays on, the status bar hides, volume keys turn pages.
+ * - Reading: the screen stays on, the system bars hide (the navigation bar
+ *   comes back with the reading menu), volume keys turn pages.
  */
 @TauriPlugin
 class SystemPlugin(private val activity: Activity) : Plugin(activity) {
@@ -279,8 +285,9 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
   // ---- Reading -------------------------------------------------------------------
 
   /**
-   * A book is open (or not): the screen stays on, the status bar hides, and
-   * the volume keys turn pages when `volumeKeys` (the setting) is on.
+   * A book is open (or not): the screen stays on, the status and navigation
+   * bars hide (a swipe from the edge brings them back for a moment), and the
+   * volume keys turn pages when `volumeKeys` (the setting) is on.
    */
   @Command
   fun reading(invoke: Invoke) {
@@ -293,7 +300,19 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
       else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       val bars = WindowCompat.getInsetsController(window, window.decorView)
       bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-      if (on) bars.hide(WindowInsetsCompat.Type.statusBars()) else bars.show(WindowInsetsCompat.Type.statusBars())
+      if (on) bars.hide(WindowInsetsCompat.Type.systemBars()) else bars.show(WindowInsetsCompat.Type.systemBars())
+      invoke.resolve(JSObject())
+    }
+  }
+
+  /** While reading: the navigation bar shows with the reading menu and hides with it. */
+  @Command
+  fun navigationBar(invoke: Invoke) {
+    val shown = invoke.parseArgs(NavigationBarArgs::class.java).shown
+    activity.runOnUiThread {
+      val window = activity.window
+      val bars = WindowCompat.getInsetsController(window, window.decorView)
+      if (shown) bars.show(WindowInsetsCompat.Type.navigationBars()) else bars.hide(WindowInsetsCompat.Type.navigationBars())
       invoke.resolve(JSObject())
     }
   }

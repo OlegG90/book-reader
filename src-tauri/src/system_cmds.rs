@@ -205,11 +205,17 @@ fn open_outside(window: &Window, originals: &Originals, book: Outside) {
     show_book(window, book.path, false);
 }
 
-/// A book is open (or not): on a phone the screen stays on, the status bar
-/// hides, and the volume keys turn pages if that setting is on.
+/// A book is open (or not): on a phone the screen stays on, the system bars
+/// hide, and the volume keys turn pages if that setting is on.
 #[tauri::command(async)]
 pub(crate) fn set_reading(on: bool, volume_keys: bool) -> CmdResult<()> {
     Active::set_reading(on, volume_keys)
+}
+
+/// While reading on a phone: the navigation bar shows with the reading menu, and hides with it.
+#[tauri::command(async)]
+pub(crate) fn set_navigation_bar(shown: bool) -> CmdResult<()> {
+    Active::set_navigation_bar(shown)
 }
 
 /// Brings the library window forward, opening it if needed; on a phone,

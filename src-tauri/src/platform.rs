@@ -43,9 +43,13 @@ pub(crate) trait Platform {
     fn delete_book(path: &Path) -> Result<(), String>;
 
     /// A book is open (`on`) or closed: on a phone the screen stays on, the
-    /// status bar hides, and the volume keys turn pages if `volume_keys` (the
+    /// system bars hide, and the volume keys turn pages if `volume_keys` (the
     /// setting) is on. Nothing to do on the desktop.
     fn set_reading(on: bool, volume_keys: bool) -> Result<(), String>;
+
+    /// While reading on a phone: the navigation bar shows (`shown`) with the
+    /// reading menu, and hides with it. Nothing to do on the desktop.
+    fn set_navigation_bar(shown: bool) -> Result<(), String>;
 
     /// Keeps a catalog's password: the OS credential store on the desktop,
     /// encrypted with a Keystore key on a phone.
