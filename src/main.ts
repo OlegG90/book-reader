@@ -712,7 +712,10 @@ function setNavVisible(nav: View, visible: boolean) {
 let hideChromeTimer: number | undefined
 const bottombar = $('bottombar')
 
-/** The reading chrome: the top bar and the bottom bar come and go together, and over a book the phone's navigation bar with them. */
+/**
+ * The reading chrome: the top bar and the bottom bar come and go together,
+ * and over a book the phone's navigation bar with them.
+ */
 function setChrome(shown: boolean) {
   clearTimeout(hideChromeTimer)
   hideChromeTimer = undefined

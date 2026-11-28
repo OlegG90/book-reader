@@ -95,6 +95,10 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
   /** Volume keys turn pages (a setting, and only while a book is open). */
   @Volatile var volumeKeys = false
 
+  /** A book is open; its reading menu is shown (the navigation bar then shows too). */
+  private var reading = false
+  private var menuShown = false
+
   /** A book handed to the app ("Open with", "Share") and not yet opened. */
   @Volatile private var pending: Uri? = null
 
@@ -287,7 +291,9 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
   /**
    * A book is open (or not): the screen stays on, the status and navigation
    * bars hide (a swipe from the edge brings them back for a moment), and the
-   * volume keys turn pages when `volumeKeys` (the setting) is on.
+   * volume keys turn pages when `volumeKeys` (the setting) is on. Asked again
+   * while reading (a setting changed), it keeps the navigation bar as the
+   * reading menu has it.
    */
   @Command
   fun reading(invoke: Invoke) {
@@ -298,9 +304,10 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
       val window = activity.window
       if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-      val bars = WindowCompat.getInsetsController(window, window.decorView)
-      bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-      if (on) bars.hide(WindowInsetsCompat.Type.systemBars()) else bars.show(WindowInsetsCompat.Type.systemBars())
+      // A closed book takes its menu with it: the next one opens without.
+      if (!on) menuShown = false
+      reading = on
+      showBars()
       invoke.resolve(JSObject())
     }
   }
@@ -310,11 +317,20 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
   fun navigationBar(invoke: Invoke) {
     val shown = invoke.parseArgs(NavigationBarArgs::class.java).shown
     activity.runOnUiThread {
-      val window = activity.window
-      val bars = WindowCompat.getInsetsController(window, window.decorView)
-      if (shown) bars.show(WindowInsetsCompat.Type.navigationBars()) else bars.hide(WindowInsetsCompat.Type.navigationBars())
+      menuShown = shown
+      showBars()
       invoke.resolve(JSObject())
     }
+  }
+
+  /** The system bars as reading has them: none over a book, the navigation bar with its menu, both elsewhere. On the UI thread. */
+  private fun showBars() {
+    val window = activity.window
+    val bars = WindowCompat.getInsetsController(window, window.decorView)
+    bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    if (reading) bars.hide(WindowInsetsCompat.Type.statusBars()) else bars.show(WindowInsetsCompat.Type.statusBars())
+    if (reading && !menuShown) bars.hide(WindowInsetsCompat.Type.navigationBars())
+    else bars.show(WindowInsetsCompat.Type.navigationBars())
   }
 
   // ---- Catalog passwords ---------------------------------------------------------
