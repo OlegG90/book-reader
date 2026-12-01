@@ -94,6 +94,12 @@ impl ReaderWindows {
         self.find_open(|_, w| w.file.is_none())
     }
 
+    /// Whether the window is the library: it has no book.
+    #[cfg(desktop)]
+    pub(crate) fn is_library(&self, label: &str) -> bool {
+        self.0.lock().unwrap().get(label).is_some_and(|w| w.launch.file.is_none())
+    }
+
     /// Points windows showing a file that moved at its new place.
     pub(crate) fn repath(&self, from: &Path, to: &Path) {
         for w in self.0.lock().unwrap().values_mut() {
@@ -112,7 +118,7 @@ pub(crate) fn focus_window(app: &AppHandle, label: Option<String>) -> bool {
         // The library hidden in the tray comes out of there.
         if !window.is_visible().unwrap_or(true) {
             let _ = window.show();
-            if app.state::<ReaderWindows>().get(window.label()).file.is_none() {
+            if app.state::<ReaderWindows>().is_library(window.label()) {
                 crate::tray::hide_icon(app);
             }
         }
@@ -338,6 +344,8 @@ mod tests {
         windows.mark_closing("reader-2");
         assert!(windows.is_open("reader-1"));
         assert!(!windows.is_open("reader-2"));
+        assert!(windows.is_library("reader-1"));
+        assert!(!windows.is_library("reader-3"));
         // Closing both at once: the last one still sends the positions owed.
         assert!(!windows.has_others("reader-1"));
         assert_eq!(windows.library_window().as_deref(), Some("reader-1"));

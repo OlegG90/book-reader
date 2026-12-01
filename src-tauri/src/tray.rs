@@ -19,10 +19,15 @@ static QUITTING: AtomicBool = AtomicBool::new(false);
 /// Hides the library window in the tray when it is asked to close and the
 /// setting is on; false when the window should close as usual.
 pub(crate) fn keep_library(window: &Window) -> bool {
+    if QUITTING.load(Ordering::Relaxed) {
+        return false;
+    }
     let app = window.app_handle();
-    let on = app.state::<Store>().read(|s| s.settings.get(TO_TRAY_SETTING).and_then(|v| v.as_bool())) == Some(true);
-    let library = app.state::<ReaderWindows>().get(window.label()).file.is_none();
-    if !on || !library || QUITTING.load(Ordering::Relaxed) || window.hide().is_err() {
+    let on = app.state::<Store>().read(|s| s.settings.get(TO_TRAY_SETTING).and_then(|v| v.as_bool())).unwrap_or(false);
+    if !on || !app.state::<ReaderWindows>().is_library(window.label()) {
+        return false;
+    }
+    if window.hide().is_err() {
         return false;
     }
     // Without an icon the window could never come back: then it closes after all.
