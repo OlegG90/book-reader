@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_APPEARANCE } from 'reader-core'
 import { createAppearancePanel, createSettingsPage, type ModuleInfo, type PanelValues } from './settings-panel'
 
-const initial: PanelValues = { ...DEFAULT_APPEARANCE, disabledModules: [], savePositions: true, offerLibrary: true, volumeKeys: false, swipePanels: true, swipePages: true, booksWifiOnly: true, historyLength: 3, uiFont: 'classic' }
+const initial: PanelValues = { ...DEFAULT_APPEARANCE, disabledModules: [], savePositions: true, offerLibrary: true, libraryToTray: false, volumeKeys: false, swipePanels: true, swipePages: true, booksWifiOnly: true, historyLength: 3, uiFont: 'classic' }
 
 const buttonIn = (host: HTMLElement) => (text: string) => {
   const found = [...host.querySelectorAll('button')].find(b => b.textContent === text)
@@ -285,7 +285,7 @@ describe('settings page', () => {
       if (!found) throw new Error(`no group "${title}"`)
       return [...found.querySelectorAll('.row-label')].map(l => l.textContent)
     }
-    expect(rowsOf('Library')).toEqual(['Library folder', 'Offer to add books opened from elsewhere'])
+    expect(rowsOf('Library')).toEqual(['Library folder', 'Offer to add books opened from elsewhere', 'Close the library to the tray'])
     expect(rowsOf('History')).toEqual(['Continue reading', 'History'])
     expect(rowsOf('Sync')).toEqual(['Dropbox', 'OneDrive', 'Google Drive', 'Sync books only on Wi-Fi'])
   })

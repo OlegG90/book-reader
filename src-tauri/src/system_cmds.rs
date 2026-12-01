@@ -12,7 +12,7 @@ use crate::platform::{Active, Platform};
 use crate::store::Store;
 use crate::register;
 use crate::updates;
-use crate::windows::{open_or_focus, show_book, show_here};
+use crate::windows::{open_or_focus, show_book, show_here, ReaderWindows};
 use crate::CmdResult;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -229,6 +229,13 @@ pub(crate) fn show_library(window: Window) -> CmdResult<()> {
         return Ok(());
     }
     open_or_focus(window.app_handle(), Launch::default()).map_err(|e| e.to_string())
+}
+
+/// Asked by a window being closed: true when the library went to the tray
+/// instead, so its page stays.
+#[tauri::command]
+pub(crate) fn window_stays(window: Window, windows: State<ReaderWindows>) -> bool {
+    windows.is_open(window.label())
 }
 
 /// Back on the library screen of a phone: the app goes to the background,

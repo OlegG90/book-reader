@@ -972,7 +972,9 @@ appWindow.listen<Record<string, unknown>>('settings-changed', ({ payload }) => {
   if (['libraryStatus', 'librarySort', 'libraryLayout', 'recentLayout', 'seriesLayout'].some(k => k in payload) && !reading.book) library.render()
 })
 // reading.flush never throws, so a failed save cannot keep the window open.
-appWindow.onCloseRequested(async () => {
+appWindow.onCloseRequested(async e => {
+  // The library went to the tray instead (Settings › System): it stays as it is.
+  if (await invoke<boolean>('window_stays').catch(() => false)) return e.preventDefault()
   // The backend has already hidden the window. The engine's worker ends with the
   // app, so closing the last window sends the last position now. All of it gets
   // 3 s at most: a hidden window that hangs would keep the app running unseen.

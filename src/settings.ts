@@ -40,6 +40,7 @@ export function readSettings(stored: Record<string, unknown>): Settings {
     libraryAddMode: oneOf(stored.libraryAddMode, ['move', 'copy'] as const, 'move'),
     savePositions: stored.savePositions !== false,
     offerLibrary: stored.offerLibrary !== false,
+    libraryToTray: stored.libraryToTray === true,
     volumeKeys: stored.volumeKeys === true,
     swipePanels: stored.swipePanels !== false,
     swipePages: stored.swipePages !== false,

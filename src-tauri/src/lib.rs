@@ -43,6 +43,8 @@ mod library_cmds;
 mod sync_cmds;
 mod sync_error;
 mod system_cmds;
+#[cfg(desktop)]
+mod tray;
 mod windows;
 
 /// The error every command reports: a sentence for the reader.
@@ -126,6 +128,7 @@ pub fn run() {
             library_cmds::book_cloud,
             library_cmds::open_library_book,
             system_cmds::show_library,
+            system_cmds::window_stays,
             system_cmds::leave_app,
             catalog_cmds::catalog_sources,
             catalog_cmds::save_catalog_source,
@@ -158,6 +161,9 @@ pub fn run() {
             #[cfg(desktop)]
             WindowEvent::CloseRequested { .. } => {
                 let _ = windows::remember_geometry(window);
+                if tray::keep_library(window) {
+                    return;
+                }
                 // The window goes at once; its page still saves and syncs before it is destroyed.
                 window.state::<windows::ReaderWindows>().mark_closing(window.label());
                 let _ = window.hide();
