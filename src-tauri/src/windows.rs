@@ -62,8 +62,8 @@ impl ReaderWindows {
         self.0.lock().unwrap().entry(label.to_string()).or_default().launch.file = Some(path);
     }
 
-    /// Whether the window is still open: true after a close request only when
-    /// the library went to the tray instead.
+    /// Whether the window is open and not on its way out. A library that went
+    /// to the tray instead of closing still counts as open.
     pub(crate) fn is_open(&self, label: &str) -> bool {
         self.0.lock().unwrap().get(label).is_some_and(|w| !w.closing)
     }
@@ -109,10 +109,12 @@ pub(crate) fn focus_window(app: &AppHandle, label: Option<String>) -> bool {
     let Some(window) = label.and_then(|label| app.get_webview_window(&label)) else { return false };
     #[cfg(desktop)]
     {
-        // Only the library hides, in the tray: it comes out of there.
+        // The library hidden in the tray comes out of there.
         if !window.is_visible().unwrap_or(true) {
             let _ = window.show();
-            crate::tray::hide_icon(app);
+            if app.state::<ReaderWindows>().get(window.label()).file.is_none() {
+                crate::tray::hide_icon(app);
+            }
         }
         let _ = window.unminimize();
     }

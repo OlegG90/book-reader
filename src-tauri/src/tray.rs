@@ -10,7 +10,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, Window};
 
 /// The settings key, owned by the frontend (`settings.ts`).
-const SETTING: &str = "libraryToTray";
+const TO_TRAY_SETTING: &str = "libraryToTray";
 const TRAY_ID: &str = "library";
 
 /// Set by the tray's Quit: from then on the library window closes like any other.
@@ -20,12 +20,13 @@ static QUITTING: AtomicBool = AtomicBool::new(false);
 /// setting is on; false when the window should close as usual.
 pub(crate) fn keep_library(window: &Window) -> bool {
     let app = window.app_handle();
-    let on = app.state::<Store>().read(|s| s.settings.get(SETTING).and_then(|v| v.as_bool())) == Some(true);
+    let on = app.state::<Store>().read(|s| s.settings.get(TO_TRAY_SETTING).and_then(|v| v.as_bool())) == Some(true);
     let library = app.state::<ReaderWindows>().get(window.label()).file.is_none();
-    if !on || !library || QUITTING.load(Ordering::Relaxed) || show_icon(app).is_err() {
+    if !on || !library || QUITTING.load(Ordering::Relaxed) || window.hide().is_err() {
         return false;
     }
-    window.hide().is_ok()
+    // Without an icon the window could never come back: then it closes after all.
+    show_icon(app).is_ok()
 }
 
 /// Takes the tray icon away: the library is on screen again.
@@ -67,11 +68,14 @@ fn show_library(app: &AppHandle) {
     focus_window(app, app.state::<ReaderWindows>().library_window());
 }
 
-/// Closes every window, the hidden library too; each saves on its way out,
-/// and the app ends with the last one.
+/// Closes every window still open, the hidden library too; each saves on its
+/// way out, and the app ends with the last one.
 fn quit(app: &AppHandle) {
     QUITTING.store(true, Ordering::Relaxed);
-    for window in app.webview_windows().values() {
-        let _ = window.close();
+    let windows = app.state::<ReaderWindows>();
+    for (label, window) in app.webview_windows() {
+        if windows.is_open(&label) {
+            let _ = window.close();
+        }
     }
 }
