@@ -9,6 +9,8 @@ export interface PanelValues extends Appearance {
   savePositions: boolean
   /** Offer to copy or move books opened from outside the library into it. */
   offerLibrary: boolean
+  /** Desktop: closing the library window hides it in the tray (read by the backend, tray.rs). */
+  libraryToTray: boolean
   /** Android: the volume keys turn pages. */
   volumeKeys: boolean
   /**
@@ -250,13 +252,14 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   const appearance = el('div', { className: 'appearance' })
   const appearancePanel = createAppearancePanel(appearance, initial, onChange)
 
-  const checkbox = (key: 'savePositions' | 'offerLibrary' | 'volumeKeys' | 'booksWifiOnly' | 'swipePanels' | 'swipePages') => {
+  const checkbox = (key: 'savePositions' | 'offerLibrary' | 'libraryToTray' | 'volumeKeys' | 'booksWifiOnly' | 'swipePanels' | 'swipePages') => {
     const box = el('input', { type: 'checkbox' })
     box.onchange = () => onChange({ [key]: box.checked })
     return box
   }
   const savePositions = checkbox('savePositions')
   const offerLibrary = checkbox('offerLibrary')
+  const libraryToTray = checkbox('libraryToTray')
   const volumeKeys = checkbox('volumeKeys')
   const swipePanels = checkbox('swipePanels')
   const swipePages = checkbox('swipePages')
@@ -345,6 +348,9 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   )
   uiFont.onchange = () => onChange({ uiFont: uiFont.value as UiFont })
   const offerRow = checkRow('Offer to add books opened from elsewhere', 'Shows Move / Copy to library when a file is outside the library folder.', offerLibrary)
+  // The tray is the desktop's.
+  const trayRow = checkRow('Close the library to the tray', 'The app keeps running and syncing; the tray icon brings the library back or quits.', libraryToTray)
+  trayRow.classList.add('desktop-only')
   const interfaceRow = row('Interface font', 'The library and the panels; the book has its own (Reading).', uiFont)
   const continueRow = row('Continue reading', 'How many of the last books read it shows.', historyLength)
   const clearRow = row('History', 'Forgets the recent books list; reading positions are kept.', el('button', { type: 'button', textContent: 'Clear history', onclick: actions.clearHistory }))
@@ -399,7 +405,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       modules,
     ],
     system: [
-      group('Library', libraryRow, offerRow),
+      group('Library', libraryRow, offerRow, trayRow),
       group('History', continueRow, clearRow),
       group('Sync', ...cloudRows.map(c => c.row), booksWifiRow),
       fileTypesRow,
@@ -503,6 +509,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     appearancePanel.show(values)
     savePositions.checked = values.savePositions
     offerLibrary.checked = values.offerLibrary
+    libraryToTray.checked = values.libraryToTray
     volumeKeys.checked = values.volumeKeys
     swipePanels.checked = values.swipePanels
     swipePages.checked = values.swipePages

@@ -62,6 +62,12 @@ impl ReaderWindows {
         self.0.lock().unwrap().entry(label.to_string()).or_default().launch.file = Some(path);
     }
 
+    /// Whether the window is open and not on its way out. A library that went
+    /// to the tray instead of closing still counts as open.
+    pub(crate) fn is_open(&self, label: &str) -> bool {
+        self.0.lock().unwrap().get(label).is_some_and(|w| !w.closing)
+    }
+
     /// Takes the window's "from the beginning" request: it holds for one load.
     pub(crate) fn take_from_start(&self, label: &str) -> bool {
         self.0.lock().unwrap().get_mut(label).is_some_and(|w| std::mem::take(&mut w.launch.from_start))
@@ -88,6 +94,12 @@ impl ReaderWindows {
         self.find_open(|_, w| w.file.is_none())
     }
 
+    /// Whether the window is the library: it has no book.
+    #[cfg(desktop)]
+    pub(crate) fn is_library(&self, label: &str) -> bool {
+        self.0.lock().unwrap().get(label).is_some_and(|w| w.launch.file.is_none())
+    }
+
     /// Points windows showing a file that moved at its new place.
     pub(crate) fn repath(&self, from: &Path, to: &Path) {
         for w in self.0.lock().unwrap().values_mut() {
@@ -102,7 +114,16 @@ impl ReaderWindows {
 pub(crate) fn focus_window(app: &AppHandle, label: Option<String>) -> bool {
     let Some(window) = label.and_then(|label| app.get_webview_window(&label)) else { return false };
     #[cfg(desktop)]
-    let _ = window.unminimize();
+    {
+        // The library hidden in the tray comes out of there.
+        if !window.is_visible().unwrap_or(true) {
+            let _ = window.show();
+            if app.state::<ReaderWindows>().is_library(window.label()) {
+                crate::tray::hide_icon(app);
+            }
+        }
+        let _ = window.unminimize();
+    }
     window.set_focus().is_ok()
 }
 
@@ -321,6 +342,10 @@ mod tests {
         windows.insert("reader-1", Default::default());
         windows.insert("reader-2", Default::default());
         windows.mark_closing("reader-2");
+        assert!(windows.is_open("reader-1"));
+        assert!(!windows.is_open("reader-2"));
+        assert!(windows.is_library("reader-1"));
+        assert!(!windows.is_library("reader-3"));
         // Closing both at once: the last one still sends the positions owed.
         assert!(!windows.has_others("reader-1"));
         assert_eq!(windows.library_window().as_deref(), Some("reader-1"));
