@@ -129,12 +129,12 @@ describe('catalog versions', () => {
   })
 
   it('can keep a catalog whose server is out of reach', async () => {
-    answer([{ kind: 'offline', message: 'books.example: timeout' }, { kind: 'saved', warning: null }])
+    answer([{ kind: 'offline', message: "books.example doesn't answer" }, { kind: 'saved', warning: null }])
     const { host } = page()
     button(host, 'Add catalog…').click()
     expect(button(host, 'Save anyway').hidden).toBe(true)
     await submit(host)
-    expect(host.querySelector('.source-form .error')!.textContent).toContain("isn't available now (books.example: timeout)")
+    expect(host.querySelector('.source-form .error')!.textContent).toContain("books.example doesn't answer. You can save")
     button(host, 'Save anyway').click()
     await vi.waitFor(() => expect(host.querySelector('form')!.hidden).toBe(true))
     expect(saves().map(s => s.unchecked)).toEqual([false, true])

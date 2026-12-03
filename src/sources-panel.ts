@@ -149,7 +149,7 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
           unchecked,
         })
         if (outcome.kind === 'offline') {
-          say(`The server isn't available now (${outcome.message}). Save the catalog anyway, and it is checked when you open it.`, true)
+          say(`${outcome.message}. You can save the catalog anyway: it is checked when you open it.`, true)
           anyway.hidden = false
           return
         }

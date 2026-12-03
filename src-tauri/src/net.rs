@@ -84,7 +84,7 @@ pub fn get(url: &str, login: Option<&Login>, auth: Auth, accept: &str) -> Result
 /// Where `url` leads after redirects, even to another server. Asks without
 /// a login, so none can leave the server it is for.
 pub fn landing(url: &str) -> Result<url::Url, String> {
-    let response = agent().get(url).call().map_err(|e| format!("{}: {e}", host_of(url)))?;
+    let response = agent().get(url).call().map_err(|e| failure(&e, url))?;
     url::Url::parse(&response.get_uri().to_string()).map_err(|e| e.to_string())
 }
 
@@ -170,7 +170,7 @@ fn request(url: &str, accept: &str, auth: Option<&str>, body: Option<&str>) -> R
 
 /// Reads a request's answer, failing closed on errors and off-server redirects.
 fn finish(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>, url: &str) -> Result<Reply, String> {
-    let failed = |e: ureq::Error| format!("{}: {e}", host_of(url));
+    let failed = |e: ureq::Error| failure(&e, url);
     let mut response = response.map_err(failed)?;
     // A redirect may not lead off the server the request was meant for.
     let answered = response.get_uri().to_string();
@@ -181,6 +181,39 @@ fn finish(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>, url: 
     let challenge = response.headers().get("www-authenticate").and_then(|v| v.to_str().ok()).map(str::to_string);
     let body = response.body_mut().with_config().limit(MAX_BODY).read_to_vec().map_err(failed)?;
     Ok(Reply { status, url: answered, body, challenge })
+}
+
+/// Why a request got no answer, as a sentence for the reader. Only what has no
+/// plain words of its own keeps the system's.
+fn failure(error: &ureq::Error, url: &str) -> String {
+    use std::io::ErrorKind;
+    let host = host_of(url);
+    let not_found = || format!("{host} wasn't found: check the address and the internet connection");
+    let insecure = || format!("The secure connection to {host} failed: its certificate may not be valid");
+    match error {
+        ureq::Error::Timeout(ureq::Timeout::Connect) | ureq::Error::ConnectionFailed => format!("{host} doesn't answer"),
+        ureq::Error::Timeout(_) => format!("{host} took too long to answer"),
+        ureq::Error::HostNotFound => not_found(),
+        ureq::Error::TooManyRedirects => format!("{host} keeps sending the request on"),
+        ureq::Error::BodyExceedsLimit(_) => format!("{host} sent more than the app can take"),
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => insecure(),
+        ureq::Error::Io(e) => match e.kind() {
+            ErrorKind::ConnectionRefused => format!("Nothing answers at this address on {host}: the server may be off, or its port another"),
+            ErrorKind::TimedOut => format!("{host} doesn't answer"),
+            ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof => {
+                format!("{host} broke the connection off")
+            }
+            ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable | ErrorKind::NetworkDown => {
+                format!("{host} can't be reached: check the network connection")
+            }
+            // How rustls reports a certificate or handshake it doesn't take.
+            ErrorKind::InvalidData => insecure(),
+            // A name that isn't known has no kind: Windows numbers it, the other systems say so.
+            _ if matches!(e.raw_os_error(), Some(11001..=11004)) || e.to_string().contains("lookup address") => not_found(),
+            _ => format!("{host} can't be reached ({e})"),
+        },
+        other => format!("{host} can't be reached ({other})"),
+    }
 }
 
 /// Scheme, host and port of a URL ("" if it isn't one).
@@ -318,5 +351,28 @@ mod tests {
     fn basic_auth() {
         let login = Login { user: "Aladdin".into(), password: "open sesame".into() };
         assert_eq!(basic_header(&login), "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==");
+    }
+
+    #[test]
+    fn a_failed_request_reads_as_a_sentence() {
+        use std::io::{Error, ErrorKind};
+        let says = |error: ureq::Error| failure(&error, "https://books.example/opds");
+        assert_eq!(says(ureq::Error::Timeout(ureq::Timeout::Connect)), "books.example doesn't answer");
+        assert_eq!(says(ureq::Error::Timeout(ureq::Timeout::Global)), "books.example took too long to answer");
+        let unknown = "books.example wasn't found: check the address and the internet connection";
+        assert_eq!(says(ureq::Error::HostNotFound), unknown);
+        assert_eq!(says(ureq::Error::Io(Error::from_raw_os_error(11001))), unknown);
+        assert_eq!(says(ureq::Error::Io(Error::other("failed to lookup address information: No address"))), unknown);
+        assert!(says(ureq::Error::Io(ErrorKind::ConnectionRefused.into())).starts_with("Nothing answers at this address on books.example"));
+        assert!(says(ureq::Error::Io(ErrorKind::InvalidData.into())).contains("certificate"));
+        assert_eq!(says(ureq::Error::Io(Error::other("odd"))), "books.example can't be reached (odd)");
+    }
+
+    #[test]
+    fn a_closed_port_and_an_unknown_name_are_told_apart() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert!(landing(&format!("http://{closed}/")).unwrap_err().starts_with("Nothing answers"));
+        // A name that never exists (RFC 6761).
+        assert!(landing("http://books.invalid/").unwrap_err().starts_with("books.invalid wasn't found"));
     }
 }
