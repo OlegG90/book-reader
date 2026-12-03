@@ -91,7 +91,7 @@ pub(crate) fn get_settings(store: State<Store>) -> Map<String, Value> {
 
 /// Merges changed settings (so windows never overwrite each other's changes)
 /// and passes them on to the other windows. A `disabledModules` entry is
-/// checked first: unknown, mandatory and in-use modules refuse with a sentence.
+/// checked first: unknown and mandatory modules refuse with a sentence.
 #[tauri::command(async)]
 pub(crate) fn update_settings(window: Window, store: State<Store>, engine: State<SyncEngine>, changes: Map<String, Value>) -> CmdResult<()> {
     if let Some(value) = changes.get("disabledModules") {
@@ -100,7 +100,7 @@ pub(crate) fn update_settings(window: Window, store: State<Store>, engine: State
         let Some(next) = next else {
             return Err("\"disabledModules\" must be a list of module names.".into());
         };
-        store.read(|s| modules::check_turning_off(s, &next))?;
+        modules::check_turning_off(&next)?;
     }
     store.update(|s| s.settings.extend(changes.clone())).map_err(|e| e.to_string())?;
     // Catalogs or a cloud may have been turned on: the other devices' catalogs come now.

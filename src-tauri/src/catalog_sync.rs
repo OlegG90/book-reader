@@ -502,6 +502,15 @@ mod tests {
         assert!((1..ahead).contains(&stamped(source("b2", HOME, 0))), "a new one: now");
     }
 
+    #[test]
+    fn with_the_catalogs_off_no_cloud_is_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let phone = device(&dir, "phone", &[source("a1", HOME, 1)]);
+        phone.update(|s| s.settings.extend([("disabledModules".into(), serde_json::json!([modules::id::CATALOGS]))])).unwrap();
+        assert!(clouds(&phone).is_empty());
+        assert_eq!(phone.read(|s| (s.sources.len(), s.removed_sources.len())), (1, 0), "the list waits");
+    }
+
     fn device(dir: &tempfile::TempDir, name: &str, sources: &[Source]) -> Store {
         let store = Store::load(dir.path().join(name).join("breader.json"));
         store
