@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { pollOauthAnswer } from './platform'
+import { initBrightness, pollOauthAnswer } from './platform'
 
 vi.mock('@tauri-apps/api/core', () => ({ addPluginListener: vi.fn(), invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/app', () => ({ onBackButtonPress: vi.fn() }))
@@ -68,5 +68,47 @@ describe('pollOauthAnswer', () => {
     expect(finish).not.toHaveBeenCalled()
     await tick()
     expect(take).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('initBrightness', () => {
+  type Brightness = { free(): boolean; show(percent: number | null): void }
+  const page = window as unknown as { brightness?: Brightness }
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.resetModules()
+    delete page.brightness
+  })
+
+  it('answers the phone and shows the level for a moment', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('navigator', { userAgent: 'Android' })
+    vi.resetModules()
+    const phone = await import('./platform')
+    const label = document.createElement('div')
+    label.hidden = true
+    let free = true
+    phone.initBrightness(label, () => free)
+    expect(page.brightness?.free()).toBe(true)
+    free = false
+    expect(page.brightness?.free()).toBe(false)
+
+    page.brightness?.show(45)
+    expect(label.hidden).toBe(false)
+    expect(label.textContent).toBe('Brightness: 45%')
+    vi.advanceTimersByTime(700)
+    page.brightness?.show(null)
+    expect(label.textContent).toBe('Brightness: as the phone')
+    vi.advanceTimersByTime(700)
+    expect(label.hidden).toBe(false)
+    vi.advanceTimersByTime(100)
+    expect(label.hidden).toBe(true)
+  })
+
+  it('does nothing on the desktop', () => {
+    initBrightness(document.createElement('div'), () => true)
+    expect(page.brightness).toBeUndefined()
   })
 })

@@ -7,7 +7,7 @@
 //! - books from outside the library ("Open with", "Share", the book picker),
 //!   copied into the app's own storage and opened from there;
 //! - catalog passwords, encrypted with a key in the Android Keystore;
-//! - reading: screen on, status bar hidden, volume keys.
+//! - reading: screen on, status bar hidden, volume keys, brightness.
 
 use super::Platform;
 use crate::system_cmds::Outside;
@@ -110,9 +110,11 @@ impl Platform for Android {
     }
 
     /// A book is open (`on`) or closed: the screen stays on, the system bars
-    /// hide, and the volume keys turn pages if `volume_keys` (the setting) is on.
-    fn set_reading(on: bool, volume_keys: bool) -> Result<(), String> {
-        call("reading", json!({ "on": on, "volumeKeys": volume_keys }))
+    /// hide, the volume keys turn pages if `volume_keys` (the setting) is on, and
+    /// a finger on the left side sets the brightness if `brightness_swipe` (the
+    /// setting) is on.
+    fn set_reading(on: bool, volume_keys: bool, brightness_swipe: bool) -> Result<(), String> {
+        call("reading", json!({ "on": on, "volumeKeys": volume_keys, "brightnessSwipe": brightness_swipe }))
     }
 
     /// While reading: the navigation bar shows with the reading menu, and hides with it.
