@@ -125,7 +125,8 @@ pub(crate) fn google_connect_android(app: AppHandle, store: State<Store>) -> Cmd
     Ok(url)
 }
 
-/// Finishes the phone's Google login with the address the browser came back to.
+/// Finishes the phone's Google login with the address the browser came back
+/// to; the catalogs of the devices already there come at once.
 #[tauri::command(async)]
 pub(crate) fn google_finish(answer: String, store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>) -> CmdResult<()> {
     store.read(|s| modules::require(s, modules::id::GOOGLE_DRIVE))?;

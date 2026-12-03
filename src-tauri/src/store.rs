@@ -28,6 +28,9 @@ pub struct State {
     /// Catalogs removed on any device, by id, and when (ms): another device's
     /// list still holding one doesn't bring it back.
     pub removed_sources: BTreeMap<String, u64>,
+    /// Ids of catalogs that turned out to be the same as another one (added by
+    /// hand on two devices), and the id both go on under.
+    pub joined_sources: BTreeMap<String, String>,
     /// Which catalog a book came from: fingerprint to the source's name at
     /// download time, for the book details.
     pub book_sources: HashMap<String, String>,

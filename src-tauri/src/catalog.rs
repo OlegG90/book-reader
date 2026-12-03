@@ -31,6 +31,19 @@ pub struct Source {
     /// agree on the latest. 0 for one saved before lists synced.
     #[serde(default)]
     pub changed: u64,
+    /// What its password is kept under in the credential store, when that
+    /// isn't its id. The devices share the id, so a catalog that came from
+    /// another one gets a name of this install's own here: it never finds a
+    /// password kept for something else.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password_id: String,
+}
+
+impl Source {
+    /// What its password is kept under in the credential store.
+    pub fn password_id(&self) -> &str {
+        if self.password_id.is_empty() { &self.id } else { &self.password_id }
+    }
 }
 
 /// A catalog address the app accepts: http(s) only.
@@ -63,9 +76,14 @@ pub fn insecure_warning(url: &Url) -> Option<String> {
     })
 }
 
-/// Whether `url` is on the source's own server (scheme, host and port).
+/// Whether `url` is on the source's own server.
 fn on_server(source: &Source, url: &str) -> bool {
-    match (Url::parse(&source.url), Url::parse(url)) {
+    same_server(&source.url, url)
+}
+
+/// Whether two addresses are on one server (scheme, host and port).
+pub fn same_server(a: &str, b: &str) -> bool {
+    match (Url::parse(a), Url::parse(b)) {
         (Ok(a), Ok(b)) => a.origin() == b.origin(),
         _ => false,
     }
@@ -84,10 +102,20 @@ pub fn login_with(source: &Source, password: Option<&str>) -> Option<Login> {
     })
 }
 
-/// The source's kept password. A source whose id is a cloud token's never
+/// The source's kept password. A source that names a cloud's token never
 /// gets one, so a refresh token can't leave as a catalog's Basic auth.
 fn kept_password(source: &Source) -> Option<String> {
-    (!crate::cloud::is_token_id(&source.id)).then(|| Active::password(&source.id)).flatten()
+    let id = source.password_id();
+    (!crate::cloud::is_token_id(id)).then(|| Active::password(id)).flatten()
+}
+
+/// Forgets the source's password; a cloud's token stays, even for a source
+/// that names it.
+pub fn forget_password(source: &Source) {
+    let id = source.password_id();
+    if !crate::cloud::is_token_id(id) {
+        Active::forget_password(id);
+    }
 }
 
 /// What a refused login reads as.
@@ -164,6 +192,8 @@ mod tests {
         hijack.user = "me".into();
         // Never reaches the credential store, so the token can't leave as Basic auth.
         assert_eq!(login(&hijack).unwrap().password, "");
+        hijack.password_id = std::mem::replace(&mut hijack.id, "1".into());
+        assert_eq!(login(&hijack).unwrap().password, "", "nor one that names it for its password");
     }
 
     #[test]

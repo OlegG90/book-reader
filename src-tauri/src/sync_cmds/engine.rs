@@ -7,7 +7,7 @@
 //! per start of the app.
 
 use super::{book_stores, book_transfer_allowed, cloud_books, enabled, latest_of, pull_all_clouds, pull_book_from_cloud, push_book_to_cloud, transports, BookKey, Transport};
-use crate::catalog_cmds::SearchTemplates;
+use crate::catalog_cmds::catalogs_changed;
 use crate::catalog_sync;
 use crate::clock::now_ms;
 use crate::library_cmds::{library_root, LibraryBooks};
@@ -417,8 +417,7 @@ pub(crate) fn start(app: &AppHandle) {
             let due = now.saturating_sub(reconciled_at) >= RECONCILE_MS;
             // Quiet like the rest: a failure is in the settings, and the next time tries again.
             if (engine.catalogs.swap(false, Ordering::SeqCst) || due) && catalog_sync::sync(&store).unwrap_or(false) {
-                app.state::<SearchTemplates>().clear();
-                let _ = app.emit("catalogs-changed", ());
+                catalogs_changed(&app);
             }
             if engine.reconcile.swap(false, Ordering::SeqCst) || due {
                 reconciled_at = now;

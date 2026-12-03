@@ -44,6 +44,7 @@ export function createCatalogView(deps: CatalogViewDeps) {
     sourceSelect.replaceChildren(...sources.map(s => el('option', { value: s.id, textContent: `${s.name} (${versionLabel(s.version)})` })))
     sourceSelect.hidden = sources.length < 2
     if (!sources.length) {
+      request++
       source = undefined
       pages = []
       render()
@@ -53,7 +54,10 @@ export function createCatalogView(deps: CatalogViewDeps) {
       )
       return
     }
-    const kept = sources.find(s => s.id === source?.id)
+    // By its id, or as the same catalog when it was joined with another device's.
+    const kept =
+      sources.find(s => s.id === source?.id) ??
+      sources.find(s => s.url === source?.url && s.user === source.user && s.version === source.version)
     // Another catalog, or this one moved to another address or version: start over there.
     if (!kept || kept.url !== source?.url || kept.version !== source.version) pages = []
     source = kept ?? sources[0]

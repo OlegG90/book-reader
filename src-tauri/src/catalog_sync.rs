@@ -4,7 +4,7 @@
 //! catalog syncs its reading progress.
 
 use crate::catalog::{self, Source};
-use crate::clock::now_ms;
+use crate::clock::{now_ms, now_nanos};
 use crate::cloud::{self, CloudStore};
 use crate::modules;
 use crate::opds::Version;
@@ -16,18 +16,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use url::Url;
 
 /// The file's envelope version.
 const CATALOGS_VERSION: u32 = 1;
 
 /// Held while the sources and their passwords change together, so a save and
 /// a sync never mix one catalog's address with another's password.
-static CHANGING: Mutex<()> = Mutex::new(());
+static SOURCES: Mutex<()> = Mutex::new(());
 
 /// Waits for another change of the sources to end, and keeps others out.
-pub fn changing() -> MutexGuard<'static, ()> {
-    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+pub fn lock_sources() -> MutexGuard<'static, ()> {
+    SOURCES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What the devices share of a catalog. The order decides which of two
@@ -58,30 +57,34 @@ impl Catalog {
         (self.url.trim_end_matches('/'), &self.user, self.version)
     }
 
-    /// Whether a password kept for `before` is still this catalog's: the same
-    /// user on the same server (scheme, host and port).
-    fn same_login(&self, before: &Catalog) -> bool {
-        let origin = |catalog: &Catalog| Url::parse(&catalog.url).map(|url| url.origin());
-        self.user == before.user && matches!((origin(self), origin(before)), (Ok(a), Ok(b)) if a == b)
+    /// Whether the password kept for a source is this catalog's too: the same
+    /// user on the same server.
+    fn same_login(&self, source: &Source) -> bool {
+        self.user == source.user && catalog::same_server(&self.url, &source.url)
     }
 }
 
-/// Whether a catalog may go to the clouds or come from them. Its id names a
-/// password in the credential store, which also keeps the clouds' tokens, so
-/// only ids like those the app makes are taken. An address with a password
-/// written into it stays on its device.
-fn shared(id: &str, catalog: &Catalog) -> bool {
-    !id.is_empty()
-        && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-'))
-        && !cloud::is_token_id(id)
-        && catalog::check_url(&catalog.url).is_ok_and(|url| url.password().is_none())
+/// Whether an id is like those the app makes. Only such ids go to the clouds
+/// or come from them: others could name a cloud's token in the credential store.
+fn shared_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-')) && !cloud::is_token_id(id)
 }
 
-/// A device's list of catalogs by id, and when it learned that others were removed.
+/// Whether a catalog may go to the clouds or come from them: a web address
+/// under an id of ours. One with a password written into it stays on its device.
+fn shared(id: &str, catalog: &Catalog) -> bool {
+    shared_id(id) && catalog::check_url(&catalog.url).is_ok_and(|url| url.password().is_none())
+}
+
+/// A device's list of catalogs by id, and what it knows of ids no longer used.
 #[derive(Debug, Default, Clone, PartialEq)]
 struct Catalogs {
     kept: BTreeMap<String, Catalog>,
+    /// When a catalog was removed (ms).
     removed: BTreeMap<String, u64>,
+    /// The id a catalog goes on under since it was found to be the same as
+    /// another: always a smaller one, so following them ends.
+    joined: BTreeMap<String, String>,
 }
 
 /// The list as its file keeps it; unknown fields are tolerated on load.
@@ -91,6 +94,17 @@ struct CatalogsFile<T> {
     catalogs: BTreeMap<String, T>,
     #[serde(default)]
     removed: BTreeMap<String, u64>,
+    #[serde(default)]
+    joined: BTreeMap<String, String>,
+}
+
+/// The id a catalog goes on under, by what was joined: its own when nothing was.
+fn id_now<'a>(joined: &'a BTreeMap<String, String>, id: &'a str) -> &'a str {
+    let mut id = id;
+    while let Some(next) = joined.get(id).filter(|next| next.as_str() < id) {
+        id = next;
+    }
+    id
 }
 
 impl Catalogs {
@@ -99,6 +113,7 @@ impl Catalogs {
         Catalogs {
             kept: state.sources.iter().map(|source| (source.id.clone(), Catalog::of(source))).collect(),
             removed: state.removed_sources.clone(),
+            joined: state.joined_sources.clone(),
         }
     }
 
@@ -108,13 +123,14 @@ impl Catalogs {
         let file: CatalogsFile<Value> = serde_json::from_slice(body).ok()?;
         let read = |(id, value)| Some((id, serde_json::from_value::<Catalog>(value).ok()?));
         let kept = file.catalogs.into_iter().filter_map(read).filter(|(id, catalog)| shared(id, catalog)).collect();
-        Some(Catalogs { kept, removed: file.removed })
+        let joined = file.joined.into_iter().filter(|(id, into)| shared_id(id) && shared_id(into)).collect();
+        Some(Catalogs { kept, removed: file.removed, joined })
     }
 
     /// The file of this list: the same bytes for the same list.
     fn render(&self) -> CmdResult<Vec<u8>> {
         let catalogs = self.kept.iter().filter(|(id, catalog)| shared(id, catalog)).map(|(id, catalog)| (id.clone(), catalog)).collect();
-        let file = CatalogsFile { version: CATALOGS_VERSION, catalogs, removed: self.removed.clone() };
+        let file = CatalogsFile { version: CATALOGS_VERSION, catalogs, removed: self.removed.clone(), joined: self.joined.clone() };
         serde_json::to_vec(&file).map_err(|e| e.to_string())
     }
 
@@ -129,127 +145,109 @@ impl Catalogs {
             let latest = self.removed.entry(id).or_default();
             *latest = at.max(*latest);
         }
+        for (id, into) in other.joined {
+            let now = self.joined.entry(id).or_insert_with(|| into.clone());
+            if into < *now {
+                *now = into;
+            }
+        }
     }
 
     /// Leaves each catalog once: kept or removed, whichever came later, and
-    /// the same catalog added on several devices under one of its ids, which
-    /// every device picks alike. The other ids count as removed.
-    fn settle(&mut self) {
-        let Catalogs { kept, removed } = self;
+    /// the same catalog added on several devices under the smallest of its
+    /// ids. What a device still says of a joined id, it says of the catalog
+    /// that id goes on under.
+    fn combine(&mut self) {
+        let Catalogs { kept, removed, joined } = self;
+        for (id, catalog) in std::mem::take(kept) {
+            let latest = kept.entry(id_now(joined, &id).to_string()).or_insert_with(|| catalog.clone());
+            if catalog > *latest {
+                *latest = catalog;
+            }
+        }
+        for (id, at) in std::mem::take(removed) {
+            let latest = removed.entry(id_now(joined, &id).to_string()).or_default();
+            *latest = at.max(*latest);
+        }
         kept.retain(|id, catalog| removed.get(id).is_none_or(|at| catalog.changed > *at));
         removed.retain(|id, _| !kept.contains_key(id));
-        let mut first_ids: Vec<(String, Catalog)> = Vec::new();
+        let mut once: Vec<(String, Catalog)> = Vec::new();
         for (id, catalog) in std::mem::take(kept) {
-            match first_ids.iter_mut().find(|(_, first)| first.key() == catalog.key()) {
-                Some((_, first)) => {
-                    removed.insert(id, catalog.changed);
+            match once.iter_mut().find(|(_, first)| first.key() == catalog.key()) {
+                Some((first_id, first)) => {
+                    joined.insert(id, first_id.clone());
                     if catalog > *first {
                         *first = catalog;
                     }
                 }
-                None => first_ids.push((id, catalog)),
+                None => once.push((id, catalog)),
             }
         }
-        kept.extend(first_ids);
+        kept.extend(once);
     }
 
-    /// The id a source goes on under: its own, or that of the same catalog
-    /// under another id; `None` when the catalog is gone.
+    /// The id a source goes on under: its own or the one it was joined with,
+    /// else that of the same catalog added anew; `None` when it is gone.
     fn id_of(&self, source: &Source) -> Option<&str> {
         let catalog = Catalog::of(source);
-        let own = self.kept.get_key_value(&source.id);
+        let own = self.kept.get_key_value(id_now(&self.joined, &source.id));
         own.or_else(|| self.kept.iter().find(|(_, kept)| kept.key() == catalog.key())).map(|(id, _)| id.as_str())
     }
 }
 
-/// What the merged list changes on this device.
-#[derive(Debug, Default, PartialEq)]
-struct Change {
-    sources: Vec<Source>,
-    removed: BTreeMap<String, u64>,
-    /// Sources whose password is for another login than the one that came:
-    /// forgotten before the new address is ever used.
-    other_login: Vec<String>,
-    /// Passwords to take along, from a source's old id to the one it goes on under.
-    moved: Vec<(String, String)>,
-    /// Ids no longer used, whose passwords go.
-    gone: Vec<String>,
-}
-
-/// What merging the other devices' lists comes to: the sources in their order
-/// here (new ones at the end), each keeping this device's choice of the one
-/// that syncs progress.
-fn merge(state: &State, others: Catalogs) -> Change {
-    let mut merged = Catalogs::of(state);
-    merged.add(others);
-    merged.settle();
-    let mut change = Change::default();
-    let mut order: Vec<&str> = Vec::new();
-    let mut syncs = None;
-    for source in &state.sources {
-        let id = merged.id_of(source);
-        if id != Some(&source.id) {
-            change.gone.push(source.id.clone());
-        }
-        let Some(id) = id else { continue };
-        if id != source.id {
-            change.moved.push((source.id.clone(), id.into()));
-        } else if !merged.kept[id].same_login(&Catalog::of(source)) {
-            change.other_login.push(id.into());
-        }
-        if source.sync {
-            syncs = Some(id);
-        }
-        if !order.contains(&id) {
-            order.push(id);
+/// This device's sources for a combined list: in their order here, new ones at
+/// the end. Each keeps this device's choice of the one that syncs progress and
+/// its password, the latest one kept when several sources became one; a
+/// catalog that is new here, or went to another server or user, starts without.
+fn sources_from(list: &Catalogs, here: &[Source], has_password: impl Fn(&Source) -> bool) -> Vec<Source> {
+    let mut before: Vec<(&str, Vec<&Source>)> = Vec::new();
+    for source in here {
+        let Some(id) = list.id_of(source) else { continue };
+        match before.iter_mut().find(|(known, _)| *known == id) {
+            Some((_, same)) => same.push(source),
+            None => before.push((id, vec![source])),
         }
     }
-    let new: Vec<&str> = merged.kept.keys().map(String::as_str).filter(|id| !order.contains(id)).collect();
-    order.extend(new);
-    change.sources = order
-        .into_iter()
-        .map(|id| {
-            let Catalog { changed, name, url, user, version } = merged.kept[id].clone();
-            Source { id: id.into(), name, url, user, sync: syncs == Some(id), version, changed }
-        })
-        .collect();
-    change.removed = merged.removed;
-    change
+    let new: Vec<&str> = list.kept.keys().map(String::as_str).filter(|id| before.iter().all(|(known, _)| known != id)).collect();
+    before.extend(new.into_iter().map(|id| (id, Vec::new())));
+    let source = |(id, mut same): (&str, Vec<&Source>)| {
+        let catalog = &list.kept[id];
+        let sync = same.iter().any(|source| source.sync);
+        same.retain(|source| catalog.same_login(source));
+        same.sort_by_key(|source| std::cmp::Reverse(source.changed));
+        let login = match same[..] {
+            [only] => Some(only),
+            _ => same.iter().copied().find(|source| has_password(source)),
+        };
+        let password_id = login.map_or_else(|| format!("{id}-{:x}", now_nanos()), |source| source.password_id().to_string());
+        let Catalog { changed, name, url, user, version } = catalog.clone();
+        Source { id: id.into(), name, url, user, sync, version, changed, password_id }
+    };
+    before.into_iter().map(source).collect()
 }
 
 /// Merges the other devices' lists into this device's; true when its catalogs
-/// changed. A password that can't be moved or forgotten stops the change, to
-/// be tried again next time.
+/// changed. Passwords no source uses any more are forgotten.
 fn apply(store: &Store, others: Catalogs) -> CmdResult<bool> {
-    let _changing = changing();
-    let state = store.read(State::clone);
-    let change = merge(&state, others);
-    if change.sources == state.sources && change.removed == state.removed_sources {
+    let _lock = lock_sources();
+    let (here, own) = store.read(|s| (s.sources.clone(), Catalogs::of(s)));
+    let mut list = own.clone();
+    list.add(others);
+    list.combine();
+    if list == own {
         return Ok(false);
     }
-    for id in &change.other_login {
-        Active::forget_password(id);
-        if Active::has_password(id) {
-            return Err("The password of a changed catalog could not be forgotten".into());
-        }
-    }
-    for (from, to) in &change.moved {
-        if cloud::is_token_id(from) || Active::has_password(to) {
-            continue;
-        }
-        if let Some(password) = Active::password(from) {
-            Active::save_password(to, &password)?;
-        }
-    }
-    let changed = change.sources != state.sources;
+    let sources = sources_from(&list, &here, |source| Active::has_password(source.password_id()));
+    let changed = list.kept != own.kept;
+    let unused = here.into_iter().filter(|before| sources.iter().all(|source| source.password_id() != before.password_id())).collect::<Vec<_>>();
     store
         .update(|s| {
-            s.sources = change.sources;
-            s.removed_sources = change.removed;
+            s.sources = sources;
+            s.removed_sources = list.removed;
+            s.joined_sources = list.joined;
         })
         .map_err(|e| e.to_string())?;
-    // Never a cloud's token, which a source written into the config by hand could name.
-    change.gone.iter().filter(|id| !cloud::is_token_id(id)).for_each(|id| Active::forget_password(id));
+    unused.iter().for_each(catalog::forget_password);
     Ok(changed)
 }
 
@@ -293,7 +291,7 @@ fn sync_through(store: &Store, clouds: &[&dyn CloudStore]) -> CmdResult<bool> {
 
 /// A time for a change made here: now, but always after what this device saw
 /// last, so another device's fast clock can't undo it.
-fn after(seen: u64) -> u64 {
+fn time_after(seen: u64) -> u64 {
     now_ms().max(seen.saturating_add(1))
 }
 
@@ -304,16 +302,22 @@ pub fn stamp(state: &State, source: &mut Source) {
     let before = state.sources.iter().find(|s| s.id == source.id);
     source.changed = before.map_or(0, |s| s.changed);
     if before.is_none_or(|s| Catalog::of(s) != Catalog::of(source)) {
-        source.changed = after(source.changed);
+        source.changed = time_after(source.changed);
     }
 }
 
-/// Removes a source here and for every device; false when there is none with the id.
-pub fn remove(state: &mut State, id: &str) -> bool {
-    let Some(i) = state.sources.iter().position(|source| source.id == id) else { return false };
+/// Removes a source here and for every device; returns it, for its password.
+pub fn remove(state: &mut State, id: &str) -> Option<Source> {
+    let i = state.sources.iter().position(|source| source.id == id)?;
     let source = state.sources.remove(i);
-    state.removed_sources.insert(source.id, after(source.changed));
-    true
+    state.removed_sources.insert(source.id.clone(), time_after(source.changed));
+    Some(source)
+}
+
+/// The source with an id, or the one it was joined with since.
+pub fn source_now<'a>(state: &'a State, id: &str) -> Option<&'a Source> {
+    let id = id_now(&state.joined_sources, id);
+    state.sources.iter().find(|source| source.id == id)
 }
 
 #[cfg(test)]
@@ -334,12 +338,23 @@ mod tests {
         Catalogs::parse(&Catalogs::of(state).render().unwrap()).unwrap()
     }
 
-    /// The state after merging, as `apply` leaves it.
+    /// The state after merging, as `apply` leaves it; every source here has a
+    /// password but those named without one.
+    fn merged_without(here: &State, others: &[&State], without: &[&str]) -> State {
+        let mut list = Catalogs::of(here);
+        others.iter().for_each(|other| list.add(sent(other)));
+        list.combine();
+        let sources = sources_from(&list, &here.sources, |source| !without.contains(&source.password_id()));
+        State { sources, removed_sources: list.removed, joined_sources: list.joined, ..Default::default() }
+    }
+
     fn merged(here: &State, others: &[&State]) -> State {
-        let mut lists = Catalogs::default();
-        others.iter().for_each(|other| lists.add(sent(other)));
-        let change = merge(here, lists);
-        State { sources: change.sources, removed_sources: change.removed, ..Default::default() }
+        merged_without(here, others, &[])
+    }
+
+    /// The lists are the same on both devices.
+    fn agree(a: &State, b: &State) {
+        assert_eq!(Catalogs::of(a), Catalogs::of(b));
     }
 
     const HOME: &str = "https://books.example/opds";
@@ -350,28 +365,31 @@ mod tests {
         pc.sources[0].sync = true;
         pc.sources[0].version = Version::V2;
         let phone = merged(&state(&[]), &[&pc]);
-        assert_eq!(phone.sources, [Source { sync: false, ..pc.sources[0].clone() }]);
-        assert_eq!(merged(&pc, &[&phone]).sources, pc.sources, "and the mark stays where it was set");
+        agree(&phone, &pc);
+        assert!(!phone.sources[0].sync);
+        assert_ne!(phone.sources[0].password_id(), "a1", "a password another install keeps under the id isn't taken");
+        let pc = merged(&pc, &[&phone]);
+        assert!(pc.sources[0].sync, "the mark stays where it was set");
+        assert_eq!(pc.sources[0].password_id(), "a1");
     }
 
     #[test]
     fn the_later_change_wins_in_either_direction() {
         let older = state(&[source("a1", HOME, 5)]);
         let newer = state(&[Source { name: "Renamed".into(), ..source("a1", HOME, 6) }]);
-        assert_eq!(merged(&older, &[&newer]).sources, newer.sources);
-        assert_eq!(merged(&newer, &[&older]).sources, newer.sources);
+        agree(&merged(&older, &[&newer]), &newer);
+        agree(&merged(&newer, &[&older]), &newer);
     }
 
     #[test]
     fn a_removed_catalog_stays_removed_unless_changed_later() {
         let phone = state(&[source("a1", HOME, 5), source("b2", "https://other.example/opds", 5)]);
         let mut pc = phone.clone();
-        assert!(remove(&mut pc, "a1"));
-        assert!(!remove(&mut pc, "a1"));
+        assert_eq!(remove(&mut pc, "a1"), Some(phone.sources[0].clone()));
+        assert_eq!(remove(&mut pc, "a1"), None);
         let after = merged(&phone, &[&pc]);
-        assert_eq!(after.sources, [phone.sources[1].clone()]);
-        assert_eq!(merged(&pc, &[&phone]).sources, after.sources, "the phone's old list doesn't bring it back");
-        assert_eq!(merge(&phone, sent(&pc)).gone, ["a1"], "its password goes too");
+        assert_eq!(after.sources.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["b2"]);
+        agree(&merged(&pc, &[&phone]), &after);
 
         let edited = state(&[source("a1", HOME, u64::MAX)]);
         let back = merged(&pc, &[&edited]);
@@ -385,19 +403,42 @@ mod tests {
         let pc = state(&[source("a1", HOME, 0)]);
         let mut phone = state(&[source("b2", &format!("{HOME}/"), 0)]);
         phone.sources[0].sync = true;
-        let change = merge(&phone, sent(&pc));
-        assert_eq!(change.moved, [("b2".to_string(), "a1".to_string())]);
-        assert_eq!(change.gone, ["b2"]);
-        assert!(change.other_login.is_empty());
-        assert!(change.sources[0].sync, "the mark goes along");
-
         let (on_phone, on_pc) = (merged(&phone, &[&pc]), merged(&pc, &[&phone]));
-        assert_eq!(Catalogs::of(&on_phone), Catalogs::of(&on_pc), "both devices come to the same list");
-        assert_eq!(on_pc.sources.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["a1"]);
-        // A third device still with the other id takes its password along too,
-        // even though that id is already recorded as removed.
-        let tablet = state(&[source("b2", HOME, 0)]);
-        assert_eq!(merge(&tablet, sent(&on_pc)).moved, [("b2".to_string(), "a1".to_string())]);
+        agree(&on_phone, &on_pc);
+        let [source] = &on_phone.sources[..] else { panic!("one catalog") };
+        assert_eq!((source.id.as_str(), source.password_id()), ("a1", "b2"), "with the password kept here");
+        assert!(source.sync, "and the mark");
+    }
+
+    #[test]
+    fn a_device_with_the_old_id_follows_a_joined_catalog() {
+        let pc = merged(&state(&[source("a1", HOME, 1)]), &[&state(&[source("b2", HOME, 1)])]);
+        // Changed on the PC before the phone, still with b2, synced.
+        let mut changed = pc.clone();
+        changed.sources[0] = Source { version: Version::V2, changed: 2, ..pc.sources[0].clone() };
+        let mut phone = state(&[source("b2", HOME, 1)]);
+        phone.sources[0].sync = true;
+        let on_phone = merged(&phone, &[&changed]);
+        agree(&on_phone, &changed);
+        assert_eq!(on_phone.sources[0].password_id(), "b2");
+        assert!(on_phone.sources[0].sync);
+
+        // Or changed on the phone: the same catalog changes, no second one comes.
+        let renamed = state(&[Source { name: "Renamed".into(), url: "https://books.example/new".into(), ..source("b2", HOME, 3) }]);
+        let on_pc = merged(&changed, &[&renamed]);
+        assert_eq!(on_pc.sources.iter().map(|s| (s.id.as_str(), s.name.as_str())).collect::<Vec<_>>(), [("a1", "Renamed")]);
+        agree(&merged(&renamed, &[&changed]), &on_pc);
+
+        // Or removed there: it is gone.
+        remove(&mut phone, "b2").unwrap();
+        assert!(merged(&changed, &[&phone]).sources.is_empty());
+    }
+
+    #[test]
+    fn of_two_sources_here_that_are_one_the_latest_password_stays() {
+        let here = state(&[source("a1", HOME, 1), source("b2", HOME, 2)]);
+        assert_eq!(merged(&here, &[]).sources[0].password_id(), "b2");
+        assert_eq!(merged_without(&here, &[], &["b2"]).sources[0].password_id(), "a1");
     }
 
     #[test]
@@ -413,12 +454,12 @@ mod tests {
     #[test]
     fn a_password_never_follows_a_catalog_to_another_server_or_user() {
         let here = state(&[source("a1", HOME, 1)]);
-        let other_login = |source: Source| merge(&here, sent(&state(&[source]))).other_login;
+        let password_id = |source: Source| merged(&here, &[&state(&[source])]).sources[0].password_id().to_string();
         for url in ["https://evil.example/opds", "http://books.example/opds", "https://books.example:8443/opds"] {
-            assert_eq!(other_login(source("a1", url, 2)), ["a1"], "{url}");
+            assert_ne!(password_id(source("a1", url, 2)), "a1", "{url}");
         }
-        assert_eq!(other_login(Source { user: "other".into(), ..source("a1", HOME, 2) }), ["a1"]);
-        assert!(other_login(source("a1", "https://books.example/library/opds", 2)).is_empty(), "the same server");
+        assert_ne!(password_id(Source { user: "other".into(), ..source("a1", HOME, 2) }), "a1");
+        assert_eq!(password_id(source("a1", "https://books.example/library/opds", 2)), "a1", "the same server");
     }
 
     #[test]
@@ -445,7 +486,7 @@ mod tests {
     fn an_address_with_a_password_in_it_stays_on_its_device() {
         let here = state(&[source("a1", "https://me:secret@books.example/opds", 1)]);
         assert!(!String::from_utf8(Catalogs::of(&here).render().unwrap()).unwrap().contains("secret"));
-        assert_eq!(merged(&here, &[&state(&[])]).sources, here.sources);
+        agree(&merged(&here, &[&state(&[])]), &here);
     }
 
     #[test]
@@ -484,7 +525,7 @@ mod tests {
         assert!(!sync_through(&pc, &clouds).unwrap());
         assert_eq!(cloud.names(), ["catalogs-pc.json"]);
         assert!(sync_through(&phone, &clouds).unwrap());
-        assert_eq!(phone.read(|s| s.sources.clone()), pc.read(|s| s.sources.clone()));
+        agree(&phone.read(State::clone), &pc.read(State::clone));
         assert_eq!(cloud.names(), ["catalogs-pc.json", "catalogs-phone.json"]);
         let puts = cloud.puts();
         assert!(!sync_through(&phone, &clouds).unwrap());
@@ -493,7 +534,7 @@ mod tests {
 
         // Another device's broken file costs nothing but itself.
         cloud.files.lock().unwrap().insert("catalogs-tab.json".into(), b"not json".to_vec());
-        phone.update(|s| assert!(remove(s, "a1"))).unwrap();
+        phone.update(|s| assert!(remove(s, "a1").is_some())).unwrap();
         assert!(!sync_through(&phone, &clouds).unwrap());
         assert!(sync_through(&pc, &clouds).unwrap());
         assert!(pc.read(|s| s.sources.is_empty()));
