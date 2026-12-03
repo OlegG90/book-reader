@@ -212,10 +212,11 @@ fn open_outside(window: &Window, originals: &Originals, book: Outside) {
 }
 
 /// A book is open (or not): on a phone the screen stays on, the system bars
-/// hide, and the volume keys turn pages if that setting is on.
+/// hide, and the volume keys turn pages and a finger on the left side sets the
+/// brightness if those settings are on.
 #[tauri::command(async)]
-pub(crate) fn set_reading(on: bool, volume_keys: bool) -> CmdResult<()> {
-    Active::set_reading(on, volume_keys)
+pub(crate) fn set_reading(on: bool, volume_keys: bool, brightness_swipe: bool) -> CmdResult<()> {
+    Active::set_reading(on, volume_keys, brightness_swipe)
 }
 
 /// While reading on a phone: the navigation bar shows with the reading menu, and hides with it.

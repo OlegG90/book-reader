@@ -42,6 +42,7 @@ export function readSettings(stored: Record<string, unknown>): Settings {
     offerLibrary: stored.offerLibrary !== false,
     libraryToTray: stored.libraryToTray === true,
     volumeKeys: stored.volumeKeys === true,
+    brightnessSwipe: stored.brightnessSwipe !== false,
     swipePanels: stored.swipePanels !== false,
     swipePages: stored.swipePages !== false,
   booksWifiOnly: stored.booksWifiOnly !== false,

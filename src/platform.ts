@@ -1,5 +1,6 @@
 import { addPluginListener, invoke } from '@tauri-apps/api/core'
 import { onBackButtonPress } from '@tauri-apps/api/app'
+import type { PanelValues } from './settings-panel'
 
 /** True in the phone app (an Android WebView); false on the desktop. */
 export const isAndroid = /Android/.test(navigator.userAgent)
@@ -13,9 +14,9 @@ export function deleteFileNote(count = 1): string {
   return isAndroid ? 'The files are deleted from the phone.' : 'The files go to the Recycle Bin.'
 }
 
-/** While a book is open: on a phone the screen stays on, the system bars hide, and the volume keys turn pages if the setting is on. Nothing to do on the desktop. */
-export function setReading(on: boolean, volumeKeys: boolean): void {
-  if (isAndroid) void invoke('set_reading', { on, volumeKeys }).catch(console.error)
+/** While a book is open: on a phone the screen stays on, the system bars hide, and the volume keys turn pages and a finger on the left side sets the brightness if those settings are on. Nothing to do on the desktop. */
+export function setReading(on: boolean, { volumeKeys, brightnessSwipe }: Pick<PanelValues, 'volumeKeys' | 'brightnessSwipe'>): void {
+  if (isAndroid) void invoke('set_reading', { on, volumeKeys, brightnessSwipe }).catch(console.error)
 }
 
 /** While a book is open on a phone: the navigation bar shows with the reading menu, and hides with it. Nothing to do on the desktop. */
@@ -39,6 +40,28 @@ export function initIncoming(open: () => void): void {
 export function initVolumeKeys(onKey: (direction: 'next' | 'prev') => void): void {
   if (!isAndroid) return
   void addPluginListener<{ direction: 'next' | 'prev' }>('system', 'volumeKey', ({ direction }) => onKey(direction)).catch(console.error)
+}
+
+/** How long (ms) the brightness stays on the page after its last change. */
+const BRIGHTNESS_SHOWN_MS = 800
+
+/**
+ * The page's side of the phone's brightness gesture, which Brightness.kt runs
+ * and calls through `window.brightness`: `free` says whether nothing lies over
+ * the book, and `label` shows the level for a moment as it changes. (Not a
+ * plugin event: the phone needs an answer, and see pollOauthAnswer.)
+ */
+export function initBrightness(label: HTMLElement, free: () => boolean): void {
+  if (!isAndroid) return
+  let timer: number | undefined
+  /** Shows the level in percent; null is the phone's own brightness. */
+  const show = (percent: number | null) => {
+    label.textContent = percent == null ? 'Brightness: as the phone' : `Brightness: ${percent}%`
+    label.hidden = false
+    clearTimeout(timer)
+    timer = window.setTimeout(() => (label.hidden = true), BRIGHTNESS_SHOWN_MS)
+  }
+  Object.assign(window, { brightness: { free, show } })
 }
 
 /** Calls `arrived` when the phone says a Google sign-in answer came back on

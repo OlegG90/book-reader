@@ -43,6 +43,7 @@ class PasswordArgs {
 class ReadingArgs {
   var on: Boolean = false
   var volumeKeys: Boolean = false
+  var brightnessSwipe: Boolean = false
 }
 
 @InvokeArg
@@ -76,7 +77,8 @@ class IdsArgs {
  *   can delete it.
  * - Catalog passwords, encrypted with a key kept in the Android Keystore.
  * - Reading: the screen stays on, the system bars hide (the navigation bar
- *   comes back with the reading menu), volume keys turn pages.
+ *   comes back with the reading menu), volume keys turn pages, a finger on
+ *   the left side sets the brightness (Brightness.kt).
  */
 @TauriPlugin
 class SystemPlugin(private val activity: Activity) : Plugin(activity) {
@@ -95,6 +97,10 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
   /** Volume keys turn pages (a setting, and only while a book is open). */
   @Volatile var volumeKeys = false
 
+  /** The screen's brightness while reading, for MainActivity's touch handling. */
+  var brightness: Brightness? = null
+    private set
+
   /** A book is open; its reading menu is shown (the navigation bar then shows too). */
   private var reading = false
   private var menuShown = false
@@ -107,6 +113,7 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
 
   override fun load(webView: WebView) {
     instance = this
+    brightness = Brightness(activity, webView)
     if (!takeOauth(activity.intent)) takeBook(activity.intent)
   }
 
@@ -290,10 +297,11 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
 
   /**
    * A book is open (or not): the screen stays on, the status and navigation
-   * bars hide (a swipe from the edge brings them back for a moment), and the
-   * volume keys turn pages when `volumeKeys` (the setting) is on. Asked again
-   * while reading (a setting changed), it keeps the navigation bar as the
-   * reading menu has it.
+   * bars hide (a swipe from the edge brings them back for a moment), the
+   * volume keys turn pages when `volumeKeys` (the setting) is on, and the
+   * reader's own brightness shows when `brightnessSwipe` (the setting) is on.
+   * Asked again while reading (a setting changed), it keeps the navigation bar
+   * as the reading menu has it.
    */
   @Command
   fun reading(invoke: Invoke) {
@@ -304,6 +312,7 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
       val window = activity.window
       if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      brightness?.turn(on && args.brightnessSwipe)
       // A closed book takes its menu with it: the next one opens without.
       if (!on) menuShown = false
       reading = on

@@ -60,8 +60,8 @@ impl Platform for Desktop {
         trash::delete(path).map_err(|e| e.to_string())
     }
 
-    /// The desktop has no screen timeout, status bar or volume keys to manage while reading.
-    fn set_reading(_on: bool, _volume_keys: bool) -> Result<(), String> {
+    /// The desktop has no screen timeout, status bar, volume keys or brightness to manage while reading.
+    fn set_reading(_on: bool, _volume_keys: bool, _brightness_swipe: bool) -> Result<(), String> {
         Ok(())
     }
 
