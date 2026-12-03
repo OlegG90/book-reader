@@ -4,6 +4,7 @@
 //! JSON feeds of OPDS 2.0 are read in opds2.rs, into the same `Feed`.
 
 use crate::formats;
+use crate::metadata::clean;
 use crate::xml::{attr, invalid, last_two, local_name, walk_xml, Xml};
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -64,12 +65,21 @@ pub struct Feed {
     pub entries: Vec<Entry>,
     /// The next page of a long list.
     pub next: Option<String>,
-    /// For searching the catalog: the OpenSearch description (1.x), or the
-    /// search address's template itself (2.0).
-    pub search: Option<String>,
+    /// How the catalog is searched.
+    #[serde(skip)]
+    pub search: Option<Search>,
     /// The same page in the other version, if the feed links to it.
     #[serde(skip)]
     pub alternate: Option<String>,
+}
+
+/// Where a feed says its search is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Search {
+    /// The address of an OpenSearch description, which has the template (1.x).
+    Description(String),
+    /// The search address's template itself (2.0).
+    Template(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -179,7 +189,7 @@ struct Draft {
 
 impl Draft {
     fn finish(self) -> Option<Entry> {
-        let title = self.title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = clean(&self.title);
         let summary = self.summary.trim().to_string();
         if !self.files.is_empty() {
             return Some(Entry::Book(Book {
@@ -217,7 +227,7 @@ pub fn parse_feed(xml: &str, url: &str) -> io::Result<Feed> {
                     let href = attr(e, "href").and_then(|h| resolve(&base, &h));
                     match rel.as_str() {
                         "next" => feed.next = href,
-                        "search" => feed.search = href,
+                        "search" => feed.search = href.map(Search::Description),
                         "alternate" if attr(e, "type").is_some_and(|t| t.starts_with("application/opds+json")) => feed.alternate = href,
                         _ => {}
                     }
@@ -340,7 +350,7 @@ mod tests {
     fn reads_folders_books_and_feed_links() {
         let feed = parse_feed(ROOT, "https://books.example/opds").unwrap();
         assert_eq!(feed.title, "Calibre-Web");
-        assert_eq!(feed.search.as_deref(), Some("https://books.example/opds/osd"));
+        assert_eq!(feed.search, Some(Search::Description("https://books.example/opds/osd".into())));
         assert_eq!(feed.next.as_deref(), Some("https://books.example/opds/books?offset=60"));
         assert_eq!(feed.alternate.as_deref(), Some("https://books.example/opds/v2"));
         assert_eq!(feed.entries.len(), 2, "a book with no readable format is left out");

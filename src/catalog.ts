@@ -58,7 +58,6 @@ export interface Feed {
   title: string
   entries: CatalogEntry[]
   next: string | null
-  search: string | null
 }
 
 const EXTENSION_FORMAT: Record<string, FileFormat> = { epub: 'epub', fb2: 'fb2', 'fb2.zip': 'fb2Zip', fbz: 'fb2Zip' }

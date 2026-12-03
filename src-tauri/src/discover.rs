@@ -7,6 +7,7 @@ use crate::net::{self, Auth, Login, Reply};
 use crate::opds::Version;
 use serde::Serialize;
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 use url::Url;
 
 /// A catalog found on a server, in one version of the format.
@@ -20,6 +21,10 @@ pub struct Found {
 
 /// The versions looked for, the one to prefer first.
 const VERSIONS: [Version; 2] = [Version::V2, Version::V1];
+
+/// After this long a failed request ends the search: a server that hangs at
+/// one address would keep the reader waiting at each of them.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Finds the catalogs behind `typed`, at most one in each version, the
 /// preferred version first. With `chosen` versions it finds exactly those,
@@ -68,7 +73,8 @@ fn addresses(typed: &Url) -> VecDeque<Url> {
         above.set_path(path);
         above
     });
-    let bases: Vec<Url> = [typed.clone()].into_iter().chain(above).chain([under(typed, "opds"), under(&root, "opds")]).collect();
+    let below = (!path.ends_with("/opds")).then(|| under(typed, "opds"));
+    let bases: Vec<Url> = [typed.clone()].into_iter().chain(above).chain(below).chain([under(&root, "opds")]).collect();
     let versioned = bases.iter().filter(|b| b.path().trim_end_matches('/').ends_with("/opds")).flat_map(|b| [under(b, "v2"), under(b, "v1.2")]);
     let mut addresses = VecDeque::new();
     for address in bases.iter().cloned().chain(versioned) {
@@ -91,6 +97,7 @@ fn find_with(
     let server = typed.host_str().unwrap_or("The server");
     let needed = chosen.unwrap_or(&VERSIONS);
     let has = |found: &[Found], version: Version| found.iter().any(|f| f.version == version);
+    let started = Instant::now();
     let mut queue = addresses(typed);
     let mut tried: Vec<Url> = Vec::new();
     let mut found: Vec<Found> = Vec::new();
@@ -113,6 +120,9 @@ fn find_with(
                 Ok(reply) => reply,
                 Err(e) => {
                     trouble.get_or_insert(e);
+                    if started.elapsed() > PATIENCE {
+                        break 'search;
+                    }
                     break;
                 }
             };
@@ -177,9 +187,7 @@ mod tests {
         find_with(&url(typed), chosen, false, |address, accept| {
             let asked = if accept == Version::V2.accept() { Version::V2 } else { Version::V1 };
             let (status, body) = server(url(address).path(), asked);
-            let mut reply = Reply::for_test(status, body.as_bytes());
-            reply.url = address.into();
-            Ok(reply)
+            Ok(Reply::for_test_from(address, status, body.as_bytes()))
         })
     }
 
@@ -283,11 +291,7 @@ mod tests {
         let search = |catalog: &'static str| {
             find_with(&url("https://books.example"), None, false, |address, _| match url(address).path() {
                 "/" => Err("books.example sent the request on to another server".into()),
-                path if path == catalog => {
-                    let mut reply = Reply::for_test(200, ATOM.as_bytes());
-                    reply.url = address.into();
-                    Ok(reply)
-                }
+                path if path == catalog => Ok(Reply::for_test_from(address, 200, ATOM.as_bytes())),
                 _ => Ok(Reply::for_test(404, b"")),
             })
         };
@@ -299,7 +303,7 @@ mod tests {
     fn looks_at_the_usual_addresses() {
         let paths = |typed: &str| addresses(&url(typed)).iter().map(|a| a.path().to_string()).collect::<Vec<_>>();
         assert_eq!(paths("https://books.example"), ["/", "/opds", "/opds/v2", "/opds/v1.2"]);
-        assert_eq!(paths("https://books.example/opds"), ["/opds", "/opds/opds", "/opds/v2", "/opds/v1.2", "/opds/opds/v2", "/opds/opds/v1.2"]);
+        assert_eq!(paths("https://books.example/opds"), ["/opds", "/opds/v2", "/opds/v1.2"]);
         let beside = paths("https://books.example/books/opds/v2");
         assert!(beside.iter().any(|p| p == "/books/opds") && beside.iter().any(|p| p == "/books/opds/v1.2"), "{beside:?}");
         assert_eq!(paths("https://books.example/books/")[..3], ["/books/", "/books/opds", "/opds"]);

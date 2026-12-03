@@ -1,7 +1,8 @@
 //! OPDS 2.0 catalogs: reading their JSON feeds into the same `Feed` the Atom
 //! ones (opds.rs) give, so the catalog screen shows both alike.
 
-use crate::opds::{resolve, Book, BookFile, Entry, Feed, FileFormat};
+use crate::metadata::clean;
+use crate::opds::{resolve, Book, BookFile, Entry, Feed, FileFormat, Search};
 use crate::xml::invalid;
 use serde_json::Value;
 use std::io;
@@ -19,7 +20,7 @@ fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 /// A text of the feed, its spaces tidied; one given in several languages comes in one of them.
 fn text(value: &Value) -> String {
     let text = value.as_str().or_else(|| value.as_object()?.values().find_map(Value::as_str));
-    text.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")
+    clean(text.unwrap_or_default())
 }
 
 /// A link's relations: one, or a list of them.
@@ -29,7 +30,10 @@ fn has_rel(link: &Value, rel: &str) -> bool {
 
 /// Where a link leads, made absolute; a template is no address.
 fn href(base: &Url, link: &Value) -> Option<String> {
-    (link["templated"] != true).then(|| resolve(base, link["href"].as_str()?)).flatten()
+    if link["templated"] == true {
+        return None;
+    }
+    resolve(base, link["href"].as_str()?)
 }
 
 /// Whether a link leads to another page of the catalog, not to a web page.
@@ -124,7 +128,7 @@ pub fn parse_feed(json: &str, url: &str) -> io::Result<Feed> {
         title: text(&feed["metadata"]["title"]),
         entries,
         next: links.iter().find(|l| has_rel(l, "next")).and_then(|l| href(&base, l)),
-        search: links.iter().filter(|l| has_rel(l, "search")).find_map(|l| search_template(&base, l["href"].as_str()?)),
+        search: links.iter().filter(|l| has_rel(l, "search")).find_map(|l| search_template(&base, l["href"].as_str()?)).map(Search::Template),
         alternate: links
             .iter()
             // An Atom feed may also be news; a catalog says so.
@@ -145,7 +149,10 @@ fn search_template(base: &Url, template: &str) -> Option<String> {
     // `join` would percent-encode the braces, so resolve what is before them.
     let (before, after) = template.split_at(template.find('{')?);
     let searches = after.split('{').skip(1).any(|part| part.split_once('}').is_some_and(|(inside, _)| expression(inside).1.any(|name| name == "query")));
-    searches.then(|| Some(format!("{}{after}", resolve(base, before)?))).flatten()
+    if !searches {
+        return None;
+    }
+    Some(format!("{}{after}", resolve(base, before)?))
 }
 
 /// The search address for `query`: its place in the template filled in, and
@@ -229,7 +236,7 @@ mod tests {
         assert_eq!(feed.title, "Books");
         assert_eq!(feed.next.as_deref(), Some("https://books.example/opds/?page=2"));
         assert_eq!(feed.alternate.as_deref(), Some("https://books.example/opds/v1"));
-        assert_eq!(feed.search.as_deref(), Some("https://books.example/opds/search{?query,title,author}"));
+        assert_eq!(feed.search, Some(Search::Template("https://books.example/opds/search{?query,title,author}".into())));
         assert_eq!(feed.entries.len(), 2, "a web page is no folder");
         assert_eq!(folder(&feed.entries[0]), ("Authors", "https://books.example/opds/authors"));
         let book = book(&feed.entries[1]);

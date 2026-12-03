@@ -31,7 +31,12 @@ pub enum Auth {
 impl Reply {
     /// An answer for tests elsewhere.
     pub fn for_test(status: u16, body: &[u8]) -> Self {
-        Reply { status, url: String::new(), body: body.to_vec(), challenge: None }
+        Self::for_test_from("", status, body)
+    }
+
+    /// The same, from an address.
+    pub fn for_test_from(url: &str, status: u16, body: &[u8]) -> Self {
+        Reply { status, url: url.into(), body: body.to_vec(), challenge: None }
     }
 }
 

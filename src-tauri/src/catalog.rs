@@ -4,7 +4,7 @@
 //! Finding a server's catalogs, to add one, is in discover.rs.
 
 use crate::net::{self, Auth, Login, Reply};
-use crate::opds::{self, Feed, FileFormat, Version};
+use crate::opds::{self, Feed, FileFormat, Search, Version};
 use crate::platform::{Active, Platform};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -118,10 +118,10 @@ pub fn feed(source: &Source, url: Option<&str>) -> Result<Feed, String> {
 /// The source's search URL template: in its start page, or for OPDS 1.x in
 /// the OpenSearch description that page links to.
 pub fn search_template(source: &Source) -> Result<String, String> {
-    let search = feed(source, None)?.search.ok_or_else(|| format!("{} has no search", source.name))?;
-    let description = match source.version {
-        Version::V1 => search,
-        Version::V2 => return Ok(search),
+    let description = match feed(source, None)?.search {
+        Some(Search::Description(url)) => url,
+        Some(Search::Template(template)) => return Ok(template),
+        None => return Err(format!("{} has no search", source.name)),
     };
     let reply = fetch(source, &description, "application/opensearchdescription+xml, */*;q=0.5")?;
     opds::parse_search_template(&String::from_utf8_lossy(&reply.body), &description).map_err(|e| e.to_string())
