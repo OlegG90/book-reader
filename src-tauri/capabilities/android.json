@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "android",
+  "description": "Lets reader windows hear SystemPlugin.kt's events (volume keys, a book handed over, a sign-in answer)",
+  "platforms": ["android"],
+  "windows": ["reader-*"],
+  "permissions": ["system:allow-register-listener"]
+}
