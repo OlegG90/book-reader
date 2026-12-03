@@ -876,6 +876,7 @@ mod tests {
                     url: "https://books.example/opds".into(),
                     user: String::new(),
                     sync: true,
+                    ..Default::default()
                 });
                 s.settings.insert(
                     "disabledModules".into(),

@@ -358,6 +358,7 @@ mod tests {
             url: "https://books.example/opds".into(),
             user: String::new(),
             sync: false,
+            ..Default::default()
         });
         let catalogs = list(&state).into_iter().find(|m| m.id == id::CATALOGS).unwrap();
         assert!(catalogs.in_use);
@@ -380,6 +381,7 @@ mod tests {
             url: "https://books.example/opds".into(),
             user: String::new(),
             sync: false,
+            ..Default::default()
         });
         let next = BTreeSet::from([id::CATALOGS.into(), id::PROGRESS_SYNC.into()]);
         assert!(check_turning_off(&state, &next).is_err());

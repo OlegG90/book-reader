@@ -12,6 +12,7 @@ const source = (over: Partial<Source> = {}): Source => ({
   url: 'https://books.example/opds',
   user: '',
   sync: false,
+  version: '1.x',
   hasPassword: false,
   ...over,
 })
@@ -70,5 +71,59 @@ describe('sources panel sync state', () => {
     invokeMock.mockResolvedValue([source({ sync: true })])
     await panel.refresh()
     expect(host.textContent).not.toContain('Progress sync is turned off.')
+  })
+})
+
+describe('catalog versions', () => {
+  /** The inputs `save_catalog_source` was called with. */
+  const saves = () => invokeMock.mock.calls.filter(([name]) => name === 'save_catalog_source').map(([, args]) => args.input)
+  const button = (host: HTMLElement, text: string) => [...host.querySelectorAll('button')].find(b => b.textContent === text)!
+  const submit = async (host: HTMLElement) => {
+    host.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await vi.waitFor(() => expect(host.querySelector('.source-form')!.textContent).not.toContain('Looking for'))
+  }
+  const both = {
+    kind: 'choose',
+    options: [
+      { version: '2.0', url: 'https://books.example/opds/v2', title: 'Books' },
+      { version: '1.x', url: 'https://books.example/opds', title: 'Books' },
+    ],
+  }
+  const answer = (outcomes: object[], sources: Source[] = []) =>
+    invokeMock.mockImplementation(async name => (name === 'catalog_sources' ? sources : outcomes.shift()))
+
+  beforeEach(() => {
+    invokeMock.mockReset()
+  })
+
+  it('asks only when the server has both, and can keep both', async () => {
+    answer([both, { kind: 'saved', warning: null }])
+    const { host } = page()
+    button(host, 'Add catalog…').click()
+    const select = host.querySelector('select')!
+    expect(select.parentElement!.hidden).toBe(true)
+    await submit(host)
+    expect(select.parentElement!.hidden).toBe(false)
+    expect(select.value).toBe('2.0')
+    expect(host.textContent).toContain('Books comes in several formats')
+    select.value = '2.0 1.x'
+    await submit(host)
+    expect(saves().map(s => s.versions)).toEqual([null, ['2.0', '1.x']])
+    expect(host.querySelector('form')!.hidden).toBe(true)
+  })
+
+  it('shows and keeps the version of a saved catalog until its address changes', async () => {
+    answer([both], [source({ version: '2.0' })])
+    const { host, panel } = page()
+    await panel.refresh()
+    expect(host.textContent).toContain('OPDS 2.0 · https://books.example/opds')
+    button(host, 'Edit').click()
+    const select = host.querySelector('select')!
+    expect(select.value).toBe('2.0')
+    host.querySelector<HTMLInputElement>('input[type=url]')!.dispatchEvent(new Event('input'))
+    expect(select.parentElement!.hidden).toBe(true)
+    await submit(host)
+    expect(saves()[0].versions).toBeNull()
+    expect([...select.options].map(o => o.value)).toEqual(['2.0', '1.x'])
   })
 })

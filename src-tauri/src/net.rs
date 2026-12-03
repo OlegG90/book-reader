@@ -31,7 +31,7 @@ pub enum Auth {
 impl Reply {
     /// An answer for tests elsewhere.
     pub fn for_test(status: u16, body: &[u8]) -> Self {
-        Reply { status, body: body.to_vec(), challenge: None }
+        Reply { status, url: String::new(), body: body.to_vec(), challenge: None }
     }
 }
 
@@ -42,6 +42,8 @@ static BASIC_SERVERS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 #[derive(Debug)]
 pub struct Reply {
     pub status: u16,
+    /// Where it came from, after any redirects.
+    pub url: String,
     pub body: Vec<u8>,
     /// The `WWW-Authenticate` header, on a 401.
     challenge: Option<String>,
@@ -69,6 +71,13 @@ fn agent() -> &'static Agent {
 /// GET `url`, with the login if there is one.
 pub fn get(url: &str, login: Option<&Login>, auth: Auth, accept: &str) -> Result<Reply, String> {
     send(url, login, auth, accept, None)
+}
+
+/// Where `url` leads after redirects, even to another server. Asks without
+/// a login, so none can leave the server it is for.
+pub fn landing(url: &str) -> Result<url::Url, String> {
+    let response = agent().get(url).call().map_err(|e| format!("{}: {e}", host_of(url)))?;
+    url::Url::parse(&response.get_uri().to_string()).map_err(|e| e.to_string())
 }
 
 /// PUT a JSON body to `url`.
@@ -156,13 +165,14 @@ fn finish(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>, url: 
     let failed = |e: ureq::Error| format!("{}: {e}", host_of(url));
     let mut response = response.map_err(failed)?;
     // A redirect may not lead off the server the request was meant for.
-    if origin_of(&response.get_uri().to_string()) != origin_of(url) {
+    let answered = response.get_uri().to_string();
+    if origin_of(&answered) != origin_of(url) {
         return Err(format!("{} sent the request on to another server", host_of(url)));
     }
     let status = response.status().as_u16();
     let challenge = response.headers().get("www-authenticate").and_then(|v| v.to_str().ok()).map(str::to_string);
     let body = response.body_mut().with_config().limit(MAX_BODY).read_to_vec().map_err(failed)?;
-    Ok(Reply { status, body, challenge })
+    Ok(Reply { status, url: answered, body, challenge })
 }
 
 /// Scheme, host and port of a URL ("" if it isn't one).

@@ -3,6 +3,7 @@
 use crate::catalog;
 use crate::clock;
 use crate::cloud;
+use crate::discover::{self, Found};
 use crate::fingerprint;
 use crate::formats;
 use crate::library_cmds::{library_root, put_in_library, record_book_source, AddMode, Added, LibraryBooks, CACHE_DIR};
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State, ipc::Response};
+use url::Url;
 
 /// Search URL templates by source id, read once from each catalog.
 #[derive(Default)]
@@ -49,13 +51,20 @@ pub(crate) struct SourceInput {
     /// A new password; missing or empty keeps the one kept already.
     password: Option<String>,
     sync: bool,
+    /// The versions of OPDS to keep, once the reader chose: a catalog for
+    /// each. Missing to see what the server has.
+    versions: Option<Vec<opds::Version>>,
 }
 
+/// What saving a catalog source came to.
 #[derive(Serialize)]
-pub(crate) struct SavedSource {
-    id: String,
-    /// Said when the address is plain HTTP across the internet.
-    warning: Option<String>,
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum SaveOutcome {
+    /// Kept; `warning` is said when the address is plain HTTP across the internet.
+    Saved { warning: Option<String> },
+    /// Nothing is kept yet: the server has the catalog in several versions,
+    /// and the reader chooses.
+    Choose { options: Vec<Found> },
 }
 
 /// The id a saved source keeps: an edit names an existing source, a new one
@@ -70,44 +79,73 @@ fn source_id(store: &Store, requested: Option<String>) -> CmdResult<String> {
 }
 
 /// Adds or changes a catalog source, after finding its OPDS catalog (which
-/// also checks the login). One source at most syncs progress.
+/// also checks the login). A server with both versions of OPDS is asked about
+/// first; choosing both adds two sources. One source at most syncs progress.
 #[tauri::command(async)]
 pub(crate) fn save_catalog_source(
     app: AppHandle,
     store: State<Store>,
     templates: State<SearchTemplates>,
     input: SourceInput,
-) -> CmdResult<SavedSource> {
+) -> CmdResult<SaveOutcome> {
     store.read(|s| modules::require(s, modules::id::CATALOGS))?;
     let url = catalog::check_url(&input.url)?;
+    let editing = input.id.as_deref().is_some_and(|id| !id.is_empty());
     let id = source_id(&store, input.id)?;
+    let chosen = input.versions.filter(|v| !v.is_empty());
+    if editing && chosen.as_ref().is_some_and(|v| v.len() > 1) {
+        return Err("A catalog has one version: add the other as a new catalog.".into());
+    }
     let name = match input.name.trim() {
         "" => url.host_str().unwrap_or("Catalog").to_string(),
         name => name.to_string(),
     };
-    let mut source = catalog::Source { id: id.clone(), name, url: url.to_string(), user: input.user.trim().to_string(), sync: input.sync };
+    let wanted = catalog::Source { id, name, url: url.to_string(), user: input.user.trim().to_string(), sync: input.sync, ..Default::default() };
     // The reader types the server's address; the catalog may be under /opds.
     // The new password is tried first and kept only if the server takes it.
     let password = input.password.filter(|p| !p.is_empty());
-    let url = catalog::discover(&source, catalog::login_with(&source, password.as_deref()).as_ref())?;
-    source.url = url.to_string();
-    if let Some(password) = password {
-        Active::save_password(&id, &password)?;
+    let found = discover::find(&url, chosen.as_deref(), catalog::login_with(&wanted, password.as_deref()).as_ref())?;
+    if chosen.is_none() && found.len() > 1 {
+        return Ok(SaveOutcome::Choose { options: found });
     }
-    store
-        .update(|s| {
-            if source.sync {
-                s.sources.iter_mut().for_each(|other| other.sync = false);
-            }
-            match s.sources.iter_mut().find(|other| other.id == source.id) {
-                Some(existing) => *existing = source,
-                None => s.sources.push(source),
-            }
-        })
-        .map_err(|e| e.to_string())?;
-    templates.0.lock().unwrap().remove(&id);
+    let warning = found.iter().find_map(|f| catalog::insecure_warning(&Url::parse(&f.url).ok()?));
+    let sources = sources_for(&wanted, found);
+    if let Some(password) = password {
+        for source in &sources {
+            Active::save_password(&source.id, &password)?;
+        }
+    }
+    let ids: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
+    store.update(|s| sources.into_iter().for_each(|source| put_source(&mut s.sources, source))).map_err(|e| e.to_string())?;
+    let mut templates = templates.0.lock().unwrap();
+    ids.iter().for_each(|id| drop(templates.remove(id)));
     let _ = app.emit("catalogs-changed", ());
-    Ok(SavedSource { id, warning: catalog::insecure_warning(&url) })
+    Ok(SaveOutcome::Saved { warning })
+}
+
+/// The sources to keep for the catalogs found: `wanted` at each one's address
+/// and version. The first keeps its id and is the one to sync progress.
+fn sources_for(wanted: &catalog::Source, found: Vec<Found>) -> Vec<catalog::Source> {
+    let source = |(i, found): (usize, Found)| catalog::Source {
+        id: if i == 0 { wanted.id.clone() } else { format!("{}-{}", wanted.id, i + 1) },
+        url: found.url,
+        version: found.version,
+        sync: wanted.sync && i == 0,
+        ..wanted.clone()
+    };
+    found.into_iter().enumerate().map(source).collect()
+}
+
+/// Puts a source in the list, in place of the one with its id. One that syncs
+/// progress takes that from the others.
+fn put_source(sources: &mut Vec<catalog::Source>, source: catalog::Source) {
+    if source.sync {
+        sources.iter_mut().for_each(|other| other.sync = false);
+    }
+    match sources.iter_mut().find(|other| other.id == source.id) {
+        Some(existing) => *existing = source,
+        None => sources.push(source),
+    }
 }
 
 #[tauri::command(async)]
@@ -198,7 +236,10 @@ pub(crate) fn catalog_download(
 
 #[cfg(test)]
 mod tests {
-    use super::source_id;
+    use super::{put_source, source_id, sources_for};
+    use crate::catalog::Source;
+    use crate::discover::Found;
+    use crate::opds::Version;
     use crate::store::Store;
 
     #[test]
@@ -210,7 +251,7 @@ mod tests {
             name: "CWA".into(),
             url: "https://books.example/opds".into(),
             user: String::new(),
-            sync: false,
+            ..Default::default()
         };
         // "google" as if hand-written into the config.
         store.update(|s| s.sources.extend([source("1a"), source("google")])).unwrap();
@@ -220,5 +261,21 @@ mod tests {
         let fresh = source_id(&store, None).unwrap();
         assert!(fresh.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(source_id(&store, Some(String::new())).unwrap().len(), fresh.len());
+    }
+
+    #[test]
+    fn both_versions_make_two_sources() {
+        let found = |version, url: &str| Found { version, url: url.into(), title: String::new() };
+        let wanted = Source { id: "a".into(), name: "Books".into(), user: "u".into(), sync: true, ..Default::default() };
+        let mut sources = vec![Source { id: "old".into(), sync: true, ..Default::default() }];
+        for source in sources_for(&wanted, vec![found(Version::V2, "https://h/opds/v2"), found(Version::V1, "https://h/opds")]) {
+            put_source(&mut sources, source);
+        }
+        let kept: Vec<_> = sources.iter().map(|s| (s.id.as_str(), s.version, s.sync)).collect();
+        assert_eq!(kept, [("old", Version::V1, false), ("a", Version::V2, true), ("a-2", Version::V1, false)], "one syncs progress");
+        assert_eq!((sources[2].name.as_str(), sources[2].user.as_str(), sources[2].url.as_str()), ("Books", "u", "https://h/opds"));
+
+        put_source(&mut sources, Source { id: "a-2".into(), name: "Renamed".into(), ..Default::default() });
+        assert_eq!((sources.len(), sources[1].name.as_str(), sources[2].name.as_str()), (3, "Books", "Renamed"));
     }
 }

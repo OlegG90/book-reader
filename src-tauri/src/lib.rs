@@ -10,6 +10,7 @@ mod console;
 // Android keeps its data in the app's storage: only `resolve_state_file` is shared.
 #[cfg_attr(mobile, allow(dead_code))]
 mod data_dir;
+mod discover;
 mod dropbox;
 mod fingerprint;
 mod formats;
@@ -23,6 +24,7 @@ mod net;
 mod oauth;
 mod onedrive;
 mod opds;
+mod opds2;
 mod paths;
 #[cfg_attr(not(windows), path = "register_unsupported.rs")]
 mod register;

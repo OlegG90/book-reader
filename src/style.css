@@ -366,7 +366,7 @@ body.library-mode .reader-only {
   color: var(--muted);
 }
 
-#settings .stacked input {
+#settings .stacked :is(input, select) {
   font: inherit;
   color: var(--fg);
 }
@@ -2150,6 +2150,7 @@ body.library-mode #topbar {
   color: var(--muted);
 }
 
+#catalog-title .tag,
 #catalog-list .tag {
   margin-left: 8px;
   padding: 1px 6px;

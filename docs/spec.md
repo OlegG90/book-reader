@@ -139,8 +139,9 @@ Opening a file that is not inside the library folder shows an unobtrusive bar: *
 
 ### Sources
 
-- A list of OPDS sources, kept in **Settings → Catalogs**: name, server address, user name, password. Each catalog is a row like the other settings: its name and address, then **Edit** and **Remove**. Expected: CWA as the main library, the Calibre Content Server as a secondary one.
-- The reader types the **server's address** (`http://host:8083`); saving finds the OPDS catalog behind it (the address itself, else `/opds`, where CWA, Calibre-Web and the Calibre Content Server keep it) and keeps that address. A refused login is reported on saving.
+- A list of OPDS sources, kept in **Settings → Catalogs**: name, server address, user name, password. Each catalog is a row like the other settings: its name, format version and address, then **Edit** and **Remove**. Expected: CWA as the main library, the Calibre Content Server as a secondary one.
+- The reader types the **server's address** (`http://host:8083`); saving finds the OPDS catalog behind it and keeps that address. It looks at the address itself, at `/opds` under it and at the server's root (where CWA, Calibre-Web and the Calibre Content Server keep it), at `v2` and `v1.2` under those, and where a catalog found links to its other version. A site that redirects to its `www.` name (or from it), or from http to https, is followed there; any other redirect off the server is not. A refused login, or a server that answers with an error, is reported on saving.
+- **Format version:** OPDS 1.x (Atom) and OPDS 2.0 (JSON) are both read. A catalog keeps the version it was added in and is always asked for and read in that one; a catalog saved before 2.0 was supported is 1.x. A server with one version is added without questions. For a server with both, the reader chooses 2.0 (offered first), 1.x or both, and nothing is saved before that, the password included. Both are two catalogs in the list, edited and removed on their own, and only the first of them can sync progress; the second version can also be added later as a new catalog. **Edit** switches a catalog's version; a new address is looked at again.
 - One source is marked as the **progress-sync source** (KOSync; in practice CWA).
 - Authentication: HTTP Basic sent with the first request (what CWA expects), Digest when the server answers with a Digest challenge (the Calibre Content Server).
 - Passwords are stored in the OS credential store: the Windows Credential Manager, and on Android a key in the Android Keystore that encrypts them in the app's private storage. The config file stays portable and holds no secrets.
@@ -149,8 +150,9 @@ Opening a file that is not inside the library folder shows an unobtrusive bar: *
 
 ### Catalog browsing
 
-- **Catalogs** is a page of the library (the pane's item, the drawer's on the phone). With several sources, a list at the top picks one.
-- Navigation follows the server's OPDS feeds (new, authors, series, categories…), with breadcrumbs of the way (the catalog's name, then each folder as it was named; each a step back; Esc and Android's Back go up one), **More** for the next page of a long list, and OPDS search (the server's OpenSearch template).
+- **Catalogs** is a page of the library (the pane's item, the drawer's on the phone). With several sources, a list at the top picks one. The format version is shown there and beside the breadcrumbs, so two versions of one catalog can be told apart.
+- Navigation follows the server's OPDS feeds (new, authors, series, categories…), with breadcrumbs of the way (the catalog's name, then each folder as it was named; each a step back; Esc and Android's Back go up one), **More** for the next page of a long list, and OPDS search (the server's OpenSearch template; in OPDS 2.0 the template in the catalog's start page).
+- OPDS 2.0 groups: a group's folders are listed on the page, and its books are behind one folder that opens all of them; a group without a page of its own lists its books directly. Facets (filters, sorting) are not shown. Samples, and books to buy or borrow, are left out, like books with no EPUB or FB2 file.
 - Covers in the lists, fetched through the app with the source's login.
 - An **In library** tag on books the library seems to hold (same title and first author's surname: a hint; downloading checks the content); outlined download buttons.
 - Download format: EPUB if available, otherwise FB2. CWA serves FB2 as `text/xml`, so the download link tells the format. (Choosing another format by hand: later.)
@@ -221,7 +223,7 @@ The catalog (CWA, Calibre) is the big library to browse and download from. The *
 
 ## Testing
 
-- Automated tests for the app's own logic: config and data location, FB2 encodings, fingerprinting, the naming template (authors, series, invalid characters, collisions), library scanning, OPDS feed parsing, KOSync client and conflict rule, Digest/Basic auth.
+- Automated tests for the app's own logic: config and data location, FB2 encodings, fingerprinting, the naming template (authors, series, invalid characters, collisions), library scanning, OPDS feed parsing (1.x and 2.0), finding a server's catalogs, KOSync client and conflict rule, Digest/Basic auth.
 - Rendering and touch interaction are checked by hand against sample files (EPUB, windows-1251 FB2, `.fb2.zip`) and a real CWA / Calibre instance.
 
 See [roadmap.md](roadmap.md) for the stages and open questions.

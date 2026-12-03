@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn the_sync_service_sits_at_the_servers_root() {
-        let source = Source { id: "1".into(), name: "CWA".into(), url: "http://192.168.1.5:8083/opds".into(), user: "u".into(), sync: true };
+        let source = Source { id: "1".into(), name: "CWA".into(), url: "http://192.168.1.5:8083/opds".into(), user: "u".into(), sync: true, ..Default::default() };
         assert_eq!(base(&source).unwrap(), "http://192.168.1.5:8083/kosync");
     }
 
