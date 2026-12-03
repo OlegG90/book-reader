@@ -49,8 +49,7 @@ const BRIGHTNESS_SHOWN_MS = 800
  * The page's side of the phone's brightness gesture, which Brightness.kt runs
  * and calls through `window.brightness`: `free` says whether a finger at
  * that point is on the book's page, and `label` shows the level for a moment
- * as it changes. (Not a plugin event: the phone needs an answer, and see
- * pollOauthAnswer.)
+ * as it changes. (Not a plugin event: the phone needs an answer.)
  */
 export function initBrightness(label: HTMLElement, free: (x: number, y: number) => boolean): void {
   if (!isAndroid) return
@@ -76,8 +75,8 @@ export function initOauthAnswer(arrived: () => void): void {
 /** Polls the phone's stashed OAuth answer until the browser comes back with it.
 `take` reads the stash exactly once, `finish` completes the login. Stops after
 the answer or after `misses` empty rounds; returns a function that stops it
-sooner. The push event cannot be relied on (logcat-verified on the phone: the
-`system` plugin listeners never register), so the connect flow polls instead. */
+sooner. The poll is the backup for an `oauth` event that never arrives; when
+the event takes the answer first, the remaining rounds find nothing. */
 export function pollOauthAnswer(
   take: () => Promise<string | null>,
   finish: (url: string) => Promise<void>,

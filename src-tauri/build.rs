@@ -2,7 +2,11 @@ use std::{env, fmt::Write, fs, path::Path};
 
 fn main() {
     write_libraries();
-    tauri_build::build()
+    // SystemPlugin.kt has no crate to declare its commands, and Tauri refuses a
+    // page any plugin command without a permission. The page only listens to its
+    // events (capabilities/android.json); the rest is called from Rust.
+    let system = tauri_build::InlinedPlugin::new().commands(&["register_listener"]);
+    tauri_build::try_build(tauri_build::Attributes::new().plugin("system", system)).expect("tauri build");
 }
 
 /// Writes `LIBRARIES` (name, version) for `--version`: the Tauri crates in
