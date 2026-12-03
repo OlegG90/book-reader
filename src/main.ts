@@ -251,10 +251,11 @@ async function runCommand(command: Command) {
 /** A panel is open over the page. */
 const panelOpen = () => navOpen() || tocOpen() || library.isOrganizeOpen() || library.isDetailsOpen() || settingsOpen() || scrimlessOpen()
 
-/** Nothing lies over the book: no bars, menu, note, panel or question. */
-function bookUncovered() {
+/** The point is on the book's page, not on the bars or anything else over it, and no menu, note or panel is open. */
+function onBookPage(x: number, y: number) {
   const open = reading.book
-  return !!open && !topbar.classList.contains('shown') && !open.footnoteOpen && !panelOpen() && !document.querySelector('dialog[open]')
+  if (!open || open.footnoteOpen || panelOpen() || !$('more-menu').hidden) return false
+  return $('stage').contains(document.elementFromPoint(x, y))
 }
 
 /** Closes the footnote, or else any open panel; false when there was none. */
@@ -930,7 +931,7 @@ initIncoming(() => void invoke('open_incoming').catch(e => showError(undefined, 
 initVolumeKeys(direction => {
   if (reading.book) void runCommand(direction)
 })
-initBrightness($('brightness-level'), bookUncovered)
+initBrightness($('brightness-level'), onBookPage)
 // A Google sign-in answer back from the phone's browser, or one stashed
 // while the app started: finish the login (draining takes it exactly once).
 async function takeOauthAnswer(): Promise<string | null> {

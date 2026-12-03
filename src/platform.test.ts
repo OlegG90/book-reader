@@ -72,7 +72,7 @@ describe('pollOauthAnswer', () => {
 })
 
 describe('initBrightness', () => {
-  type Brightness = { free(): boolean; show(percent: number | null): void }
+  type Brightness = { free(x: number, y: number): boolean; show(percent: number | null): void }
   const page = window as unknown as { brightness?: Brightness }
 
   afterEach(() => {
@@ -89,11 +89,10 @@ describe('initBrightness', () => {
     const phone = await import('./platform')
     const label = document.createElement('div')
     label.hidden = true
-    let free = true
-    phone.initBrightness(label, () => free)
-    expect(page.brightness?.free()).toBe(true)
-    free = false
-    expect(page.brightness?.free()).toBe(false)
+    // The bars take the top 60 px of this page.
+    phone.initBrightness(label, (_x, y) => y > 60)
+    expect(page.brightness?.free(10, 300)).toBe(true)
+    expect(page.brightness?.free(10, 30)).toBe(false)
 
     page.brightness?.show(45)
     expect(label.hidden).toBe(false)
