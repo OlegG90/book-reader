@@ -381,9 +381,9 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
     void invoke(command).then(refreshFileTypesStatus, console.error)
   },
   connectCloud: provider => {
-    // A phone's answer comes back on the app's scheme: the push event is
-    // unreliable there, so a Google connect polls the stash instead; the
-    // desktop waits on a loopback address instead.
+    // A phone's answer comes back on the app's scheme: the `oauth`
+    // event tells of it, and a Google connect polls the stash as a backup.
+    // The desktop waits on a loopback address instead.
     const phoneGoogle = provider === 'google' && isAndroid
     if (phoneGoogle) {
       stopOauthPoll?.()

@@ -75,8 +75,8 @@ export function initOauthAnswer(arrived: () => void): void {
 /** Polls the phone's stashed OAuth answer until the browser comes back with it.
 `take` reads the stash exactly once, `finish` completes the login. Stops after
 the answer or after `misses` empty rounds; returns a function that stops it
-sooner. The `oauth` event may bring the answer first (it is taken only once);
-the poll is the backup for an event that never arrives. */
+sooner. The poll is the backup for an `oauth` event that never arrives; when
+the event takes the answer first, the remaining rounds find nothing. */
 export function pollOauthAnswer(
   take: () => Promise<string | null>,
   finish: (url: string) => Promise<void>,
