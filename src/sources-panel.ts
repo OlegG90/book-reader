@@ -133,7 +133,7 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
             ],
             options[0].version,
           )
-          formMessage.textContent = `${options[0].title || 'This catalog'} comes in several formats. Choose one and save.`
+          formMessage.textContent = `${options[0].title || 'This catalog'} comes in several formats. Choose and save.`
           versions.focus()
           return
         }
