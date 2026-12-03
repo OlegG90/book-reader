@@ -47,11 +47,12 @@ const BRIGHTNESS_SHOWN_MS = 800
 
 /**
  * The page's side of the phone's brightness gesture, which Brightness.kt runs
- * and calls through `window.brightness`: `free` says whether nothing lies over
- * the book, and `label` shows the level for a moment as it changes. (Not a
- * plugin event: the phone needs an answer, and see pollOauthAnswer.)
+ * and calls through `window.brightness`: `free` says whether a finger at
+ * that point is on the book's page, and `label` shows the level for a moment
+ * as it changes. (Not a plugin event: the phone needs an answer, and see
+ * pollOauthAnswer.)
  */
-export function initBrightness(label: HTMLElement, free: () => boolean): void {
+export function initBrightness(label: HTMLElement, free: (x: number, y: number) => boolean): void {
   if (!isAndroid) return
   let timer: number | undefined
   /** Shows the level in percent; null is the phone's own brightness. */

@@ -22,7 +22,7 @@ import kotlin.math.sqrt
  * left side reaches the page at once, but its moves wait until it is clear
  * what it is: up or down takes the touch away from the page, anything else
  * (a tap, a page swipe, a long press that selects text) goes on as usual.
- * The page is asked whether nothing lies over the book, and shows the level
+ * The page is asked whether the finger is on the book, and shows the level
  * (see initBrightness in platform.ts). Everything runs on the UI thread.
  */
 class Brightness(private val activity: Activity, private val webView: WebView) {
@@ -50,7 +50,7 @@ class Brightness(private val activity: Activity, private val webView: WebView) {
   /** One finger's touch that started on the left side. */
   private class Touch(val x: Float, val y: Float) {
     var state = State.UNDECIDED
-    /** The page's answer: nothing lies over the book. Null until it comes. */
+    /** The page's answer: the finger is on the book. Null until it comes. */
     var free: Boolean? = null
     var lastY = y
     /** Where the finger has brought the level, down to PHONE. */
@@ -126,9 +126,11 @@ class Brightness(private val activity: Activity, private val webView: WebView) {
     return event.x < window.width * SIDE && event.y > edge && event.y < window.height - edge
   }
 
-  /** Asks the page whether nothing lies over the book; the answer comes while the finger starts to move. */
+  /** Asks the page whether the finger is on the book, not on its bars or a panel; the answer comes while the finger starts to move. */
   private fun askPage(touch: Touch) {
-    webView.evaluateJavascript("window.brightness?.free() === true") { touch.free = it == "true" }
+    // The page counts in dp.
+    val density = dp(1)
+    webView.evaluateJavascript("window.brightness?.free(${touch.x / density}, ${touch.y / density}) === true") { touch.free = it == "true" }
   }
 
   /** Once the finger has moved far enough: up or down is for the brightness, the rest for the page. */

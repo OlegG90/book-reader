@@ -1345,6 +1345,11 @@ button:hover {
   pointer-events: none;
 }
 
+/* With the top bar shown, the level sits below it */
+body:has(#topbar.shown) #brightness-level {
+  top: calc(72px + var(--safe-top));
+}
+
 /* Aa: a pop-up under the top bar's button */
 #appearance {
   position: fixed;
