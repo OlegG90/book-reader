@@ -87,11 +87,11 @@ describe('appearance panel (Aa)', () => {
 })
 
 const fakeModules: ModuleInfo[] = [
-  { id: 'format:epub', kind: 'format', label: 'X-Epub', hint: 'X-Epub books.', extensions: ['epub'], needsNetwork: false, optional: true, enabled: true, inUse: false, inUseReason: null },
-  { id: 'format:fb2', kind: 'format', label: 'X-Fb2', hint: 'X-Fb2 books.', extensions: ['fb2'], needsNetwork: false, optional: true, enabled: false, inUse: false, inUseReason: null },
-  { id: 'capability:catalogs', kind: 'capability', label: 'X-Catalogs', hint: 'X-Browse.', extensions: [], needsNetwork: true, optional: true, enabled: true, inUse: true, inUseReason: 'wipe the shelves first' },
-  { id: 'capability:file-types', kind: 'capability', label: 'X-Types', hint: 'X-Open.', extensions: [], needsNetwork: false, optional: false, enabled: true, inUse: false, inUseReason: null },
-  { id: 'capability:dropbox', kind: 'capability', label: 'X-Dropbox', hint: 'X-Cloud.', extensions: [], needsNetwork: true, optional: true, enabled: false, inUse: false, inUseReason: null },
+  { id: 'format:epub', kind: 'format', label: 'X-Epub', hint: 'X-Epub books.', extensions: ['epub'], needsNetwork: false, optional: true, enabled: true },
+  { id: 'format:fb2', kind: 'format', label: 'X-Fb2', hint: 'X-Fb2 books.', extensions: ['fb2'], needsNetwork: false, optional: true, enabled: false },
+  { id: 'capability:catalogs', kind: 'capability', label: 'X-Catalogs', hint: 'X-Browse.', extensions: [], needsNetwork: true, optional: true, enabled: true },
+  { id: 'capability:file-types', kind: 'capability', label: 'X-Types', hint: 'X-Open.', extensions: [], needsNetwork: false, optional: false, enabled: true },
+  { id: 'capability:dropbox', kind: 'capability', label: 'X-Dropbox', hint: 'X-Cloud.', extensions: [], needsNetwork: true, optional: true, enabled: false },
 ]
 
 function moduleBox(host: HTMLElement, label: string) {
@@ -198,13 +198,6 @@ describe('modules section', () => {
     box.checked = true
     box.dispatchEvent(new Event('change'))
     expect(actions.toggleModule).toHaveBeenCalledWith('format:epub', false)
-  })
-
-  it('locks a module that is in use and says why', () => {
-    const { host, panel } = page()
-    panel.setModules(fakeModules)
-    expect(moduleBox(host, 'X-Catalogs').disabled).toBe(true)
-    expect(host.textContent).toContain('wipe the shelves first')
   })
 
   it('locks a built-in module', () => {
@@ -331,7 +324,7 @@ describe('settings page', () => {
       { id: 'google', connected: true, lastError: null, space: [3.2 * 1024 ** 3, 15 * 1024 ** 3] },
     ])
     expect(cloudRow(host, 'Dropbox').hint).toBe('Dropbox upload failed (401)')
-    expect(cloudRow(host, 'Google Drive').hint).toBe('Reading positions and books sync through it. 3.2 GB of 15 GB used.')
+    expect(cloudRow(host, 'Google Drive').hint).toBe('Reading positions, books and the list of catalogs sync through it. 3.2 GB of 15 GB used.')
     expect(cloudRow(host, 'OneDrive').hint).toBe('Not connected')
     expect(cloudRow(host, 'OneDrive').button.disabled).toBe(false)
   })

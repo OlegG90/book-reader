@@ -1,6 +1,7 @@
 // Android uses only `Launch`: it has no command line.
 #[cfg_attr(mobile, allow(dead_code))]
 mod catalog;
+mod catalog_sync;
 mod cli;
 mod clock;
 mod cloud;

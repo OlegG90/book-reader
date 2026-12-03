@@ -333,6 +333,43 @@ body.library-mode .reader-only {
   margin: 16px 0;
 }
 
+#catalog-message button:not(.link) {
+  border: 1px solid var(--line);
+}
+
+/* A catalog that didn't open: its name, why, and what to do */
+#catalog-message:has(> strong) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 48px 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+#catalog-message[hidden] {
+  display: none;
+}
+
+#catalog-message > strong {
+  color: var(--fg);
+  font-size: 1.2em;
+}
+
+#catalog-message .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+#catalog-message .error,
+#settings .source-form .error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
 /* Catalog sources in the settings */
 /* Each catalog is a settings row: name and address, then its buttons */
 #settings .sources {

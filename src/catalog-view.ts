@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { fetchSources, formatLabel, inLibrary, preferredFile, versionLabel, type CatalogBook, type CatalogEntry, type Feed, type Source } from './catalog'
+import { fetchSources, formatLabel, inLibrary, needsPassword, preferredFile, saveSource, sourceFormat, versionLabel, type CatalogBook, type CatalogEntry, type Feed, type OpdsVersion, type Source } from './catalog'
 import { el } from 'reader-core'
 import { crumbs } from './crumbs'
 import { icon } from './icons'
@@ -34,16 +34,37 @@ export function createCatalogView(deps: CatalogViewDeps) {
   /** Ignores answers to requests that a later one has replaced. */
   let request = 0
 
-  const message = (text: string, action?: HTMLElement) => {
-    $('catalog-message').replaceChildren(text, ...(action ? [' ', action] : []))
+  const message = (text: string, ...actions: HTMLElement[]) => {
+    $('catalog-message').replaceChildren(text, ...actions.flatMap(action => [' ', action]))
     $('catalog-message').hidden = !text
+  }
+
+  /**
+   * Says what went wrong. With a page showing, above it; a catalog that didn't
+   * open has the place to itself: its name, why, and what to do.
+   */
+  function failed(error: unknown, again: () => void) {
+    if (!source || pages.length) return message(String(error))
+    const password = needsPassword(source) ? " Its password isn't on this device yet." : ''
+    $('catalog-message').replaceChildren(
+      el('strong', { textContent: `${source.name} isn't available` }),
+      el('span', { className: 'error', textContent: String(error).replace(/[^.?!]$/, '$&.') + password }),
+      el(
+        'span',
+        { className: 'buttons' },
+        el('button', { textContent: 'Try again', onclick: again }),
+        el('button', { textContent: 'Catalog settings', onclick: deps.openSettings }),
+      ),
+    )
+    $('catalog-message').hidden = false
   }
 
   async function loadSources() {
     sources = await fetchSources()
-    sourceSelect.replaceChildren(...sources.map(s => el('option', { value: s.id, textContent: `${s.name} (${versionLabel(s.version)})` })))
+    sourceSelect.replaceChildren(...sources.map(s => el('option', { value: s.id, textContent: `${s.name} (${sourceFormat(s)})` })))
     sourceSelect.hidden = sources.length < 2
     if (!sources.length) {
+      request++
       source = undefined
       pages = []
       render()
@@ -53,9 +74,12 @@ export function createCatalogView(deps: CatalogViewDeps) {
       )
       return
     }
-    const kept = sources.find(s => s.id === source?.id)
+    // By its id, or as the same catalog when it was joined with another device's.
+    const kept =
+      sources.find(s => s.id === source?.id) ??
+      sources.find(s => s.url === source?.url && s.user === source.user && s.version === source.version)
     // Another catalog, or this one moved to another address or version: start over there.
-    if (!kept || kept.url !== source?.url || kept.version !== source.version) pages = []
+    if (!kept || kept.url !== source?.url || kept.version !== source.version || kept.unchecked) pages = []
     source = kept ?? sources[0]
     sourceSelect.value = source.id
     // Renamed meanwhile: the way shows the new name even if the server doesn't answer.
@@ -67,6 +91,7 @@ export function createCatalogView(deps: CatalogViewDeps) {
   async function open(href: string | null, query?: string, label?: string) {
     if (!source) return
     const id = source.id
+    if (source.unchecked) return find(source, null)
     const mine = ++request
     message('Loading…')
     try {
@@ -81,8 +106,28 @@ export function createCatalogView(deps: CatalogViewDeps) {
       message(feed.entries.length ? '' : 'Nothing here.')
       render()
     } catch (e) {
-      if (mine !== request) return
-      message(String(e))
+      if (mine === request) failed(e, () => void open(href, query, label))
+    }
+  }
+
+  /**
+   * Looks for the catalog of a source that was saved with its server out of
+   * reach. Found, it is saved as such, and opens through catalogs-changed.
+   */
+  async function find(waiting: Source, versions: OpdsVersion[] | null) {
+    const mine = ++request
+    message('Looking for the catalog…')
+    try {
+      const { id, name, url, user, sync } = waiting
+      const outcome = await saveSource({ id, name, url, user, sync, password: null, versions })
+      if (mine !== request || outcome.kind === 'saved') return
+      if (outcome.kind === 'offline') throw outcome.message
+      message(
+        `${waiting.name} comes in several formats. Open it as`,
+        ...outcome.options.map(o => el('button', { textContent: versionLabel(o.version), onclick: () => void find(waiting, [o.version]) })),
+      )
+    } catch (e) {
+      if (mine === request) failed(e, () => void find(waiting, versions))
     }
   }
 
@@ -109,7 +154,7 @@ export function createCatalogView(deps: CatalogViewDeps) {
     // Where in the catalog: every page on the way, each one a step back to it. The
     // first is the catalog itself, by its current name (also before it answers).
     const titles = pages.length ? pages.map(p => (p.start && source ? source.name : p.title)) : source ? [source.name] : []
-    const version = source ? [el('span', { className: 'tag', textContent: versionLabel(source.version) })] : []
+    const version = source ? [el('span', { className: 'tag', textContent: sourceFormat(source) })] : []
     $('catalog-title').replaceChildren(...crumbs(titles, backTo), ...version)
     more.hidden = !page?.next
     list.replaceChildren(...(page?.entries ?? []).map(entryRow))
@@ -212,6 +257,8 @@ export function createCatalogView(deps: CatalogViewDeps) {
   sourceSelect.addEventListener('change', () => {
     source = sources.find(s => s.id === sourceSelect.value)
     pages = []
+    // The catalog left behind goes at once, whether this one opens or not.
+    render()
     void open(null)
   })
   function goBack() {

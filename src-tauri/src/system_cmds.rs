@@ -80,9 +80,10 @@ type LoginFinish = fn(PendingLogin) -> CmdResult<()>;
 /// Connects a cloud on the desktop: opens its login in the browser, waits
 /// for the answer and keeps the refresh token like a catalog password. (A
 /// phone's Google login comes back on the app's scheme instead, see
-/// `google_connect_android`.)
+/// `google_connect_android`.) The catalogs of the devices already there come
+/// at once.
 #[tauri::command(async)]
-pub(crate) fn cloud_connect(app: AppHandle, store: State<Store>, id: String) -> CmdResult<()> {
+pub(crate) fn cloud_connect(app: AppHandle, store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>, id: String) -> CmdResult<()> {
     let cloud = cloud_by_id(&id)?;
     store.read(|s| modules::require(s, cloud.module()))?;
     // Each cloud has its own login; a cloud without one here can't connect.
@@ -94,7 +95,9 @@ pub(crate) fn cloud_connect(app: AppHandle, store: State<Store>, id: String) -> 
     };
     let pending = begin()?;
     app.opener().open_url(&pending.url, None::<&str>).map_err(|e| e.to_string())?;
-    finish(pending)
+    finish(pending)?;
+    engine.request_catalogs();
+    Ok(())
 }
 
 /// Forgets a cloud's login; connecting again starts over. Works with the
@@ -122,11 +125,14 @@ pub(crate) fn google_connect_android(app: AppHandle, store: State<Store>) -> Cmd
     Ok(url)
 }
 
-/// Finishes the phone's Google login with the address the browser came back to.
+/// Finishes the phone's Google login with the address the browser came back
+/// to; the catalogs of the devices already there come at once.
 #[tauri::command(async)]
-pub(crate) fn google_finish(answer: String, store: State<Store>) -> CmdResult<()> {
+pub(crate) fn google_finish(answer: String, store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>) -> CmdResult<()> {
     store.read(|s| modules::require(s, modules::id::GOOGLE_DRIVE))?;
-    google::finish_answer(&answer)
+    google::finish_answer(&answer)?;
+    engine.request_catalogs();
+    Ok(())
 }
 
 /// A Google sign-in answer waiting on a phone, if one arrived. The settings drain

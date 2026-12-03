@@ -7,6 +7,8 @@
 //! per start of the app.
 
 use super::{book_stores, book_transfer_allowed, cloud_books, enabled, latest_of, pull_all_clouds, pull_book_from_cloud, push_book_to_cloud, transports, BookKey, Transport};
+use crate::catalog_cmds::catalogs_changed;
+use crate::catalog_sync;
 use crate::clock::now_ms;
 use crate::library_cmds::{library_root, LibraryBooks};
 use crate::platform::{Active, Platform};
@@ -29,8 +31,8 @@ const BACKOFF_FIRST_MS: u64 = 30_000;
 const BACKOFF_MAX_MS: u64 = 30 * 60_000;
 /// A server that asks to slow down waits at least this long.
 const RATE_LIMIT_MS: u64 = 5 * 60_000;
-/// How often the library is compared with the clouds with nothing asking:
-/// another device may have added or removed books meanwhile.
+/// How often the library and the catalogs are compared with the clouds with
+/// nothing asking: another device may have changed them meanwhile.
 const RECONCILE_MS: u64 = 10 * 60_000;
 /// Up to this much the engine downloads new cloud books by itself; more
 /// waits for the reader's yes (the library's download offer).
@@ -340,6 +342,9 @@ pub(crate) struct SyncEngine {
     /// The library changed (a scan, a delete): compare it with the clouds
     /// on the next round.
     reconcile: AtomicBool,
+    /// The catalogs changed here, or a cloud to share them through came:
+    /// compare them with the clouds on the next round.
+    catalogs: AtomicBool,
     /// What the last reconcile learned.
     known: Mutex<Known>,
     /// The startup pull changed positions (for a window that started
@@ -357,6 +362,13 @@ impl SyncEngine {
     /// Asks for the library to be compared with the clouds, and wakes the worker.
     pub(crate) fn request_reconcile(&self) {
         self.reconcile.store(true, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// Asks for the list of catalogs to be compared with the clouds, and wakes
+    /// the worker.
+    pub(crate) fn request_catalogs(&self) {
+        self.catalogs.store(true, Ordering::SeqCst);
         self.wake();
     }
 
@@ -384,7 +396,8 @@ impl SyncEngine {
 }
 
 /// Starts the worker; the store must be managed already. The windows hear
-/// `sync-positions-updated` after the startup pull changed positions, and
+/// `sync-positions-updated` after the startup pull changed positions,
+/// `catalogs-changed` when another device changed the catalogs, and
 /// `sync-books-arrived` when downloaded books land in the library.
 pub(crate) fn start(app: &AppHandle) {
     app.manage(SyncEngine::default());
@@ -401,7 +414,12 @@ pub(crate) fn start(app: &AppHandle) {
         let mut reconciled_at = 0;
         loop {
             let now = now_ms();
-            if engine.reconcile.swap(false, Ordering::SeqCst) || now.saturating_sub(reconciled_at) >= RECONCILE_MS {
+            let due = now.saturating_sub(reconciled_at) >= RECONCILE_MS;
+            // Quiet like the rest: a failure is in the settings, and the next time tries again.
+            if (engine.catalogs.swap(false, Ordering::SeqCst) || due) && catalog_sync::sync(&store).unwrap_or(false) {
+                catalogs_changed(&app);
+            }
+            if engine.reconcile.swap(false, Ordering::SeqCst) || due {
                 reconciled_at = now;
                 let found = reconcile(&store, &books, &transports());
                 if found.moved_out > 0 {

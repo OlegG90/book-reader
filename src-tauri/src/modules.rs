@@ -32,9 +32,6 @@ pub struct Module {
     pub needs_network: bool,
     pub optional: bool,
     pub enabled: bool,
-    pub in_use: bool,
-    /// Why the switch is locked, for the settings to show; `None` when free.
-    pub in_use_reason: Option<String>,
 }
 
 /// The modules' ids, written once: a typo is a compile error instead of a
@@ -90,7 +87,7 @@ fn definitions() -> Vec<Def> {
             id: id::CATALOGS,
             kind: ModuleKind::Capability,
             label: "Catalogs",
-            hint: "Browse OPDS catalogs and download books from them. Can be turned off only when no catalog sources are set up.",
+            hint: "Browse OPDS catalogs and download books from them. Turned off, the list stays saved on this device, and the other devices keep theirs.",
             extensions: &[],
             needs_network: true,
             optional: true,
@@ -178,14 +175,6 @@ pub fn is_off(state: &store::State, id: &str) -> bool {
     disabled_ids(state).contains(id)
 }
 
-/// Why a module counts as in use (its switch shows the reason): catalogs
-/// hold the OPDS sources. Modules don't depend on each other; what a sync
-/// transport needs lives in the transport (`sync_cmds.rs`), so a cloud
-/// keeps working with catalogs off.
-fn use_reason(state: &store::State, id: &str) -> Option<String> {
-    (id == id::CATALOGS && !state.sources.is_empty()).then(|| "delete its catalog sources first".into())
-}
-
 /// Every layer-1 module with its current switch position.
 pub fn list(state: &store::State) -> Vec<Module> {
     let disabled = disabled_ids(state);
@@ -193,7 +182,6 @@ pub fn list(state: &store::State) -> Vec<Module> {
         .into_iter()
         .map(|def| {
             let enabled = !disabled.contains(def.id);
-            let in_use_reason = use_reason(state, def.id);
             Module {
                 id: def.id,
                 kind: def.kind,
@@ -203,16 +191,15 @@ pub fn list(state: &store::State) -> Vec<Module> {
                 needs_network: def.needs_network,
                 optional: def.optional,
                 enabled,
-                in_use: in_use_reason.is_some(),
-                in_use_reason,
             }
         })
         .collect()
 }
 
-/// Refuses a `disabledModules` value that turns off an unknown, mandatory or
-/// in-use module, with a sentence for the reader.
-pub fn check_turning_off(state: &store::State, next: &BTreeSet<String>) -> Result<(), String> {
+/// Refuses a `disabledModules` value that turns off an unknown or mandatory
+/// module, with a sentence for the reader. Nothing a module keeps stands in
+/// the way: it waits until the module is on again.
+pub fn check_turning_off(next: &BTreeSet<String>) -> Result<(), String> {
     let defs = definitions();
     for id in next {
         let Some(def) = defs.iter().find(|d| d.id == id) else {
@@ -221,9 +208,6 @@ pub fn check_turning_off(state: &store::State, next: &BTreeSet<String>) -> Resul
         if !def.optional {
             return Err(format!("{} cannot be turned off.", def.label));
         }
-    }
-    if next.contains(id::CATALOGS) && !state.sources.is_empty() {
-        return Err("Catalogs is in use: delete its catalog sources first.".into());
     }
     Ok(())
 }
@@ -266,10 +250,6 @@ mod tests {
         let all = list(&state_with(Map::new()));
         assert_eq!(all.len(), 10);
         assert!(all.iter().all(|m| m.enabled));
-        // Progress sync alone locks nothing: the intent is no blocker,
-        // clouds keep working with catalogs off.
-        assert!(!all.iter().find(|m| m.id == id::CATALOGS).unwrap().in_use);
-        assert!(!all.iter().find(|m| m.id == id::EPUB).unwrap().in_use);
         let some = list(&state_with(disabled(&[id::FB2])));
         assert!(!some.iter().find(|m| m.id == id::FB2).unwrap().enabled);
         assert!(some.iter().find(|m| m.id == id::EPUB).unwrap().enabled);
@@ -291,20 +271,10 @@ mod tests {
     }
 
     #[test]
-    fn progress_sync_alone_locks_nothing() {
-        // The intent is no blocker: with no sources catalogs turn off
-        // freely, and clouds keep working afterwards.
-        let all = list(&state_with(Map::new()));
-        let catalogs = all.iter().find(|m| m.id == id::CATALOGS).unwrap();
-        assert!(!catalogs.in_use);
-        assert_eq!(catalogs.in_use_reason, None);
-    }
-
-    #[test]
     fn list_serializes_camel_case_for_the_settings() {
         // The settings read these keys; renaming one breaks the Modules section.
         let json = serde_json::to_value(list(&state_with(Map::new()))).unwrap();
-        for key in ["id", "kind", "label", "hint", "extensions", "needsNetwork", "optional", "enabled", "inUse", "inUseReason"] {
+        for key in ["id", "kind", "label", "hint", "extensions", "needsNetwork", "optional", "enabled"] {
             assert!(json[0].get(key).is_some(), "missing {key}");
         }
         assert_eq!(json[0]["kind"], "format");
@@ -350,52 +320,15 @@ mod tests {
     }
 
     #[test]
-    fn list_names_a_source_blocked_catalogs() {
-        let mut state = state_with(Map::new());
-        state.sources.push(crate::catalog::Source {
-            id: "1".into(),
-            name: "CWA".into(),
-            url: "https://books.example/opds".into(),
-            ..Default::default()
-        });
-        let catalogs = list(&state).into_iter().find(|m| m.id == id::CATALOGS).unwrap();
-        assert!(catalogs.in_use);
-        assert_eq!(catalogs.in_use_reason.as_deref(), Some("delete its catalog sources first"));
-    }
-
-    #[test]
     fn unknown_ids_are_refused_on_write() {
-        let state = state_with(Map::new());
         let next = BTreeSet::from(["wizardry:fireball".into()]);
-        assert_eq!(check_turning_off(&state, &next), Err("Unknown module: \"wizardry:fireball\".".into()));
+        assert_eq!(check_turning_off(&next), Err("Unknown module: \"wizardry:fireball\".".into()));
     }
 
     #[test]
-    fn catalogs_cannot_turn_off_while_sources_exist() {
-        let mut state = state_with(disabled(&[]));
-        state.sources.push(crate::catalog::Source {
-            id: "s".into(),
-            name: "CWA".into(),
-            url: "https://books.example/opds".into(),
-            ..Default::default()
-        });
-        let next = BTreeSet::from([id::CATALOGS.into(), id::PROGRESS_SYNC.into()]);
-        assert!(check_turning_off(&state, &next).is_err());
-    }
-
-    #[test]
-    fn catalogs_turn_off_while_progress_sync_is_on() {
-        // The intent is no blocker: clouds keep working with catalogs off.
-        let state = state_with(Map::new());
-        let next = BTreeSet::from([id::CATALOGS.into()]);
-        assert_eq!(check_turning_off(&state, &next), Ok(()));
-    }
-
-    #[test]
-    fn unrelated_modules_turn_off_freely() {
-        let state = state_with(Map::new());
-        let next = BTreeSet::from([id::FB2.into(), id::UPDATE_CHECK.into()]);
-        assert_eq!(check_turning_off(&state, &next), Ok(()));
+    fn optional_modules_turn_off_freely() {
+        let next = BTreeSet::from([id::FB2.into(), id::CATALOGS.into(), id::UPDATE_CHECK.into()]);
+        assert_eq!(check_turning_off(&next), Ok(()));
     }
 
 }

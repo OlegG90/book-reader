@@ -13,6 +13,7 @@ const source = (over: Partial<Source> = {}): Source => ({
   user: '',
   sync: false,
   version: '1.x',
+  unchecked: false,
   hasPassword: false,
   ...over,
 })
@@ -74,6 +75,21 @@ describe('sources panel sync state', () => {
   })
 })
 
+describe('a catalog without its password', () => {
+  const badges = async (over: Partial<Source>) => {
+    invokeMock.mockResolvedValue([source(over)])
+    const { host, panel } = page()
+    await panel.refresh()
+    return [...host.querySelectorAll('.badge')].map(b => b.textContent)
+  }
+
+  it('is marked when it has a user', async () => {
+    expect(await badges({ user: 'me' })).toEqual(['Password needed'])
+    expect(await badges({ user: 'me', hasPassword: true })).toEqual([])
+    expect(await badges({})).toEqual([])
+  })
+})
+
 describe('catalog versions', () => {
   /** The inputs `save_catalog_source` was called with. */
   const saves = () => invokeMock.mock.calls.filter(([name]) => name === 'save_catalog_source').map(([, args]) => args.input)
@@ -110,6 +126,33 @@ describe('catalog versions', () => {
     await submit(host)
     expect(saves().map(s => s.versions)).toEqual([null, ['2.0', '1.x']])
     expect(host.querySelector('form')!.hidden).toBe(true)
+  })
+
+  it('can keep a catalog whose server is out of reach', async () => {
+    answer([{ kind: 'offline', message: "books.example doesn't answer" }, { kind: 'saved', warning: null }])
+    const { host } = page()
+    button(host, 'Add catalog…').click()
+    expect(button(host, 'Save anyway').hidden).toBe(true)
+    await submit(host)
+    expect(host.querySelector('.source-form .error')!.textContent).toContain("books.example doesn't answer. You can save")
+    button(host, 'Save anyway').click()
+    await vi.waitFor(() => expect(host.querySelector('form')!.hidden).toBe(true))
+    expect(saves().map(s => s.unchecked)).toEqual([false, true])
+  })
+
+  it('offers that only for what was tried, and never after a refused login', async () => {
+    answer([{ kind: 'offline', message: 'timeout' }])
+    const { host } = page()
+    button(host, 'Add catalog…').click()
+    await submit(host)
+    expect(button(host, 'Save anyway').hidden).toBe(false)
+    host.querySelector('input[type=url]')!.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(button(host, 'Save anyway').hidden).toBe(true)
+    invokeMock.mockRejectedValue("books.example didn't accept the user name or password")
+    await submit(host)
+    expect(host.querySelector('.source-form .error')!.textContent).toContain("didn't accept")
+    expect(button(host, 'Save anyway').hidden).toBe(true)
+    expect(host.querySelector('form')!.hidden).toBe(false)
   })
 
   it('holds still while a save is on its way', async () => {

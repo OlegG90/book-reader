@@ -11,7 +11,7 @@ use std::io;
 use url::Url;
 
 /// The catalog format a server speaks, as its sources remember it.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Version {
     /// Atom feeds. What every source saved before 2.0 was read is.
     #[default]

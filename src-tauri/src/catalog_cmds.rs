@@ -1,6 +1,7 @@
 //! OPDS catalogs: sources, feeds, search, covers, downloads.
 
 use crate::catalog;
+use crate::catalog_sync;
 use crate::clock;
 use crate::cloud;
 use crate::discover::{self, Found};
@@ -11,16 +12,24 @@ use crate::modules;
 use crate::opds;
 use crate::platform::{Active, Platform};
 use crate::store::Store;
+use crate::sync_cmds::SyncEngine;
 use crate::CmdResult;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, State, ipc::Response};
+use tauri::{AppHandle, Emitter, Manager, State, ipc::Response};
 use url::Url;
 
 /// Search URL templates by source id, read once from each catalog.
 #[derive(Default)]
 pub(crate) struct SearchTemplates(Mutex<HashMap<String, String>>);
+
+/// Says in every window that the catalogs changed; their search templates are
+/// read anew, as they may have other addresses now.
+pub(crate) fn catalogs_changed(app: &AppHandle) {
+    app.state::<SearchTemplates>().0.lock().unwrap().clear();
+    let _ = app.emit("catalogs-changed", ());
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,7 +44,7 @@ pub(crate) fn catalog_sources(store: State<Store>) -> CmdResult<Vec<SourceView>>
     store.read(|s| modules::require(s, modules::id::CATALOGS))?;
     let sources = store.read(|s| s.sources.clone());
     // One bridge round-trip for all sources, not one per source.
-    let ids: Vec<_> = sources.iter().map(|s| s.id.clone()).collect();
+    let ids: Vec<_> = sources.iter().map(|s| s.password_id().to_string()).collect();
     let kept = Active::has_passwords(&ids);
     Ok(sources.into_iter().zip(kept).map(|(source, has_password)| SourceView { has_password, source }).collect())
 }
@@ -54,6 +63,10 @@ pub(crate) struct SourceInput {
     /// The versions of OPDS to keep, once the reader chose: a catalog for
     /// each. Missing to see what the server has.
     versions: Option<Vec<opds::Version>>,
+    /// Keep it without looking for the catalog: its server is out of reach,
+    /// and the reader saves it anyway.
+    #[serde(default)]
+    unchecked: bool,
 }
 
 /// What saving a catalog source came to.
@@ -65,33 +78,40 @@ pub(crate) enum SaveOutcome {
     /// Nothing is kept yet: the server has the catalog in several versions,
     /// and the reader chooses.
     Choose { options: Vec<Found> },
+    /// Nothing is kept yet: the server is out of reach (`message` says how),
+    /// and the reader may save the catalog anyway.
+    Offline { message: String },
 }
 
-/// The id a saved source keeps: an edit names an existing source, a new one
+/// What a saved source starts from: an edit names an existing source (perhaps
+/// by the id it had before it was joined with another device's), a new one
 /// gets a fresh id. Ids are never taken from the page for a new source, as
 /// the credential store keyed by them also keeps the clouds' tokens.
-fn source_id(store: &Store, requested: Option<String>) -> CmdResult<String> {
-    match requested.filter(|id| !id.is_empty()) {
-        None => Ok(format!("{:x}", clock::now_nanos())),
-        Some(id) if !cloud::is_token_id(&id) && store.read(|s| s.sources.iter().any(|source| source.id == id)) => Ok(id),
-        Some(_) => Err("This catalog source no longer exists.".into()),
-    }
+fn source_to_save(store: &Store, requested: Option<&str>) -> CmdResult<catalog::Source> {
+    let Some(id) = requested.filter(|id| !id.is_empty()) else {
+        return Ok(catalog::Source { id: format!("{:x}", clock::now_nanos()), ..Default::default() });
+    };
+    let known = store.read(|s| catalog_sync::source_now(s, id).cloned());
+    known.filter(|source| !cloud::is_token_id(source.password_id())).ok_or_else(|| "This catalog source no longer exists.".into())
 }
 
 /// Adds or changes a catalog source, after finding its OPDS catalog (which
 /// also checks the login). A server with both versions of OPDS is asked about
 /// first; choosing both adds two sources. One source at most syncs progress.
+/// With the server out of reach the reader may keep the source unchecked;
+/// saving it again, from the page that opens it, looks for the catalog then.
+/// The other devices learn of it through the clouds.
 #[tauri::command(async)]
 pub(crate) fn save_catalog_source(
     app: AppHandle,
     store: State<Store>,
-    templates: State<SearchTemplates>,
+    engine: State<SyncEngine>,
     input: SourceInput,
 ) -> CmdResult<SaveOutcome> {
     store.read(|s| modules::require(s, modules::id::CATALOGS))?;
     let url = catalog::check_url(&input.url)?;
     let editing = input.id.as_deref().is_some_and(|id| !id.is_empty());
-    let id = source_id(&store, input.id)?;
+    let before = source_to_save(&store, input.id.as_deref())?;
     let chosen = input.versions.filter(|v| !v.is_empty());
     if editing && chosen.as_ref().is_some_and(|v| v.len() > 1) {
         return Err("A catalog has one version: add the other as a new catalog.".into());
@@ -100,25 +120,48 @@ pub(crate) fn save_catalog_source(
         "" => url.host_str().unwrap_or("Catalog").to_string(),
         name => name.to_string(),
     };
-    let wanted = catalog::Source { id, name, url: url.to_string(), user: input.user.trim().to_string(), sync: input.sync, ..Default::default() };
+    let wanted = catalog::Source { name, url: url.to_string(), user: input.user.trim().to_string(), sync: input.sync, ..before.clone() };
     // The reader types the server's address; the catalog may be under /opds.
     // The new password is tried first and kept only if the server takes it.
     let password = input.password.filter(|p| !p.is_empty());
-    let found = discover::find(&url, chosen.as_deref(), catalog::login_with(&wanted, password.as_deref()).as_ref())?;
-    if chosen.is_none() && found.len() > 1 {
-        return Ok(SaveOutcome::Choose { options: found });
-    }
-    let warning = found.iter().find_map(|f| catalog::insecure_warning(&Url::parse(&f.url).ok()?));
-    let sources = sources_for(&wanted, found);
+    let found = if input.unchecked {
+        None
+    } else {
+        match discover::find(&url, chosen.as_deref(), catalog::login_with(&wanted, password.as_deref()).as_ref()) {
+            Ok(found) if chosen.is_none() && found.len() > 1 => return Ok(SaveOutcome::Choose { options: found }),
+            Ok(found) => Some(found),
+            Err(failure) if failure.offline => return Ok(SaveOutcome::Offline { message: failure.message }),
+            Err(failure) => return Err(failure.message),
+        }
+    };
+    let _lock = catalog_sync::lock_sources();
+    // Another device may have removed it, or joined it with its own, while the server was asked.
+    let wanted = if editing {
+        let catalog::Source { id, password_id, .. } = source_to_save(&store, Some(&wanted.id))?;
+        catalog::Source { id, password_id, ..wanted }
+    } else {
+        wanted
+    };
+    let sources = match found {
+        Some(found) => sources_for(&wanted, found),
+        None => vec![as_typed(&before, wanted, chosen.as_deref())],
+    };
+    let warning = sources.iter().find_map(|s| catalog::insecure_warning(&Url::parse(&s.url).ok()?));
     if let Some(password) = password {
         for source in &sources {
-            Active::save_password(&source.id, &password)?;
+            Active::save_password(source.password_id(), &password)?;
         }
     }
-    let ids: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
-    store.update(|s| sources.into_iter().for_each(|source| put_source(&mut s.sources, source))).map_err(|e| e.to_string())?;
-    templates.0.lock().unwrap().retain(|id, _| !ids.contains(id));
-    let _ = app.emit("catalogs-changed", ());
+    store
+        .update(|s| {
+            for mut source in sources {
+                catalog_sync::stamp(s, &mut source);
+                put_source(&mut s.sources, source);
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    engine.request_catalogs();
+    catalogs_changed(&app);
     Ok(SaveOutcome::Saved { warning })
 }
 
@@ -129,10 +172,18 @@ fn sources_for(wanted: &catalog::Source, found: Vec<Found>) -> Vec<catalog::Sour
         id: if i == 0 { wanted.id.clone() } else { format!("{}-{}", wanted.id, i + 1) },
         url: found.url,
         version: found.version,
+        unchecked: false,
         sync: wanted.sync && i == 0,
         ..wanted.clone()
     };
     found.into_iter().enumerate().map(source).collect()
+}
+
+/// The source to keep when its server can't be asked: the catalog is still to
+/// be found, unless the address and version are the ones found `before`.
+fn as_typed(before: &catalog::Source, wanted: catalog::Source, chosen: Option<&[opds::Version]>) -> catalog::Source {
+    let known = before.url == wanted.url && chosen.is_none_or(|versions| versions == [before.version]);
+    catalog::Source { unchecked: before.unchecked || !known, ..wanted }
 }
 
 /// Puts a source in the list, in place of the one with its id. One that syncs
@@ -147,23 +198,19 @@ fn put_source(sources: &mut Vec<catalog::Source>, source: catalog::Source) {
     }
 }
 
+/// Removes a catalog source with its password, here and, through the clouds,
+/// on the other devices.
 #[tauri::command(async)]
-pub(crate) fn delete_catalog_source(app: AppHandle, store: State<Store>, id: String) -> CmdResult<()> {
+pub(crate) fn delete_catalog_source(app: AppHandle, store: State<Store>, engine: State<SyncEngine>, id: String) -> CmdResult<()> {
     store.read(|s| modules::require(s, modules::id::CATALOGS))?;
-    let mut removed = false;
-    store
-        .update(|s| {
-            let before = s.sources.len();
-            s.sources.retain(|source| source.id != id);
-            removed = s.sources.len() != before;
-        })
-        .map_err(|e| e.to_string())?;
-    // Only a real source's password: the credential store also keeps the
-    // clouds' tokens, which no catalog id may reach.
-    if removed && !cloud::is_token_id(&id) {
-        Active::forget_password(&id);
+    let _lock = catalog_sync::lock_sources();
+    let mut removed = None;
+    store.update(|s| removed = catalog_sync::remove(s, &id)).map_err(|e| e.to_string())?;
+    if let Some(source) = removed {
+        catalog::forget_password(&source);
     }
-    let _ = app.emit("catalogs-changed", ());
+    engine.request_catalogs();
+    catalogs_changed(&app);
     Ok(())
 }
 
@@ -235,7 +282,7 @@ pub(crate) fn catalog_download(
 
 #[cfg(test)]
 mod tests {
-    use super::{put_source, source_id, sources_for};
+    use super::{as_typed, put_source, source_to_save, sources_for};
     use crate::catalog::Source;
     use crate::discover::Found;
     use crate::opds::Version;
@@ -254,12 +301,28 @@ mod tests {
         };
         // "google" as if hand-written into the config.
         store.update(|s| s.sources.extend([source("1a"), source("google")])).unwrap();
-        assert_eq!(source_id(&store, Some("1a".into())).unwrap(), "1a", "an edit keeps its id");
-        assert!(source_id(&store, Some("dropbox".into())).is_err(), "a cloud token's id is refused");
-        assert!(source_id(&store, Some("google".into())).is_err(), "even when a source already has it");
-        let fresh = source_id(&store, None).unwrap();
+        let source_id = |requested| source_to_save(&store, requested).map(|source| source.id);
+        assert_eq!(source_id(Some("1a")).unwrap(), "1a", "an edit keeps its id");
+        assert!(source_id(Some("dropbox")).is_err(), "a cloud token's id is refused");
+        assert!(source_id(Some("google")).is_err(), "even when a source already has it");
+        let fresh = source_id(None).unwrap();
         assert!(fresh.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_eq!(source_id(&store, Some(String::new())).unwrap().len(), fresh.len());
+        assert_eq!(source_id(Some("")).unwrap().len(), fresh.len());
+        store.update(|s| s.joined_sources.extend([("2b".into(), "1a".into())])).unwrap();
+        assert_eq!(source_id(Some("2b")).unwrap(), "1a", "joined with another while its form was open");
+    }
+
+    #[test]
+    fn a_source_saved_offline_is_looked_for_later_unless_it_was_found() {
+        let found = Source { url: "https://h/opds".into(), version: Version::V2, ..Default::default() };
+        let renamed = Source { name: "Renamed".into(), ..found.clone() };
+        assert!(!as_typed(&found, renamed.clone(), Some(&[Version::V2])).unchecked, "only the name changed");
+        assert!(as_typed(&found, renamed.clone(), Some(&[Version::V1])).unchecked, "another version");
+        assert!(as_typed(&found, Source { url: "https://other/".into(), ..found.clone() }, None).unchecked, "another address");
+        assert!(as_typed(&Source::default(), found.clone(), None).unchecked, "a new one");
+        let waiting = Source { unchecked: true, ..found };
+        assert!(as_typed(&waiting, waiting.clone(), None).unchecked, "still not found");
+        assert!(!sources_for(&waiting, vec![Found { version: Version::V1, url: "https://h/opds".into(), title: String::new() }])[0].unchecked);
     }
 
     #[test]

@@ -13,6 +13,8 @@ export interface Source {
   user: string
   sync: boolean
   version: OpdsVersion
+  /** Saved with its server out of reach: the catalog is looked for when it first opens. */
+  unchecked: boolean
   hasPassword: boolean
 }
 
@@ -23,9 +25,46 @@ export interface FoundCatalog {
   title: string
 }
 
+/** A catalog to save, as `save_catalog_source` takes it (see catalog_cmds.rs). */
+export interface SourceInput {
+  /** Null for a new catalog. */
+  id: string | null
+  name: string
+  url: string
+  user: string
+  /** Null keeps the one there is. */
+  password: string | null
+  sync: boolean
+  /** Null to see what the server has. */
+  versions: OpdsVersion[] | null
+  /** Save it without asking the server, which is out of reach. */
+  unchecked?: boolean
+}
+
+/** What saving came to: kept, or nothing yet, as the reader is to choose among versions or the server is out of reach. */
+export type SaveOutcome =
+  | { kind: 'saved'; warning: string | null }
+  | { kind: 'choose'; options: FoundCatalog[] }
+  | { kind: 'offline'; message: string }
+
+/** Saves a catalog, after looking for it on its server. */
+export function saveSource(input: SourceInput): Promise<SaveOutcome> {
+  return invoke<SaveOutcome>('save_catalog_source', { input })
+}
+
+/** What a catalog is read in, for the reader; one not found yet has no version. */
+export function sourceFormat(source: Source): string {
+  return source.unchecked ? 'Not checked yet' : versionLabel(source.version)
+}
+
 /** How a version is written for the reader. */
 export function versionLabel(version: OpdsVersion): string {
   return `OPDS ${version}`
+}
+
+/** Whether a catalog has a user but no password on this device, as one that came from another device does. */
+export function needsPassword(source: Source): boolean {
+  return !!source.user && !source.hasPassword
 }
 
 export type FileFormat = 'epub' | 'fb2' | 'fb2Zip'

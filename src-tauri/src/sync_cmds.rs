@@ -498,8 +498,8 @@ fn pull_book_from_cloud(store: &Store, transports: &[&dyn Transport], fingerprin
     failed.map_or(Ok(false), Err)
 }
 
-/// This install's id for the sync server, made once.
-fn device_id(store: &Store) -> CmdResult<String> {
+/// This install's id for the sync server and the clouds, made once.
+pub(crate) fn device_id(store: &Store) -> CmdResult<String> {
     let id = store.read(|s| s.device_id.clone());
     if !id.is_empty() {
         return Ok(id);
@@ -790,7 +790,7 @@ fn queue_jobs(store: &Store, engine: &SyncEngine, jobs: impl IntoIterator<Item =
 #[cfg(test)]
 mod tests {
     use super::{book_format_allowed, book_transfer_allowed, book_transfer_gate, collect_missing, compare_positions, land_book, merge_remote, missing_cloud_books, place_book, pull_all_clouds, pull_book_from_cloud, pull_merged, push_book_to_cloud, safe_relative, sync_source, transports, BookKey, CloudTransport, Kosync, Transport, DROPBOX, GOOGLE};
-    use crate::cloud::CloudStore;
+    use crate::cloud::mem::MemCloud;
     use crate::sync_error::{Kind, SyncError};
     use crate::store::Job;
     use crate::library_cmds::library_root;
@@ -1265,70 +1265,6 @@ mod tests {
     fn pull_all_stays_quiet_without_a_cloud() {
         let (_dir, store, books, _root) = library_with(&[]);
         assert_eq!(pull_all_clouds(&store, &books, &transports()).unwrap(), 0);
-    }
-
-    /// A cloud in memory: always connected, its files in a map, or down.
-    struct MemCloud {
-        files: std::sync::Mutex<HashMap<String, Vec<u8>>>,
-        down: bool,
-        errors: crate::cloud::ErrorSlot,
-        tokens: crate::cloud::TokenCache,
-    }
-
-    impl MemCloud {
-        fn new(down: bool) -> Self {
-            MemCloud { files: Default::default(), down, errors: crate::cloud::ErrorSlot::new(), tokens: crate::cloud::TokenCache::new() }
-        }
-
-        fn names(&self) -> Vec<String> {
-            let mut names: Vec<_> = self.files.lock().unwrap().keys().cloned().collect();
-            names.sort();
-            names
-        }
-    }
-
-    impl CloudStore for MemCloud {
-        fn id(&self) -> &'static str {
-            "mem"
-        }
-        fn module(&self) -> &'static str {
-            "capability:mem"
-        }
-        fn token_id(&self) -> &'static str {
-            "mem"
-        }
-        fn label(&self) -> &'static str {
-            "Mem"
-        }
-        fn refresh(&self, _refresh_token: &str) -> Result<(String, u64), SyncError> {
-            Ok(("token".into(), 3600))
-        }
-        fn connected(&self) -> bool {
-            true
-        }
-        fn access_token(&self) -> Result<String, SyncError> {
-            if self.down { Err(SyncError::offline("Mem is down".into())) } else { Ok("token".into()) }
-        }
-        fn get(&self, _access: &str, name: &str) -> Result<Option<Vec<u8>>, SyncError> {
-            Ok(self.files.lock().unwrap().get(name).cloned())
-        }
-        fn put(&self, _access: &str, name: &str, bytes: &[u8]) -> Result<(), SyncError> {
-            self.files.lock().unwrap().insert(name.into(), bytes.to_vec());
-            Ok(())
-        }
-        fn list(&self, _access: &str, prefix: &str) -> Result<Vec<String>, SyncError> {
-            Ok(self.names().into_iter().filter(|n| n.starts_with(prefix)).collect())
-        }
-        fn delete(&self, _access: &str, name: &str) -> Result<(), SyncError> {
-            self.files.lock().unwrap().remove(name);
-            Ok(())
-        }
-        fn errors(&self) -> &crate::cloud::ErrorSlot {
-            &self.errors
-        }
-        fn tokens(&self) -> &crate::cloud::TokenCache {
-            &self.tokens
-        }
     }
 
     #[test]

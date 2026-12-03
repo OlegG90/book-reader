@@ -10,8 +10,6 @@ const module = (over: Partial<ModuleInfo> & { id: string }): ModuleInfo => ({
   needsNetwork: false,
   optional: true,
   enabled: true,
-  inUse: false,
-  inUseReason: null,
   ...over,
 })
 

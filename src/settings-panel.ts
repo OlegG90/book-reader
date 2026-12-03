@@ -48,8 +48,6 @@ export interface ModuleInfo {
   needsNetwork: boolean
   optional: boolean
   enabled: boolean
-  inUse: boolean
-  inUseReason: string | null
 }
 
 /** The clouds sync can run through; every connected one is used at once. */
@@ -290,7 +288,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       hint.title = state?.lastError ?? ''
       if (state?.connected) {
         const space = state.space ? ` ${spaceText(state.space)}.` : ''
-        hint.textContent = off ? 'Turned off in Modules; disconnect to forget the login.' : (state.lastError ?? `Reading positions and books sync through it.${space}`)
+        hint.textContent = off ? 'Turned off in Modules; disconnect to forget the login.' : (state.lastError ?? `Reading positions, books and the list of catalogs sync through it.${space}`)
         button.textContent = 'Disconnect'
         button.disabled = false
         button.onclick = () => actions.disconnectCloud(provider.id)
@@ -378,13 +376,9 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       for (const item of items) {
         const box = el('input', { type: 'checkbox' })
         box.checked = item.enabled
-        box.disabled = !item.optional || item.inUse
+        box.disabled = !item.optional
         box.onchange = () => actions.toggleModule(item.id, !box.checked)
-        const notes = [
-          item.inUse && item.inUseReason ? `In use: ${item.inUseReason}.` : '',
-          !item.optional ? 'Built in: cannot be turned off.' : '',
-        ].filter(Boolean)
-        group.append(checkRow(item.label, notes.length ? `${item.hint} ${notes.join(' ')}` : item.hint, box))
+        group.append(checkRow(item.label, item.optional ? item.hint : `${item.hint} Built in: cannot be turned off.`, box))
         moduleBoxes.set(item.id, box)
       }
       modules.append(group)

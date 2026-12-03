@@ -19,6 +19,27 @@ pub struct Found {
     pub title: String,
 }
 
+/// Why no catalog was found.
+#[derive(Debug, PartialEq)]
+pub struct Failure {
+    pub message: String,
+    /// The server is out of reach or out of order, which says nothing about
+    /// the catalog: it may be there later.
+    pub offline: bool,
+}
+
+impl Failure {
+    /// The server answered, and there is no catalog for this reader.
+    fn answered(message: String) -> Self {
+        Failure { message, offline: false }
+    }
+
+    /// The server can't say now.
+    fn offline(message: String) -> Self {
+        Failure { message, offline: true }
+    }
+}
+
 /// The versions looked for, the one to prefer first.
 const VERSIONS: [Version; 2] = [Version::V2, Version::V1];
 
@@ -30,8 +51,8 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// preferred version first. With `chosen` versions it finds exactly those,
 /// or fails. `login` is the one being saved, so a refused password never
 /// replaces a working one.
-pub fn find(typed: &Url, chosen: Option<&[Version]>, login: Option<&Login>) -> Result<Vec<Found>, String> {
-    let address = settled(typed, net::landing(typed.as_str())?);
+pub fn find(typed: &Url, chosen: Option<&[Version]>, login: Option<&Login>) -> Result<Vec<Found>, Failure> {
+    let address = settled(typed, net::landing(typed.as_str()).map_err(Failure::offline)?);
     find_with(&address, chosen, login.is_some(), |url, accept| net::get(url, login, Auth::OnChallenge, accept))
 }
 
@@ -93,7 +114,7 @@ fn find_with(
     chosen: Option<&[Version]>,
     has_login: bool,
     get: impl Fn(&str, &str) -> Result<Reply, String>,
-) -> Result<Vec<Found>, String> {
+) -> Result<Vec<Found>, Failure> {
     let server = typed.host_str().unwrap_or("The server");
     let needed = chosen.unwrap_or(&VERSIONS);
     let has = |found: &[Found], version: Version| found.iter().any(|f| f.version == version);
@@ -102,7 +123,7 @@ fn find_with(
     let mut tried: Vec<Url> = Vec::new();
     let mut found: Vec<Found> = Vec::new();
     // Why nothing was found, when the server said more than "not here".
-    let mut trouble: Option<String> = None;
+    let mut trouble: Option<Failure> = None;
     'search: while let Some(address) = queue.pop_front() {
         if tried.contains(&address) {
             continue;
@@ -119,7 +140,7 @@ fn find_with(
             let reply = match get(address.as_str(), asked.accept()) {
                 Ok(reply) => reply,
                 Err(e) => {
-                    trouble.get_or_insert(e);
+                    trouble.get_or_insert(Failure::answered(e));
                     if started.elapsed() > PATIENCE {
                         break 'search;
                     }
@@ -130,15 +151,18 @@ fn find_with(
                 200..=299 => {}
                 // No more tries with a wrong password: servers lock out those who keep trying.
                 401 if has_login => {
-                    trouble = Some(refused(server));
+                    trouble = Some(Failure::answered(refused(server)));
                     break 'search;
                 }
+                // Says more than a server out of order at another address.
                 401 | 403 => {
-                    trouble.get_or_insert_with(|| refused(server));
+                    if trouble.as_ref().is_none_or(|t| t.offline) {
+                        trouble = Some(Failure::answered(refused(server)));
+                    }
                     continue;
                 }
                 500.. => {
-                    trouble.get_or_insert_with(|| format!("{server} answered with an error ({})", reply.status));
+                    trouble.get_or_insert_with(|| Failure::offline(format!("{server} answered with an error ({})", reply.status)));
                     continue;
                 }
                 _ => continue,
@@ -160,7 +184,8 @@ fn find_with(
     let missing = chosen.and_then(|c| c.iter().find(|v| !has(&found, **v)));
     if found.is_empty() || missing.is_some() {
         let tried: Vec<&str> = tried.iter().map(Url::as_str).collect();
-        return Err(format!("No {} catalog found: tried {}", missing.map_or("OPDS", |v| v.label()), tried.join(", ")));
+        let message = format!("No {} catalog found: tried {}", missing.map_or("OPDS", |v| v.label()), tried.join(", "));
+        return Err(Failure::answered(message));
     }
     found.retain(|f| needed.contains(&f.version));
     found.sort_by_key(|f| VERSIONS.iter().position(|v| *v == f.version));
@@ -189,6 +214,7 @@ mod tests {
             let (status, body) = server(url(address).path(), asked);
             Ok(Reply::for_test_from(address, status, body.as_bytes()))
         })
+        .map_err(|failure| failure.message)
     }
 
     fn found(version: Version, path: &str) -> Found {
@@ -271,13 +297,25 @@ mod tests {
     }
 
     #[test]
+    fn only_a_server_out_of_order_may_have_the_catalog_later() {
+        let offline = |server: fn(&str) -> u16| {
+            let get = |address: &str, _: &str| Ok(Reply::for_test_from(address, server(url(address).path()), b""));
+            find_with(&url("https://books.example"), None, false, get).unwrap_err().offline
+        };
+        assert!(offline(|_| 503));
+        assert!(!offline(|_| 404));
+        assert!(!offline(|_| 401));
+        assert!(!offline(|path| if path == "/opds" { 401 } else { 503 }), "a refused login is the answer");
+    }
+
+    #[test]
     fn a_wrong_password_is_tried_once() {
         let asked = std::cell::Cell::new(0);
         let error = find_with(&url("https://books.example"), None, true, |_, _| {
             asked.set(asked.get() + 1);
             Ok(Reply::for_test(401, b""))
         });
-        assert_eq!((error.unwrap_err().as_str(), asked.get()), ("books.example didn't accept the user name or password", 1));
+        assert_eq!((error.unwrap_err().message.as_str(), asked.get()), ("books.example didn't accept the user name or password", 1));
     }
 
     #[test]
@@ -296,7 +334,7 @@ mod tests {
             })
         };
         assert_eq!(search("/opds"), Ok(vec![found(Version::V1, "/opds")]));
-        assert_eq!(search("/nowhere").unwrap_err(), "books.example sent the request on to another server");
+        assert_eq!(search("/nowhere").unwrap_err(), Failure::answered("books.example sent the request on to another server".into()));
     }
 
     #[test]
