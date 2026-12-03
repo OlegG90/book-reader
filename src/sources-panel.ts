@@ -82,13 +82,17 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
     // its server turns out to have both; a kept one can be switched here.
     const versions = el('select', {})
     const versionRow = el('label', { className: 'stacked', hidden: true }, 'Catalog format', versions)
-    const offerVersions = (options: { value: string; textContent: string }[], value: string) => {
-      versions.replaceChildren(...options.map(o => el('option', o)))
-      versions.value = value
+    /** What each option of `versions` keeps. */
+    let choices: OpdsVersion[][] = []
+    const offerVersions = (options: { label: string; keeps: OpdsVersion[] }[], selected: number) => {
+      choices = options.map(o => o.keeps)
+      versions.replaceChildren(...options.map(o => el('option', { textContent: o.label })))
+      versions.selectedIndex = selected
       versionRow.hidden = false
     }
     if (source) {
-      offerVersions((['2.0', '1.x'] as const).map(v => ({ value: v, textContent: versionLabel(v) })), source.version)
+      const known: OpdsVersion[] = ['2.0', '1.x']
+      offerVersions(known.map(v => ({ label: versionLabel(v), keeps: [v] })), known.indexOf(source.version))
     }
     // Another server may have other versions: find out again.
     url.field.addEventListener('input', () => (versionRow.hidden = true))
@@ -110,7 +114,11 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
     )
     form.onsubmit = async e => {
       e.preventDefault()
+      if (host.inert) return
       formMessage.textContent = 'Looking for the catalog…'
+      // Nothing here changes under a save on its way: not the form, nor the list beside it.
+      const focused = document.activeElement as HTMLElement | null
+      host.inert = true
       try {
         const outcome = await invoke<SaveOutcome>('save_catalog_source', {
           input: {
@@ -120,21 +128,20 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
             user: user.field.value,
             password: password.field.value || null,
             sync: sync.checked,
-            versions: versionRow.hidden ? null : (versions.value.split(' ') as OpdsVersion[]),
+            versions: versionRow.hidden ? null : (choices[versions.selectedIndex]),
           },
         })
         if (outcome.kind === 'choose') {
           const { options } = outcome
           offerVersions(
             [
-              ...options.map(o => ({ value: o.version, textContent: `${versionLabel(o.version)} (${o.url})` })),
+              ...options.map(o => ({ label: `${versionLabel(o.version)} (${o.url})`, keeps: [o.version] })),
               // A kept catalog stays one; its other version is added as a new one.
-              ...(source ? [] : [{ value: options.map(o => o.version).join(' '), textContent: 'Both, as two catalogs' }]),
+              ...(source ? [] : [{ label: 'Both, as two catalogs', keeps: options.map(o => o.version) }]),
             ],
-            options[0].version,
+            0,
           )
           formMessage.textContent = `${options[0].title || 'This catalog'} comes in several formats. Choose and save.`
-          versions.focus()
           return
         }
         // The list follows through catalogs-changed.
@@ -142,6 +149,9 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
         status.textContent = outcome.warning ?? ''
       } catch (err) {
         formMessage.textContent = String(err)
+      } finally {
+        host.inert = false
+        if (!form.hidden) (versionRow.hidden ? focused : versions)?.focus()
       }
     }
     form.hidden = false

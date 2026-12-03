@@ -104,12 +104,24 @@ describe('catalog versions', () => {
     expect(select.parentElement!.hidden).toBe(true)
     await submit(host)
     expect(select.parentElement!.hidden).toBe(false)
-    expect(select.value).toBe('2.0')
+    expect(select.selectedOptions[0].textContent).toBe('OPDS 2.0 (https://books.example/opds/v2)')
     expect(host.textContent).toContain('Books comes in several formats')
-    select.value = '2.0 1.x'
+    select.selectedIndex = 2
     await submit(host)
     expect(saves().map(s => s.versions)).toEqual([null, ['2.0', '1.x']])
     expect(host.querySelector('form')!.hidden).toBe(true)
+  })
+
+  it('holds still while a save is on its way', async () => {
+    answer([{ kind: 'saved', warning: null }])
+    const { host } = page()
+    button(host, 'Add catalog…').click()
+    const form = host.querySelector('form')!
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    expect(host.inert).toBe(true)
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await vi.waitFor(() => expect(host.inert).toBe(false))
+    expect(saves()).toHaveLength(1)
   })
 
   it('shows and keeps the version of a saved catalog until its address changes', async () => {
@@ -119,11 +131,11 @@ describe('catalog versions', () => {
     expect(host.textContent).toContain('OPDS 2.0 · https://books.example/opds')
     button(host, 'Edit').click()
     const select = host.querySelector('select')!
-    expect(select.value).toBe('2.0')
+    expect(select.selectedOptions[0].textContent).toBe('OPDS 2.0')
     host.querySelector<HTMLInputElement>('input[type=url]')!.dispatchEvent(new Event('input'))
     expect(select.parentElement!.hidden).toBe(true)
     await submit(host)
     expect(saves()[0].versions).toBeNull()
-    expect([...select.options].map(o => o.value)).toEqual(['2.0', '1.x'])
+    expect(select.options).toHaveLength(2)
   })
 })

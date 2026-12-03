@@ -27,16 +27,17 @@ const VERSIONS: [Version; 2] = [Version::V2, Version::V1];
 /// replaces a working one.
 pub fn find(typed: &Url, chosen: Option<&[Version]>, login: Option<&Login>) -> Result<Vec<Found>, String> {
     let address = settled(typed, net::landing(typed.as_str())?);
-    find_with(&address, chosen, |url, accept| net::get(url, login, Auth::OnChallenge, accept))
+    find_with(&address, chosen, login.is_some(), |url, accept| net::get(url, login, Auth::OnChallenge, accept))
 }
 
 /// The typed address on the server it really leads to: the same site with or
-/// without `www.`, or moved up to https. Any other redirect is ignored, as
-/// the login is meant for the site the reader typed.
+/// without `www.`, or moved up to https. Any other redirect (to another site
+/// or port) is ignored, as the login is meant for the server the reader typed.
 fn settled(typed: &Url, landed: Url) -> Url {
     let site = |url: &Url| url.host_str().map(|h| h.trim_start_matches("www.").to_string());
-    let downgraded = typed.scheme() == "https" && landed.scheme() != "https";
-    if landed.origin() == typed.origin() || site(&landed) != site(typed) || downgraded {
+    let same_door = landed.scheme() == typed.scheme() && landed.port() == typed.port();
+    let secured = typed.scheme() == "http" && landed.scheme() == "https";
+    if landed.origin() == typed.origin() || site(&landed) != site(typed) || !(same_door || secured) {
         return typed.clone();
     }
     let mut settled = landed;
@@ -56,11 +57,18 @@ fn under(url: &Url, segment: &str) -> Url {
 
 /// Where a catalog may be: the typed address itself, `/opds` under it or at
 /// the server's root (Calibre-Web, CWA, the Calibre Content Server), and
-/// there the usual places of a server that keeps each version apart.
+/// there the usual places of a server that keeps each version apart. From
+/// one such place (a catalog being edited) the others are looked at too.
 fn addresses(typed: &Url) -> VecDeque<Url> {
     let mut root = typed.clone();
     root.set_path("/");
-    let bases = [typed.clone(), under(typed, "opds"), under(&root, "opds")];
+    let path = typed.path().trim_end_matches('/');
+    let above = ["/v2", "/v1.2"].iter().find_map(|v| path.strip_suffix(v)).filter(|p| p.ends_with("/opds")).map(|path| {
+        let mut above = typed.clone();
+        above.set_path(path);
+        above
+    });
+    let bases: Vec<Url> = [typed.clone()].into_iter().chain(above).chain([under(typed, "opds"), under(&root, "opds")]).collect();
     let versioned = bases.iter().filter(|b| b.path().trim_end_matches('/').ends_with("/opds")).flat_map(|b| [under(b, "v2"), under(b, "v1.2")]);
     let mut addresses = VecDeque::new();
     for address in bases.iter().cloned().chain(versioned) {
@@ -71,43 +79,59 @@ fn addresses(typed: &Url) -> VecDeque<Url> {
     addresses
 }
 
-/// `find` from a settled address, with the requests made by `get` (address, accepted types).
-fn find_with(typed: &Url, chosen: Option<&[Version]>, get: impl Fn(&str, &str) -> Result<Reply, String>) -> Result<Vec<Found>, String> {
+/// `find` from a settled address, with the requests made by `get` (address,
+/// accepted types). The search goes the same way whatever is chosen, so a
+/// version offered once is found again when the reader takes it.
+fn find_with(
+    typed: &Url,
+    chosen: Option<&[Version]>,
+    has_login: bool,
+    get: impl Fn(&str, &str) -> Result<Reply, String>,
+) -> Result<Vec<Found>, String> {
     let server = typed.host_str().unwrap_or("The server");
+    let needed = chosen.unwrap_or(&VERSIONS);
+    let has = |found: &[Found], version: Version| found.iter().any(|f| f.version == version);
     let mut queue = addresses(typed);
     let mut tried: Vec<Url> = Vec::new();
     let mut found: Vec<Found> = Vec::new();
     // Why nothing was found, when the server said more than "not here".
-    let mut trouble = None;
-    while let Some(address) = queue.pop_front() {
+    let mut trouble: Option<String> = None;
+    'search: while let Some(address) = queue.pop_front() {
         if tried.contains(&address) {
             continue;
         }
+        tried.push(address.clone());
         // One address may give either version, depending on what it is asked for.
         for asked in VERSIONS {
-            let wanted = |version: Version, found: &[Found]| chosen.is_none_or(|c| c.contains(&version)) && found.iter().all(|f| f.version != version);
-            if !wanted(asked, &found) {
+            if needed.iter().all(|v| has(&found, *v)) {
+                break 'search;
+            }
+            if has(&found, asked) {
                 continue;
             }
             let reply = match get(address.as_str(), asked.accept()) {
                 Ok(reply) => reply,
-                // The server can't be reached: no use in trying the rest.
-                Err(e) if found.is_empty() => return Err(e),
-                Err(_) => break,
+                Err(e) => {
+                    trouble.get_or_insert(e);
+                    break;
+                }
             };
             match reply.status {
                 200..=299 => {}
-                401 if found.is_empty() => return Err(refused(server)),
-                403 => trouble = Some(refused(server)),
-                status @ 500.. => trouble = Some(format!("{server} answered with an error ({status})")),
-                _ => {}
-            }
-            // Not this version, but maybe the other.
-            if reply.status == 406 {
-                continue;
-            }
-            if !(200..=299).contains(&reply.status) {
-                break;
+                // No more tries with a wrong password: servers lock out those who keep trying.
+                401 if has_login => {
+                    trouble = Some(refused(server));
+                    break 'search;
+                }
+                401 | 403 => {
+                    trouble.get_or_insert_with(|| refused(server));
+                    continue;
+                }
+                500.. => {
+                    trouble.get_or_insert_with(|| format!("{server} answered with an error ({})", reply.status));
+                    continue;
+                }
+                _ => continue,
             }
             // A server may ignore what it was asked for, so see what it is.
             let read = VERSIONS.iter().find_map(|v| Some((*v, v.parse_feed(&reply.body, &reply.url).ok()?)));
@@ -115,18 +139,20 @@ fn find_with(typed: &Url, chosen: Option<&[Version]>, get: impl Fn(&str, &str) -
             if let Some(other) = feed.alternate.and_then(|a| Url::parse(&a).ok()).filter(|a| a.origin() == typed.origin()) {
                 queue.push_front(other);
             }
-            if wanted(version, &found) {
+            if !has(&found, version) {
                 found.push(Found { version, url: reply.url, title: feed.title });
             }
         }
-        tried.push(address);
     }
-    let missing = chosen.and_then(|c| c.iter().find(|v| found.iter().all(|f| f.version != **v)));
+    if let Some(trouble) = trouble.filter(|_| found.is_empty()) {
+        return Err(trouble);
+    }
+    let missing = chosen.and_then(|c| c.iter().find(|v| !has(&found, **v)));
     if found.is_empty() || missing.is_some() {
         let tried: Vec<&str> = tried.iter().map(Url::as_str).collect();
-        let what = missing.map_or("OPDS", |v| v.label());
-        return Err(trouble.unwrap_or_else(|| format!("No {what} catalog found: tried {}", tried.join(", "))));
+        return Err(format!("No {} catalog found: tried {}", missing.map_or("OPDS", |v| v.label()), tried.join(", ")));
     }
+    found.retain(|f| needed.contains(&f.version));
     found.sort_by_key(|f| VERSIONS.iter().position(|v| *v == f.version));
     Ok(found)
 }
@@ -148,7 +174,7 @@ mod tests {
     }
 
     fn look_at(typed: &str, chosen: Option<&[Version]>, server: impl Fn(&str, Version) -> (u16, &'static str)) -> Result<Vec<Found>, String> {
-        find_with(&url(typed), chosen, |address, accept| {
+        find_with(&url(typed), chosen, false, |address, accept| {
             let asked = if accept == Version::V2.accept() { Version::V2 } else { Version::V1 };
             let (status, body) = server(url(address).path(), asked);
             let mut reply = Reply::for_test(status, body.as_bytes());
@@ -197,15 +223,16 @@ mod tests {
 
     #[test]
     fn a_version_the_server_links_to() {
-        let linked = |path: &str, _| match path {
-            "/opds" => (200, r#"{"metadata": {"title": "New"}, "links": [{"rel": "alternate", "type": "application/atom+xml", "href": "/old/feed"}]}"#),
+        // Only the 2.0 feed gives it, and only to those who ask for 2.0.
+        let linked = |path: &str, asked| match path {
+            "/opds" if asked == Version::V2 => (200, r#"{"metadata": {"title": "New"}, "navigation": [], "links": [{"rel": "alternate", "type": "application/atom+xml;profile=opds-catalog", "href": "/old/feed"}]}"#),
             "/old/feed" => (200, ATOM),
             _ => (404, ""),
         };
         assert_eq!(look(None, linked), Ok(vec![found(Version::V2, "/opds"), found(Version::V1, "/old/feed")]));
         assert_eq!(look(Some(&[Version::V1]), linked), Ok(vec![found(Version::V1, "/old/feed")]), "also when only that one is wanted");
         let elsewhere = look(None, |path, _| match path {
-            "/opds" => (200, r#"{"metadata": {}, "links": [{"rel": "alternate", "type": "application/atom+xml", "href": "https://other.example/opds"}]}"#),
+            "/opds" => (200, r#"{"metadata": {}, "navigation": [], "links": [{"rel": "alternate", "type": "application/atom+xml;profile=opds-catalog", "href": "https://other.example/opds"}]}"#),
             _ => (404, ""),
         });
         assert_eq!(elsewhere.unwrap().len(), 1, "the login is for this server only");
@@ -228,16 +255,44 @@ mod tests {
         // A closed page of the site doesn't hide the catalog beside it.
         let open = look(None, |path, _| if path == "/opds" { (200, ATOM) } else { (403, "") });
         assert_eq!(open, Ok(vec![found(Version::V1, "/opds")]));
+        let private = look(None, |path, _| if path == "/opds" { (200, ATOM) } else { (401, "") });
+        assert_eq!(private, Ok(vec![found(Version::V1, "/opds")]));
+        // Nor is it blamed for a version the server doesn't have.
+        let error = look(Some(&[Version::V2]), |path, _| if path == "/opds" { (200, ATOM) } else { (403, "") }).unwrap_err();
+        assert!(error.starts_with("No OPDS 2.0 catalog found"), "{error}");
     }
 
     #[test]
-    fn an_unreachable_server_is_asked_once() {
+    fn a_wrong_password_is_tried_once() {
         let asked = std::cell::Cell::new(0);
-        let error = find_with(&url("https://books.example"), None, |_, _| {
+        let error = find_with(&url("https://books.example"), None, true, |_, _| {
             asked.set(asked.get() + 1);
-            Err("books.example: timed out".into())
+            Ok(Reply::for_test(401, b""))
         });
-        assert_eq!((error.unwrap_err().as_str(), asked.get()), ("books.example: timed out", 1));
+        assert_eq!((error.unwrap_err().as_str(), asked.get()), ("books.example didn't accept the user name or password", 1));
+    }
+
+    #[test]
+    fn a_server_that_fails_on_the_other_version() {
+        let picky = look(None, |path, asked| if path == "/opds" && asked == Version::V1 { (200, ATOM) } else { (500, "") });
+        assert_eq!(picky, Ok(vec![found(Version::V1, "/opds")]));
+    }
+
+    #[test]
+    fn a_failed_request_doesnt_end_the_search() {
+        let search = |catalog: &'static str| {
+            find_with(&url("https://books.example"), None, false, |address, _| match url(address).path() {
+                "/" => Err("books.example sent the request on to another server".into()),
+                path if path == catalog => {
+                    let mut reply = Reply::for_test(200, ATOM.as_bytes());
+                    reply.url = address.into();
+                    Ok(reply)
+                }
+                _ => Ok(Reply::for_test(404, b"")),
+            })
+        };
+        assert_eq!(search("/opds"), Ok(vec![found(Version::V1, "/opds")]));
+        assert_eq!(search("/nowhere").unwrap_err(), "books.example sent the request on to another server");
     }
 
     #[test]
@@ -245,6 +300,8 @@ mod tests {
         let paths = |typed: &str| addresses(&url(typed)).iter().map(|a| a.path().to_string()).collect::<Vec<_>>();
         assert_eq!(paths("https://books.example"), ["/", "/opds", "/opds/v2", "/opds/v1.2"]);
         assert_eq!(paths("https://books.example/opds"), ["/opds", "/opds/opds", "/opds/v2", "/opds/v1.2", "/opds/opds/v2", "/opds/opds/v1.2"]);
+        let beside = paths("https://books.example/books/opds/v2");
+        assert!(beside.iter().any(|p| p == "/books/opds") && beside.iter().any(|p| p == "/books/opds/v1.2"), "{beside:?}");
         assert_eq!(paths("https://books.example/books/")[..3], ["/books/", "/books/opds", "/opds"]);
         let typed = look_at("https://books.example/my/feed", None, |path, _| if path == "/my/feed" { (200, ATOM) } else { (404, "") });
         assert_eq!(typed, Ok(vec![found(Version::V1, "/my/feed")]));
@@ -258,5 +315,6 @@ mod tests {
         assert_eq!(settle("https://books.example/", "https://books.example/login"), "https://books.example/");
         assert_eq!(settle("https://books.example/", "https://login.example/"), "https://books.example/", "another site");
         assert_eq!(settle("https://books.example/", "http://www.books.example/"), "https://books.example/", "never down to http");
+        assert_eq!(settle("http://books.example:8083/", "http://books.example:5000/"), "http://books.example:8083/", "another port");
     }
 }

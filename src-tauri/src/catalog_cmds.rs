@@ -117,8 +117,7 @@ pub(crate) fn save_catalog_source(
     }
     let ids: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
     store.update(|s| sources.into_iter().for_each(|source| put_source(&mut s.sources, source))).map_err(|e| e.to_string())?;
-    let mut templates = templates.0.lock().unwrap();
-    ids.iter().for_each(|id| drop(templates.remove(id)));
+    templates.0.lock().unwrap().retain(|id, _| !ids.contains(id));
     let _ = app.emit("catalogs-changed", ());
     Ok(SaveOutcome::Saved { warning })
 }

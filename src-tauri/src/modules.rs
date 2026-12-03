@@ -356,8 +356,6 @@ mod tests {
             id: "1".into(),
             name: "CWA".into(),
             url: "https://books.example/opds".into(),
-            user: String::new(),
-            sync: false,
             ..Default::default()
         });
         let catalogs = list(&state).into_iter().find(|m| m.id == id::CATALOGS).unwrap();
@@ -379,8 +377,6 @@ mod tests {
             id: "s".into(),
             name: "CWA".into(),
             url: "https://books.example/opds".into(),
-            user: String::new(),
-            sync: false,
             ..Default::default()
         });
         let next = BTreeSet::from([id::CATALOGS.into(), id::PROGRESS_SYNC.into()]);

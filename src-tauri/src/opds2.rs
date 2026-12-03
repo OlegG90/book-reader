@@ -16,7 +16,7 @@ fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value[key].as_array().map_or(&[], Vec::as_slice)
 }
 
-/// A text of the feed, its spaces tidied; of one given in several languages, the first.
+/// A text of the feed, its spaces tidied; one given in several languages comes in one of them.
 fn text(value: &Value) -> String {
     let text = value.as_str().or_else(|| value.as_object()?.values().find_map(Value::as_str));
     text.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")
@@ -101,7 +101,7 @@ fn group(base: &Url, value: &Value) -> Vec<Entry> {
         return entries;
     }
     let page = items(value, "links").iter().filter(|l| has_rel(l, "self") && is_page(l)).find_map(|l| href(base, l));
-    match page.filter(|page| page != base.as_str()) {
+    match page.filter(|page| page.trim_end_matches('/') != base.as_str().trim_end_matches('/')) {
         Some(href) => entries.push(Entry::Folder { title: text(&value["metadata"]["title"]), href, summary: String::new() }),
         None => entries.extend(books(base, value)),
     }
@@ -112,7 +112,7 @@ fn group(base: &Url, value: &Value) -> Vec<Entry> {
 pub fn parse_feed(json: &str, url: &str) -> io::Result<Feed> {
     let base = Url::parse(url).map_err(invalid)?;
     let feed: Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(invalid)?;
-    let lists = ["links", "navigation", "publications", "groups"];
+    let lists = ["navigation", "publications", "groups"];
     if !feed["metadata"].is_object() || !lists.iter().any(|key| feed[key].is_array()) {
         return Err(invalid("not an OPDS 2.0 feed"));
     }
@@ -127,7 +127,8 @@ pub fn parse_feed(json: &str, url: &str) -> io::Result<Feed> {
         search: links.iter().filter(|l| has_rel(l, "search")).find_map(|l| search_template(&base, l["href"].as_str()?)),
         alternate: links
             .iter()
-            .filter(|l| has_rel(l, "alternate") && l["type"].as_str().is_some_and(|t| t.starts_with("application/atom+xml")))
+            // An Atom feed may also be news; a catalog says so.
+            .filter(|l| has_rel(l, "alternate") && l["type"].as_str().is_some_and(|t| t.starts_with("application/atom+xml") && t.contains("opds-catalog")))
             .find_map(|l| href(&base, l)),
     })
 }
@@ -198,6 +199,7 @@ mod tests {
           "links": [
             { "rel": "self", "href": "/opds/", "type": "application/opds+json" },
             { "rel": ["next"], "href": "?page=2", "type": "application/opds+json" },
+            { "rel": "alternate", "href": "/news.atom", "type": "application/atom+xml" },
             { "rel": "alternate", "href": "/opds/v1", "type": "application/atom+xml;profile=opds-catalog" },
             { "rel": "search", "href": "/opds/search{?query,title,author}", "type": "application/opds+json", "templated": true }
           ],
@@ -247,7 +249,7 @@ mod tests {
                 { "metadata": { "title": "Navigation" }, "navigation": [{ "title": "Shelves", "href": "/opds/shelves", "type": "application/opds+json" }] },
                 { "metadata": { "title": "Popular" }, "links": page("/opds/search?sort=downloads"), "publications": [epub()] },
                 { "metadata": { "title": "No page of its own" }, "publications": [epub()] },
-                { "metadata": { "title": "This very page" }, "links": page("/opds/"), "publications": [epub()] }
+                { "metadata": { "title": "This very page" }, "links": page("/opds"), "publications": [epub()] }
             ]
         });
         let feed = parse_feed(&json.to_string(), URL).unwrap();
@@ -271,7 +273,7 @@ mod tests {
 
     #[test]
     fn rejects_what_is_not_a_feed() {
-        for text in ["<html></html>", "[]", "{}", r#"{"metadata": "x", "links": []}"#, r#"{"metadata": {"title": "x"}}"#] {
+        for text in ["<html></html>", "[]", "{}", r#"{"metadata": "x", "links": []}"#, r#"{"metadata": {"title": "A book"}, "links": [], "images": []}"#] {
             assert!(parse_feed(text, URL).is_err(), "{text}");
         }
         // A search that found nothing is a feed, if an empty one.

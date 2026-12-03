@@ -5,7 +5,6 @@
 
 use crate::net::{self, Auth, Login, Reply};
 use crate::opds::{self, Feed, FileFormat, Version};
-use crate::opds2;
 use crate::platform::{Active, Platform};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -130,11 +129,7 @@ pub fn search_template(source: &Source) -> Result<String, String> {
 
 /// The books matching `query`, with a search template from `search_template`.
 pub fn search(source: &Source, template: &str, query: &str) -> Result<Feed, String> {
-    let url = match source.version {
-        Version::V1 => opds::search_url(template, query),
-        Version::V2 => opds2::search_url(template, query),
-    };
-    feed(source, Some(&url))
+    feed(source, Some(&source.version.search_url(template, query)))
 }
 
 /// A cover image.

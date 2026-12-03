@@ -46,6 +46,14 @@ impl Version {
             Version::V2 => crate::opds2::parse_feed(&text, url),
         }
     }
+
+    /// The search address for `query`, from this version's kind of template.
+    pub fn search_url(self, template: &str, query: &str) -> String {
+        match self {
+            Version::V1 => search_url(template, query),
+            Version::V2 => crate::opds2::search_url(template, query),
+        }
+    }
 }
 
 /// One page of a catalog: folders to open and books to download.
