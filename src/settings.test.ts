@@ -12,6 +12,7 @@ describe('readSettings', () => {
     expect(settings.savePositions).toBe(true)
     expect(settings.offerLibrary).toBe(true)
     expect(settings.volumeKeys).toBe(false)
+    expect(settings.brightnessSwipe).toBe(true)
     expect(settings.historyLength).toBe(3)
     expect(settings.uiFont).toBe('classic')
   })
@@ -34,7 +35,7 @@ describe('readSettings', () => {
     // A new key needs a default here (and only here): the backend stores
     // settings opaquely, and appearance keys default in reader-core.
     expect(Object.keys(readSettings({})).sort()).toEqual(
-      ['booksWifiOnly', 'disabledModules', 'flow', 'font', 'fontSize', 'historyLength', 'libraryAddMode', 'libraryLayout', 'librarySort', 'libraryStatus', 'libraryToTray', 'lineHeight', 'lineLength', 'offerLibrary', 'recentLayout', 'savePositions', 'seriesLayout', 'swipePages', 'swipePanels', 'theme', 'uiFont', 'volumeKeys'],
+      ['booksWifiOnly', 'brightnessSwipe', 'disabledModules', 'flow', 'font', 'fontSize', 'historyLength', 'libraryAddMode', 'libraryLayout', 'librarySort', 'libraryStatus', 'libraryToTray', 'lineHeight', 'lineLength', 'offerLibrary', 'recentLayout', 'savePositions', 'seriesLayout', 'swipePages', 'swipePanels', 'theme', 'uiFont', 'volumeKeys'],
     )
   })
 

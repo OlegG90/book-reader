@@ -13,6 +13,8 @@ export interface PanelValues extends Appearance {
   libraryToTray: boolean
   /** Android: the volume keys turn pages. */
   volumeKeys: boolean
+  /** Android: a finger moved up or down the page's left side sets the brightness. */
+  brightnessSwipe: boolean
   /**
    * Android: a swipe to the right opens the navigation drawer. The key is
    * older than the drawer (it once moved between panels), and is kept so
@@ -250,7 +252,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   const appearance = el('div', { className: 'appearance' })
   const appearancePanel = createAppearancePanel(appearance, initial, onChange)
 
-  const checkbox = (key: 'savePositions' | 'offerLibrary' | 'libraryToTray' | 'volumeKeys' | 'booksWifiOnly' | 'swipePanels' | 'swipePages') => {
+  const checkbox = (key: 'savePositions' | 'offerLibrary' | 'libraryToTray' | 'volumeKeys' | 'brightnessSwipe' | 'booksWifiOnly' | 'swipePanels' | 'swipePages') => {
     const box = el('input', { type: 'checkbox' })
     box.onchange = () => onChange({ [key]: box.checked })
     return box
@@ -259,6 +261,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   const offerLibrary = checkbox('offerLibrary')
   const libraryToTray = checkbox('libraryToTray')
   const volumeKeys = checkbox('volumeKeys')
+  const brightnessSwipe = checkbox('brightnessSwipe')
   const swipePanels = checkbox('swipePanels')
   const swipePages = checkbox('swipePages')
   const booksWifiOnly = checkbox('booksWifiOnly')
@@ -356,6 +359,8 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   const volumeKeysRow = checkRow('Volume keys turn pages', 'While a book is open.', volumeKeys)
   volumeKeysRow.classList.add('android-only')
   // Swipes are a touch screen's: the phone.
+  const brightnessSwipeRow = checkRow('Swipe sets the brightness', "Up or down the page's left side; all the way down follows the phone's brightness.", brightnessSwipe)
+  brightnessSwipeRow.classList.add('android-only')
   const swipePagesRow = checkRow('Swipe turns pages', 'Taps on the sides turn them either way.', swipePages)
   const swipePanelsRow = checkRow('Swipe opens the navigation', 'A swipe to the right opens the list of pages; to the left closes it.', swipePanels)
   swipePagesRow.classList.add('android-only')
@@ -391,6 +396,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       checkRow('Remember reading position', 'Positions sync through the catalog marked "sync".', savePositions),
       volumeKeysRow,
       swipePagesRow,
+      brightnessSwipeRow,
       swipePanelsRow,
     ],
     catalogs: [catalogs],
@@ -505,6 +511,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     offerLibrary.checked = values.offerLibrary
     libraryToTray.checked = values.libraryToTray
     volumeKeys.checked = values.volumeKeys
+    brightnessSwipe.checked = values.brightnessSwipe
     swipePanels.checked = values.swipePanels
     swipePages.checked = values.swipePages
     booksWifiOnly.checked = values.booksWifiOnly

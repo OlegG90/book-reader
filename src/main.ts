@@ -29,7 +29,7 @@ import { sidebarResizer } from './sidebar-resize'
 import { createSourcesPanel } from './sources-panel'
 import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type SettingsSection } from './settings-panel'
 import { createRemovedView, type RemovedBook } from './removed-view'
-import { initBackButton, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, pollOauthAnswer, setNavigationBar, setReading } from './platform'
+import { initBackButton, initBrightness, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, pollOauthAnswer, setNavigationBar, setReading } from './platform'
 import { createReadingView, type AddMode, type Offer } from './reading-view'
 import { createLibraryView, type View } from './library-view'
 import { SYNC_EVERY_MS, SYNC_ON_CLOSE_MS } from './sync-manager'
@@ -248,12 +248,21 @@ async function runCommand(command: Command) {
   }
 }
 
+/** A panel is open over the page. */
+const panelOpen = () => navOpen() || tocOpen() || library.isOrganizeOpen() || library.isDetailsOpen() || settingsOpen() || scrimlessOpen()
+
+/** Nothing lies over the book: no bars, menu, note, panel or question. */
+function bookUncovered() {
+  const open = reading.book
+  return !!open && !topbar.classList.contains('shown') && !open.footnoteOpen && !panelOpen() && !document.querySelector('dialog[open]')
+}
+
 /** Closes the footnote, or else any open panel; false when there was none. */
 function closeTopLayer() {
   if (closePopup()) return true
   const open = reading.book
   if (open?.footnoteOpen) open.hideFootnote()
-  else if (navOpen() || tocOpen() || library.isOrganizeOpen() || library.isDetailsOpen() || settingsOpen() || scrimlessOpen()) closePanels()
+  else if (panelOpen()) closePanels()
   else return false
   return true
 }
@@ -593,7 +602,7 @@ function applySettings(changes: Partial<Settings>) {
     open.flow = settings.flow
     updateFlowButton()
   }
-  if ('volumeKeys' in changes) setReading(!!open, settings.volumeKeys)
+  if ('volumeKeys' in changes || 'brightnessSwipe' in changes) setReading(!!open, settings)
   if ('swipePages' in changes) open?.setSwipe(settings.swipePages)
   if ('historyLength' in changes && !open) void library.refreshRecent()
   if ('uiFont' in changes) applyTheme()
@@ -921,6 +930,7 @@ initIncoming(() => void invoke('open_incoming').catch(e => showError(undefined, 
 initVolumeKeys(direction => {
   if (reading.book) void runCommand(direction)
 })
+initBrightness($('brightness-level'), bookUncovered)
 // A Google sign-in answer back from the phone's browser, or one stashed
 // while the app started: finish the login (draining takes it exactly once).
 async function takeOauthAnswer(): Promise<string | null> {

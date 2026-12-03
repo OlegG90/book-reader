@@ -205,13 +205,13 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     bookmarks = upgraded ?? stored
     renderBookmarks()
     if (upgraded && !noSave) saveBookmarks()
-    setReading(true, deps.getSettings().volumeKeys)
+    setReading(true, deps.getSettings())
     void sync.pull()
   }
 
   /** Closes the open book: hands its last position to the sync engine and clears the reading chrome. */
   function close() {
-    if (book) setReading(false, deps.getSettings().volumeKeys)
+    if (book) setReading(false, deps.getSettings())
     void sync.push()
     sync.reset()
     deps.hideOffer()

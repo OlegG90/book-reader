@@ -551,7 +551,8 @@ body.library-mode .reader-only {
   border: 1px solid var(--line);
 }
 
-/* "Add to library" bar for books opened from outside the library */
+/* "Add to library" bar for books opened from outside the library, and the bars and labels like it */
+#brightness-level,
 #offer,
 #sync-bar,
 #cloud-offer,
@@ -1335,6 +1336,13 @@ button:hover {
   width: 0;
   background: var(--accent);
   opacity: 0.5;
+}
+
+/* The brightness while a finger changes it: over the page, and never in the finger's way */
+#brightness-level {
+  top: calc(24px + var(--safe-top));
+  bottom: auto;
+  pointer-events: none;
 }
 
 /* Aa: a pop-up under the top bar's button */
