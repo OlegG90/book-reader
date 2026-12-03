@@ -94,10 +94,12 @@ impl TokenCache {
 }
 
 /// Each device writes only its own files in a cloud's app folder, so two
-/// devices never overwrite each other: `positions-<device id>.json` and
-/// `books-<device id>.json`. Readers merge every device's file.
+/// devices never overwrite each other: `positions-<device id>.json`,
+/// `books-<device id>.json` and `catalogs-<device id>.json`. Readers merge
+/// every device's file.
 const POSITIONS_PREFIX: &str = "positions-";
 const BOOKS_PREFIX: &str = "books-";
+const CATALOGS_PREFIX: &str = "catalogs-";
 /// The shared files earlier versions wrote; still read, so nothing they
 /// hold is lost, and never written again.
 const LEGACY_POSITIONS: &str = "sync-state.json";
@@ -113,15 +115,13 @@ fn device_file(prefix: &str, device_id: &str) -> String {
 }
 
 /// Every file of a kind in the cloud, from one listing: each device's (in
-/// name order), then the legacy one when it is there.
-fn files_of(store: &dyn CloudStore, access: &str, prefix: &str, legacy: &str) -> Result<Vec<String>, SyncError> {
+/// name order), then the legacy one when the kind has one and it is there.
+fn files_of(store: &dyn CloudStore, access: &str, prefix: &str, legacy: Option<&str>) -> Result<Vec<String>, SyncError> {
     let listed = store.list(access, "")?;
     let mut names: Vec<String> = listed.iter().filter(|n| n.starts_with(prefix) && n.ends_with(".json")).cloned().collect();
     names.sort();
     names.dedup();
-    if listed.iter().any(|n| n == legacy) {
-        names.push(legacy.into());
-    }
+    names.extend(legacy.filter(|legacy| listed.iter().any(|n| n == legacy)).map(String::from));
     Ok(names)
 }
 
@@ -173,7 +173,7 @@ fn parse_positions(store: &dyn CloudStore, body: &[u8]) -> Result<HashMap<String
 /// broken file is passed over, so it never stops the rest.
 fn all_positions(store: &dyn CloudStore, access: &str) -> Result<Option<HashMap<String, RemoteRecord>>, SyncError> {
     let mut merged: Option<HashMap<String, RemoteRecord>> = None;
-    for name in files_of(store, access, POSITIONS_PREFIX, LEGACY_POSITIONS)? {
+    for name in files_of(store, access, POSITIONS_PREFIX, Some(LEGACY_POSITIONS))? {
         let Some(body) = store.get(access, &name)? else { continue };
         let Ok(records) = parse_positions(store, &body) else { continue };
         let all = merged.get_or_insert_with(HashMap::new);
@@ -238,7 +238,7 @@ fn manifest_books(body: &[u8]) -> Result<HashMap<String, BookRecord>, SyncError>
 /// ever uploaded a book. Another device's broken manifest is passed over.
 fn all_books(store: &dyn CloudStore, access: &str) -> Result<Option<HashMap<String, BookRecord>>, SyncError> {
     let mut union: Option<HashMap<String, BookRecord>> = None;
-    for name in files_of(store, access, BOOKS_PREFIX, LEGACY_BOOKS)? {
+    for name in files_of(store, access, BOOKS_PREFIX, Some(LEGACY_BOOKS))? {
         let Some(body) = store.get(access, &name)? else { continue };
         let Ok(books) = manifest_books(&body) else { continue };
         let all = union.get_or_insert_with(HashMap::new);
@@ -271,6 +271,31 @@ pub fn manifest(store: &dyn CloudStore) -> Result<Option<HashMap<String, BookRec
 /// books; a failure goes to the settings.
 pub fn book_manifest(store: &dyn CloudStore) -> Option<HashMap<String, BookRecord>> {
     settle(store, book_events(store)).ok().flatten()
+}
+
+/// The name of a device's list of catalogs in a cloud.
+pub fn catalogs_file(device_id: &str) -> String {
+    device_file(CATALOGS_PREFIX, device_id)
+}
+
+/// Every device's list of catalogs in the cloud, by file name; `None` when
+/// the cloud couldn't be read whole (its failure goes to the settings).
+pub fn catalog_files(store: &dyn CloudStore) -> Option<HashMap<String, Vec<u8>>> {
+    let read = store.access_token().and_then(|access| {
+        let mut files = HashMap::new();
+        for name in files_of(store, &access, CATALOGS_PREFIX, None)? {
+            if let Some(body) = store.get(&access, &name)? {
+                files.insert(name, body);
+            }
+        }
+        Ok(files)
+    });
+    settle(store, read).ok()
+}
+
+/// Writes this device's list of catalogs, under the name `catalogs_file` gives.
+pub fn put_catalogs(store: &dyn CloudStore, name: &str, body: &[u8]) -> Result<(), SyncError> {
+    settle(store, store.access_token().and_then(|access| store.put(&access, name, body)))
 }
 
 /// A book file by its cloud name; `None` when the cloud never saw it.
@@ -547,6 +572,85 @@ impl ErrorSlot {
     /// The last sync failure, if any.
     pub fn last(&self) -> Option<String> {
         self.0.lock().unwrap().clone()
+    }
+}
+
+/// A cloud for tests.
+#[cfg(test)]
+pub mod mem {
+    use super::*;
+
+    /// A cloud in memory: always connected, its files in a map, or down.
+    pub struct MemCloud {
+        pub files: std::sync::Mutex<HashMap<String, Vec<u8>>>,
+        down: bool,
+        puts: std::sync::atomic::AtomicUsize,
+        pub errors: ErrorSlot,
+        tokens: TokenCache,
+    }
+
+    impl MemCloud {
+        /// An empty cloud; one that is `down` fails every call.
+        pub fn new(down: bool) -> Self {
+            MemCloud { files: Default::default(), down, puts: Default::default(), errors: ErrorSlot::new(), tokens: TokenCache::new() }
+        }
+
+        /// How many files were written so far.
+        pub fn puts(&self) -> usize {
+            self.puts.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        /// The names of its files, in order.
+        pub fn names(&self) -> Vec<String> {
+            let mut names: Vec<_> = self.files.lock().unwrap().keys().cloned().collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl CloudStore for MemCloud {
+        fn id(&self) -> &'static str {
+            "mem"
+        }
+        fn module(&self) -> &'static str {
+            "capability:mem"
+        }
+        fn token_id(&self) -> &'static str {
+            "mem"
+        }
+        fn label(&self) -> &'static str {
+            "Mem"
+        }
+        fn refresh(&self, _refresh_token: &str) -> Result<(String, u64), SyncError> {
+            Ok(("token".into(), 3600))
+        }
+        fn connected(&self) -> bool {
+            true
+        }
+        fn access_token(&self) -> Result<String, SyncError> {
+            if self.down { Err(SyncError::offline("Mem is down".into())) } else { Ok("token".into()) }
+        }
+        fn get(&self, _access: &str, name: &str) -> Result<Option<Vec<u8>>, SyncError> {
+            Ok(self.files.lock().unwrap().get(name).cloned())
+        }
+        fn put(&self, _access: &str, name: &str, bytes: &[u8]) -> Result<(), SyncError> {
+            self.puts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.files.lock().unwrap().insert(name.into(), bytes.to_vec());
+            Ok(())
+        }
+        fn list(&self, _access: &str, prefix: &str) -> Result<Vec<String>, SyncError> {
+            Ok(self.names().into_iter().filter(|n| n.starts_with(prefix)).collect())
+        }
+        fn delete(&self, _access: &str, name: &str) -> Result<(), SyncError> {
+            self.files.lock().unwrap().remove(name);
+            Ok(())
+        }
+        fn errors(&self) -> &ErrorSlot {
+            &self.errors
+        }
+        fn tokens(&self) -> &TokenCache {
+            &self.tokens
+        }
     }
 }
 

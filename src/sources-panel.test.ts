@@ -74,6 +74,21 @@ describe('sources panel sync state', () => {
   })
 })
 
+describe('a catalog without its password', () => {
+  const badges = async (over: Partial<Source>) => {
+    invokeMock.mockResolvedValue([source(over)])
+    const { host, panel } = page()
+    await panel.refresh()
+    return [...host.querySelectorAll('.badge')].map(b => b.textContent)
+  }
+
+  it('is marked when it has a user', async () => {
+    expect(await badges({ user: 'me' })).toEqual(['Password needed'])
+    expect(await badges({ user: 'me', hasPassword: true })).toEqual([])
+    expect(await badges({})).toEqual([])
+  })
+})
+
 describe('catalog versions', () => {
   /** The inputs `save_catalog_source` was called with. */
   const saves = () => invokeMock.mock.calls.filter(([name]) => name === 'save_catalog_source').map(([, args]) => args.input)

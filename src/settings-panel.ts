@@ -290,7 +290,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       hint.title = state?.lastError ?? ''
       if (state?.connected) {
         const space = state.space ? ` ${spaceText(state.space)}.` : ''
-        hint.textContent = off ? 'Turned off in Modules; disconnect to forget the login.' : (state.lastError ?? `Reading positions and books sync through it.${space}`)
+        hint.textContent = off ? 'Turned off in Modules; disconnect to forget the login.' : (state.lastError ?? `Reading positions, books and the list of catalogs sync through it.${space}`)
         button.textContent = 'Disconnect'
         button.disabled = false
         button.onclick = () => actions.disconnectCloud(provider.id)

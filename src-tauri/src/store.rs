@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,9 @@ pub struct State {
     pub bookmarks: HashMap<String, Value>,
     /// OPDS catalogs (their passwords are in the OS credential store).
     pub sources: Vec<crate::catalog::Source>,
+    /// Catalogs removed on any device, by id, and when (ms): another device's
+    /// list still holding one doesn't bring it back.
+    pub removed_sources: BTreeMap<String, u64>,
     /// Which catalog a book came from: fingerprint to the source's name at
     /// download time, for the book details.
     pub book_sources: HashMap<String, String>,

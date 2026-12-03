@@ -1,6 +1,7 @@
 //! OPDS catalogs: sources, feeds, search, covers, downloads.
 
 use crate::catalog;
+use crate::catalog_sync;
 use crate::clock;
 use crate::cloud;
 use crate::discover::{self, Found};
@@ -11,6 +12,7 @@ use crate::modules;
 use crate::opds;
 use crate::platform::{Active, Platform};
 use crate::store::Store;
+use crate::sync_cmds::SyncEngine;
 use crate::CmdResult;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -21,6 +23,13 @@ use url::Url;
 /// Search URL templates by source id, read once from each catalog.
 #[derive(Default)]
 pub(crate) struct SearchTemplates(Mutex<HashMap<String, String>>);
+
+impl SearchTemplates {
+    /// Forgets them all: the catalogs may have other addresses now.
+    pub(crate) fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,11 +90,13 @@ fn source_id(store: &Store, requested: Option<String>) -> CmdResult<String> {
 /// Adds or changes a catalog source, after finding its OPDS catalog (which
 /// also checks the login). A server with both versions of OPDS is asked about
 /// first; choosing both adds two sources. One source at most syncs progress.
+/// The other devices learn of it through the clouds.
 #[tauri::command(async)]
 pub(crate) fn save_catalog_source(
     app: AppHandle,
     store: State<Store>,
     templates: State<SearchTemplates>,
+    engine: State<SyncEngine>,
     input: SourceInput,
 ) -> CmdResult<SaveOutcome> {
     store.read(|s| modules::require(s, modules::id::CATALOGS))?;
@@ -110,14 +121,26 @@ pub(crate) fn save_catalog_source(
     }
     let warning = found.iter().find_map(|f| catalog::insecure_warning(&Url::parse(&f.url).ok()?));
     let sources = sources_for(&wanted, found);
+    let _changing = catalog_sync::changing();
+    // Another device may have removed it while the server was asked.
+    if editing {
+        source_id(&store, Some(wanted.id))?;
+    }
     if let Some(password) = password {
         for source in &sources {
             Active::save_password(&source.id, &password)?;
         }
     }
-    let ids: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
-    store.update(|s| sources.into_iter().for_each(|source| put_source(&mut s.sources, source))).map_err(|e| e.to_string())?;
-    templates.0.lock().unwrap().retain(|id, _| !ids.contains(id));
+    store
+        .update(|s| {
+            for mut source in sources {
+                catalog_sync::stamp(s, &mut source);
+                put_source(&mut s.sources, source);
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    templates.clear();
+    engine.request_catalogs();
     let _ = app.emit("catalogs-changed", ());
     Ok(SaveOutcome::Saved { warning })
 }
@@ -147,22 +170,20 @@ fn put_source(sources: &mut Vec<catalog::Source>, source: catalog::Source) {
     }
 }
 
+/// Removes a catalog source with its password, here and, through the clouds,
+/// on the other devices.
 #[tauri::command(async)]
-pub(crate) fn delete_catalog_source(app: AppHandle, store: State<Store>, id: String) -> CmdResult<()> {
+pub(crate) fn delete_catalog_source(app: AppHandle, store: State<Store>, engine: State<SyncEngine>, id: String) -> CmdResult<()> {
     store.read(|s| modules::require(s, modules::id::CATALOGS))?;
+    let _changing = catalog_sync::changing();
     let mut removed = false;
-    store
-        .update(|s| {
-            let before = s.sources.len();
-            s.sources.retain(|source| source.id != id);
-            removed = s.sources.len() != before;
-        })
-        .map_err(|e| e.to_string())?;
+    store.update(|s| removed = catalog_sync::remove(s, &id)).map_err(|e| e.to_string())?;
     // Only a real source's password: the credential store also keeps the
     // clouds' tokens, which no catalog id may reach.
     if removed && !cloud::is_token_id(&id) {
         Active::forget_password(&id);
     }
+    engine.request_catalogs();
     let _ = app.emit("catalogs-changed", ());
     Ok(())
 }

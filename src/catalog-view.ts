@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { fetchSources, formatLabel, inLibrary, preferredFile, versionLabel, type CatalogBook, type CatalogEntry, type Feed, type Source } from './catalog'
+import { fetchSources, formatLabel, inLibrary, needsPassword, preferredFile, versionLabel, type CatalogBook, type CatalogEntry, type Feed, type Source } from './catalog'
 import { el } from 'reader-core'
 import { crumbs } from './crumbs'
 import { icon } from './icons'
@@ -82,7 +82,12 @@ export function createCatalogView(deps: CatalogViewDeps) {
       render()
     } catch (e) {
       if (mine !== request) return
-      message(String(e))
+      if (needsPassword(source))
+        message(
+          `${String(e)}. Its password isn't on this device yet.`,
+          el('button', { className: 'link', textContent: 'Type it in the settings', onclick: deps.openSettings }),
+        )
+      else message(String(e))
     }
   }
 

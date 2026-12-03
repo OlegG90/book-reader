@@ -331,7 +331,7 @@ describe('settings page', () => {
       { id: 'google', connected: true, lastError: null, space: [3.2 * 1024 ** 3, 15 * 1024 ** 3] },
     ])
     expect(cloudRow(host, 'Dropbox').hint).toBe('Dropbox upload failed (401)')
-    expect(cloudRow(host, 'Google Drive').hint).toBe('Reading positions and books sync through it. 3.2 GB of 15 GB used.')
+    expect(cloudRow(host, 'Google Drive').hint).toBe('Reading positions, books and the list of catalogs sync through it. 3.2 GB of 15 GB used.')
     expect(cloudRow(host, 'OneDrive').hint).toBe('Not connected')
     expect(cloudRow(host, 'OneDrive').button.disabled).toBe(false)
   })

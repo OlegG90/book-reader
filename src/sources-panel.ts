@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { fetchSources, versionLabel, type FoundCatalog, type OpdsVersion, type Source } from './catalog'
+import { fetchSources, needsPassword, versionLabel, type FoundCatalog, type OpdsVersion, type Source } from './catalog'
 import { el } from 'reader-core'
 import { row } from './settings-panel'
 
@@ -39,6 +39,11 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
     // The badge promises syncing; with the module off nothing syncs.
     const syncBadge = (source: Source) =>
       source.sync && !deps.syncOff() ? el('span', { className: 'badge', textContent: 'sync', title: 'Syncs reading progress' }) : ''
+    // A catalog that came from another device: its password stays on that one.
+    const passwordBadge = (source: Source) =>
+      needsPassword(source)
+        ? el('span', { className: 'badge', textContent: 'Password needed', title: 'Passwords stay on each device: type it once with Edit' })
+        : ''
     // No cloud needs a per-source badge (a cloud syncs every local book when it can);
     // connected state lives in the System rows. Here only the intent and the fallback speak.
     const note = deps.syncOff()
@@ -53,7 +58,7 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
           'li',
           {},
           row(
-            el('span', {}, source.name, syncBadge(source)),
+            el('span', {}, source.name, syncBadge(source), passwordBadge(source)),
             `${versionLabel(source.version)} · ${source.url}`,
             el('button', { type: 'button', textContent: 'Edit', onclick: () => edit(source) }),
             el('button', { type: 'button', textContent: 'Remove', onclick: () => void remove(source) }),

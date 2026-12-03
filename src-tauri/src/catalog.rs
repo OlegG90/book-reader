@@ -27,6 +27,10 @@ pub struct Source {
     /// The version of OPDS the catalog at `url` is read in.
     #[serde(default)]
     pub version: Version,
+    /// When it was last changed, here or on another device (ms): the devices
+    /// agree on the latest. 0 for one saved before lists synced.
+    #[serde(default)]
+    pub changed: u64,
 }
 
 /// A catalog address the app accepts: http(s) only.

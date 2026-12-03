@@ -28,6 +28,11 @@ export function versionLabel(version: OpdsVersion): string {
   return `OPDS ${version}`
 }
 
+/** Whether a catalog has a user but no password on this device, as one that came from another device does. */
+export function needsPassword(source: Source): boolean {
+  return !!source.user && !source.hasPassword
+}
+
 export type FileFormat = 'epub' | 'fb2' | 'fb2Zip'
 
 export interface BookFile {
