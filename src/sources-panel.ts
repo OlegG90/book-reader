@@ -1,7 +1,10 @@
 import { invoke } from '@tauri-apps/api/core'
-import { fetchSources, type Source } from './catalog'
+import { fetchSources, versionLabel, type FoundCatalog, type OpdsVersion, type Source } from './catalog'
 import { el } from 'reader-core'
 import { row } from './settings-panel'
+
+/** What saving came to: kept, or the reader is to choose among the versions found (see catalog_cmds.rs). */
+type SaveOutcome = { kind: 'saved'; warning: string | null } | { kind: 'choose'; options: FoundCatalog[] }
 
 /**
  * The Catalogs part of the settings: the OPDS servers, with a form to add or
@@ -51,7 +54,7 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
           {},
           row(
             el('span', {}, source.name, syncBadge(source)),
-            source.url,
+            `${versionLabel(source.version)} · ${source.url}`,
             el('button', { type: 'button', textContent: 'Edit', onclick: () => edit(source) }),
             el('button', { type: 'button', textContent: 'Remove', onclick: () => void remove(source) }),
           ),
@@ -75,12 +78,31 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
       placeholder: source?.hasPassword ? 'Unchanged' : '',
     })
     const sync = el('input', { type: 'checkbox', checked: source?.sync ?? false })
+    // Which version of OPDS to keep. A new catalog has the question only when
+    // its server turns out to have both; a kept one can be switched here.
+    const versions = el('select', {})
+    const versionRow = el('label', { className: 'stacked', hidden: true }, 'Catalog format', versions)
+    /** What each option of `versions` keeps. */
+    let choices: OpdsVersion[][] = []
+    const offerVersions = (options: { label: string; keeps: OpdsVersion[] }[], selected: number) => {
+      choices = options.map(o => o.keeps)
+      versions.replaceChildren(...options.map(o => el('option', { textContent: o.label })))
+      versions.selectedIndex = selected
+      versionRow.hidden = false
+    }
+    if (source) {
+      const known: OpdsVersion[] = ['2.0', '1.x']
+      offerVersions(known.map(v => ({ label: versionLabel(v), keeps: [v] })), known.indexOf(source.version))
+    }
+    // Another server may have other versions: find out again.
+    url.field.addEventListener('input', () => (versionRow.hidden = true))
     const formMessage = el('p', { className: 'muted' })
     form.replaceChildren(
       name.row,
       url.row,
       user.row,
       password.row,
+      versionRow,
       el('label', { className: 'check' }, sync, 'Sync reading progress (KOSync, Calibre-Web-Automated)'),
       formMessage,
       el(
@@ -92,9 +114,13 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
     )
     form.onsubmit = async e => {
       e.preventDefault()
+      if (host.inert) return
       formMessage.textContent = 'Looking for the catalog…'
+      // Nothing here changes under a save on its way: not the form, nor the list beside it.
+      const focused = document.activeElement as HTMLElement | null
+      host.inert = true
       try {
-        const saved = await invoke<{ id: string; warning: string | null }>('save_catalog_source', {
+        const outcome = await invoke<SaveOutcome>('save_catalog_source', {
           input: {
             id: source?.id ?? null,
             name: name.field.value,
@@ -102,13 +128,30 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
             user: user.field.value,
             password: password.field.value || null,
             sync: sync.checked,
+            versions: versionRow.hidden ? null : (choices[versions.selectedIndex]),
           },
         })
+        if (outcome.kind === 'choose') {
+          const { options } = outcome
+          offerVersions(
+            [
+              ...options.map(o => ({ label: `${versionLabel(o.version)} (${o.url})`, keeps: [o.version] })),
+              // A kept catalog stays one; its other version is added as a new one.
+              ...(source ? [] : [{ label: 'Both, as two catalogs', keeps: options.map(o => o.version) }]),
+            ],
+            0,
+          )
+          formMessage.textContent = `${options[0].title || 'This catalog'} comes in several formats. Choose and save.`
+          return
+        }
         // The list follows through catalogs-changed.
         close()
-        status.textContent = saved.warning ?? ''
+        status.textContent = outcome.warning ?? ''
       } catch (err) {
         formMessage.textContent = String(err)
+      } finally {
+        host.inert = false
+        if (!form.hidden) (versionRow.hidden ? focused : versions)?.focus()
       }
     }
     form.hidden = false

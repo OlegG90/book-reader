@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { fetchSources, formatLabel, inLibrary, preferredFile, type CatalogBook, type CatalogEntry, type Feed, type Source } from './catalog'
+import { fetchSources, formatLabel, inLibrary, preferredFile, versionLabel, type CatalogBook, type CatalogEntry, type Feed, type Source } from './catalog'
 import { el } from 'reader-core'
 import { crumbs } from './crumbs'
 import { icon } from './icons'
@@ -41,7 +41,7 @@ export function createCatalogView(deps: CatalogViewDeps) {
 
   async function loadSources() {
     sources = await fetchSources()
-    sourceSelect.replaceChildren(...sources.map(s => el('option', { value: s.id, textContent: s.name })))
+    sourceSelect.replaceChildren(...sources.map(s => el('option', { value: s.id, textContent: `${s.name} (${versionLabel(s.version)})` })))
     sourceSelect.hidden = sources.length < 2
     if (!sources.length) {
       source = undefined
@@ -54,8 +54,8 @@ export function createCatalogView(deps: CatalogViewDeps) {
       return
     }
     const kept = sources.find(s => s.id === source?.id)
-    // Another catalog, or this one moved to another address: start over there.
-    if (!kept || kept.url !== source?.url) pages = []
+    // Another catalog, or this one moved to another address or version: start over there.
+    if (!kept || kept.url !== source?.url || kept.version !== source.version) pages = []
     source = kept ?? sources[0]
     sourceSelect.value = source.id
     // Renamed meanwhile: the way shows the new name even if the server doesn't answer.
@@ -109,7 +109,8 @@ export function createCatalogView(deps: CatalogViewDeps) {
     // Where in the catalog: every page on the way, each one a step back to it. The
     // first is the catalog itself, by its current name (also before it answers).
     const titles = pages.length ? pages.map(p => (p.start && source ? source.name : p.title)) : source ? [source.name] : []
-    $('catalog-title').replaceChildren(...crumbs(titles, backTo))
+    const version = source ? [el('span', { className: 'tag', textContent: versionLabel(source.version) })] : []
+    $('catalog-title').replaceChildren(...crumbs(titles, backTo), ...version)
     more.hidden = !page?.next
     list.replaceChildren(...(page?.entries ?? []).map(entryRow))
   }

@@ -44,7 +44,7 @@ fn join_nonempty(parts: &[&str]) -> String {
 }
 
 /// Collapses runs of whitespace and trims.
-fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

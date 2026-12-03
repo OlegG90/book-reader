@@ -1,9 +1,10 @@
 //! Catalog sources (OPDS servers) and what the catalog screen asks of them:
 //! a feed, a search, a cover, a book file. Every request goes to a source's
 //! own server, so a feed or a book can't make the app fetch anything else.
+//! Finding a server's catalogs, to add one, is in discover.rs.
 
 use crate::net::{self, Auth, Login, Reply};
-use crate::opds::{self, Feed, FileFormat};
+use crate::opds::{self, Feed, FileFormat, Search, Version};
 use crate::platform::{Active, Platform};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -11,7 +12,7 @@ use url::Url;
 
 /// An OPDS server: Calibre-Web-Automated, the Calibre Content Server...
 /// Its password is kept in the OS credential store, never here.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
     pub id: String,
@@ -23,9 +24,10 @@ pub struct Source {
     /// The source that syncs reading progress (KOSync on CWA).
     #[serde(default)]
     pub sync: bool,
+    /// The version of OPDS the catalog at `url` is read in.
+    #[serde(default)]
+    pub version: Version,
 }
-
-const FEED_TYPES: &str = "application/atom+xml, application/xml;q=0.9, */*;q=0.5";
 
 /// A catalog address the app accepts: http(s) only.
 pub fn check_url(url: &str) -> Result<Url, String> {
@@ -103,50 +105,31 @@ fn fetch(source: &Source, url: &str, accept: &str) -> Result<Reply, String> {
     }
 }
 
-/// Finds the OPDS catalog behind the address the reader typed: the address
-/// itself if it is a catalog, else `/opds` under it or at the server's root
-/// (where Calibre-Web, CWA and the Calibre Content Server all keep theirs).
-/// Returns the catalog's address. `login` is the one being saved, so a
-/// refused password never replaces a working one.
-pub fn discover(source: &Source, login: Option<&Login>) -> Result<Url, String> {
-    let typed = check_url(&source.url)?;
-    let mut candidates = vec![typed.clone()];
-    let under = Url::parse(&format!("{}/opds", typed.as_str().trim_end_matches('/')));
-    for candidate in [under, typed.join("/opds")].into_iter().flatten() {
-        if !candidates.contains(&candidate) {
-            candidates.push(candidate);
-        }
-    }
-    for candidate in &candidates {
-        let reply = net::get(candidate.as_str(), login, Auth::OnChallenge, FEED_TYPES)?;
-        match reply.status {
-            401 | 403 => return Err(refused(typed.host_str().unwrap_or("The server"))),
-            200..=299 if opds::parse_feed(&String::from_utf8_lossy(&reply.body), candidate.as_str()).is_ok() => return Ok(candidate.clone()),
-            _ => {}
-        }
-    }
-    let tried: Vec<&str> = candidates.iter().map(Url::as_str).collect();
-    Err(format!("No OPDS catalog found: tried {}", tried.join(", ")))
-}
-
 /// A page of the catalog: the source's root, or `url` on its server.
 pub fn feed(source: &Source, url: Option<&str>) -> Result<Feed, String> {
     let url = url.unwrap_or(&source.url);
-    let reply = fetch(source, url, FEED_TYPES)?;
-    opds::parse_feed(&String::from_utf8_lossy(&reply.body), url)
-        .map_err(|_| format!("{} didn't send a catalog page: is {} its OPDS address?", source.name, source.url))
+    let reply = fetch(source, url, source.version.accept())?;
+    source
+        .version
+        .parse_feed(&reply.body, &reply.url)
+        .map_err(|_| format!("{} didn't send an {} page: is {} its address?", source.name, source.version.label(), source.url))
 }
 
-/// The source's search URL template (from its OpenSearch description).
+/// The source's search URL template: in its start page, or for OPDS 1.x in
+/// the OpenSearch description that page links to.
 pub fn search_template(source: &Source) -> Result<String, String> {
-    let description = feed(source, None)?.search.ok_or_else(|| format!("{} has no search", source.name))?;
+    let description = match feed(source, None)?.search {
+        Some(Search::Description(url)) => url,
+        Some(Search::Template(template)) => return Ok(template),
+        None => return Err(format!("{} has no search", source.name)),
+    };
     let reply = fetch(source, &description, "application/opensearchdescription+xml, */*;q=0.5")?;
     opds::parse_search_template(&String::from_utf8_lossy(&reply.body), &description).map_err(|e| e.to_string())
 }
 
 /// The books matching `query`, with a search template from `search_template`.
 pub fn search(source: &Source, template: &str, query: &str) -> Result<Feed, String> {
-    feed(source, Some(&opds::search_url(template, query)))
+    feed(source, Some(&source.version.search_url(template, query)))
 }
 
 /// A cover image.
@@ -167,7 +150,7 @@ mod tests {
     use super::*;
 
     fn source(url: &str) -> Source {
-        Source { id: "1".into(), name: "CWA".into(), url: url.into(), user: String::new(), sync: false }
+        Source { id: "1".into(), name: "CWA".into(), url: url.into(), ..Default::default() }
     }
 
     #[test]

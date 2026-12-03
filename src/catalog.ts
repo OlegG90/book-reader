@@ -3,13 +3,29 @@ import type { ModuleInfo } from './settings-panel'
 import { MODULE } from './modules'
 /** What the backend reports about OPDS catalogs (see catalog.rs / opds.rs). */
 
+/** The version of OPDS a catalog is read in. */
+export type OpdsVersion = '1.x' | '2.0'
+
 export interface Source {
   id: string
   name: string
   url: string
   user: string
   sync: boolean
+  version: OpdsVersion
   hasPassword: boolean
+}
+
+/** A catalog found on a server when adding it. */
+export interface FoundCatalog {
+  version: OpdsVersion
+  url: string
+  title: string
+}
+
+/** How a version is written for the reader. */
+export function versionLabel(version: OpdsVersion): string {
+  return `OPDS ${version}`
 }
 
 export type FileFormat = 'epub' | 'fb2' | 'fb2Zip'
@@ -42,7 +58,6 @@ export interface Feed {
   title: string
   entries: CatalogEntry[]
   next: string | null
-  search: string | null
 }
 
 const EXTENSION_FORMAT: Record<string, FileFormat> = { epub: 'epub', fb2: 'fb2', 'fb2.zip': 'fb2Zip', fbz: 'fb2Zip' }

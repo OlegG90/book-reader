@@ -1,12 +1,61 @@
 //! OPDS catalogs (Calibre-Web-Automated, the Calibre Content Server): reading
-//! their Atom feeds and OpenSearch descriptions. Fetching is elsewhere; this
-//! only turns text into what the catalog screen shows.
+//! their Atom feeds (OPDS 1.x) and OpenSearch descriptions. Fetching is
+//! elsewhere; this only turns text into what the catalog screen shows. The
+//! JSON feeds of OPDS 2.0 are read in opds2.rs, into the same `Feed`.
 
 use crate::formats;
+use crate::metadata::clean;
 use crate::xml::{attr, invalid, last_two, local_name, walk_xml, Xml};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io;
 use url::Url;
+
+/// The catalog format a server speaks, as its sources remember it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Version {
+    /// Atom feeds. What every source saved before 2.0 was read is.
+    #[default]
+    #[serde(rename = "1.x")]
+    V1,
+    /// JSON feeds.
+    #[serde(rename = "2.0")]
+    V2,
+}
+
+impl Version {
+    /// "OPDS 2.0", as the reader sees it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Version::V1 => "OPDS 1.x",
+            Version::V2 => "OPDS 2.0",
+        }
+    }
+
+    /// What to ask a server for, as one address may serve both versions.
+    pub fn accept(self) -> &'static str {
+        match self {
+            Version::V1 => "application/atom+xml, application/xml;q=0.9, */*;q=0.5",
+            Version::V2 => "application/opds+json, application/json;q=0.9, */*;q=0.5",
+        }
+    }
+
+    /// Reads a page in this version, fetched from `url`.
+    pub fn parse_feed(self, body: &[u8], url: &str) -> io::Result<Feed> {
+        let text = String::from_utf8_lossy(body);
+        match self {
+            Version::V1 => parse_feed(&text, url),
+            Version::V2 => crate::opds2::parse_feed(&text, url),
+        }
+    }
+
+    /// The search address for `query`, from this version's kind of template.
+    pub fn search_url(self, template: &str, query: &str) -> String {
+        match self {
+            Version::V1 => search_url(template, query),
+            Version::V2 => crate::opds2::search_url(template, query),
+        }
+    }
+}
 
 /// One page of a catalog: folders to open and books to download.
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
@@ -16,8 +65,21 @@ pub struct Feed {
     pub entries: Vec<Entry>,
     /// The next page of a long list.
     pub next: Option<String>,
-    /// The OpenSearch description, for searching the catalog.
-    pub search: Option<String>,
+    /// How the catalog is searched.
+    #[serde(skip)]
+    pub search: Option<Search>,
+    /// The same page in the other version, if the feed links to it.
+    #[serde(skip)]
+    pub alternate: Option<String>,
+}
+
+/// Where a feed says its search is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Search {
+    /// The address of an OpenSearch description, which has the template (1.x).
+    Description(String),
+    /// The search address's template itself (2.0).
+    Template(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -75,7 +137,7 @@ impl FileFormat {
     }
 
     /// From a link's media type or, failing that, its file extension (the registry knows the endings).
-    fn of(media_type: &str, href: &str) -> Option<FileFormat> {
+    pub fn of(media_type: &str, href: &str) -> Option<FileFormat> {
         let media_type = media_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
         match media_type.as_str() {
             "application/epub+zip" => return Some(FileFormat::Epub),
@@ -107,7 +169,7 @@ impl FileFormat {
 }
 
 /// `href` made absolute against the feed's own address.
-fn resolve(base: &Url, href: &str) -> Option<String> {
+pub fn resolve(base: &Url, href: &str) -> Option<String> {
     base.join(href.trim()).ok().map(String::from)
 }
 
@@ -127,7 +189,7 @@ struct Draft {
 
 impl Draft {
     fn finish(self) -> Option<Entry> {
-        let title = self.title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = clean(&self.title);
         let summary = self.summary.trim().to_string();
         if !self.files.is_empty() {
             return Some(Entry::Book(Book {
@@ -165,7 +227,8 @@ pub fn parse_feed(xml: &str, url: &str) -> io::Result<Feed> {
                     let href = attr(e, "href").and_then(|h| resolve(&base, &h));
                     match rel.as_str() {
                         "next" => feed.next = href,
-                        "search" => feed.search = href,
+                        "search" => feed.search = href.map(Search::Description),
+                        "alternate" if attr(e, "type").is_some_and(|t| t.starts_with("application/opds+json")) => feed.alternate = href,
                         _ => {}
                     }
                 }
@@ -256,6 +319,8 @@ mod tests {
   <title>Calibre-Web</title>
   <link rel="search" type="application/opensearchdescription+xml" href="/opds/osd"/>
   <link rel="next" type="application/atom+xml;profile=opds-catalog" href="/opds/books?offset=60"/>
+  <link rel="alternate" type="text/html" href="/"/>
+  <link rel="alternate" type="application/opds+json" href="/opds/v2"/>
   <entry>
     <title>Authors</title>
     <id>calibre-web:authors</id>
@@ -285,8 +350,9 @@ mod tests {
     fn reads_folders_books_and_feed_links() {
         let feed = parse_feed(ROOT, "https://books.example/opds").unwrap();
         assert_eq!(feed.title, "Calibre-Web");
-        assert_eq!(feed.search.as_deref(), Some("https://books.example/opds/osd"));
+        assert_eq!(feed.search, Some(Search::Description("https://books.example/opds/osd".into())));
         assert_eq!(feed.next.as_deref(), Some("https://books.example/opds/books?offset=60"));
+        assert_eq!(feed.alternate.as_deref(), Some("https://books.example/opds/v2"));
         assert_eq!(feed.entries.len(), 2, "a book with no readable format is left out");
 
         let Entry::Folder { title, href, summary } = &feed.entries[0] else { panic!("{:?}", feed.entries[0]) };
