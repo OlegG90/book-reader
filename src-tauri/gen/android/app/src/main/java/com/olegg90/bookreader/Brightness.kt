@@ -55,6 +55,8 @@ class Brightness(private val activity: Activity, private val webView: WebView) {
     var lastY = y
     /** Where the finger has brought the level, down to PHONE. */
     var position = 0f
+    /** The level the page shows now, as the script that showed it. */
+    var shown = ""
     /** The page doesn't get this touch any more. */
     val taken get() = state == State.BRIGHTNESS || state == State.DONE
   }
@@ -134,19 +136,24 @@ class Brightness(private val activity: Activity, private val webView: WebView) {
     val dx = abs(event.x - touch.x)
     val dy = abs(event.y - touch.y)
     val held = event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
-    if (!on || touch.free == false || held) touch.state = State.PAGE
-    // A clear sideways move goes to the page early: without it, a slow swipe would look like a long press.
-    else if (dx > dy && dx >= ViewConfiguration.get(activity).scaledTouchSlop) touch.state = State.PAGE
-    else if (hypot(dx, dy) < dp(SLOP_DP)) return
-    else if (dy < 1.5f * dx) touch.state = State.PAGE
-    else if (touch.free == true) {
-      touch.state = State.BRIGHTNESS
-      touch.lastY = event.y
-      touch.position = level ?: phoneLevel()
-      val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
-      toPage(cancel)
-      cancel.recycle()
+    when {
+      !on || touch.free == false || held -> touch.state = State.PAGE
+      // A clear sideways move goes to the page early: without it, a slow swipe would look like a long press.
+      dx > dy && dx >= ViewConfiguration.get(activity).scaledTouchSlop -> touch.state = State.PAGE
+      hypot(dx, dy) < dp(SLOP_DP) -> {}
+      dy < 1.5f * dx -> touch.state = State.PAGE
+      touch.free == true -> take(touch, event, toPage)
     }
+  }
+
+  /** Takes the touch away from the page: from here on it sets the brightness, starting from what the reader sees. */
+  private fun take(touch: Touch, event: MotionEvent, toPage: (MotionEvent) -> Unit) {
+    touch.state = State.BRIGHTNESS
+    touch.lastY = event.y
+    touch.position = level ?: phoneLevel()
+    val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+    toPage(cancel)
+    cancel.recycle()
   }
 
   /** Follows the finger: up is brighter, and past the darkest the phone's own brightness comes back. */
@@ -156,7 +163,10 @@ class Brightness(private val activity: Activity, private val webView: WebView) {
     touch.lastY = y
     level = if (touch.position <= PHONE) null else touch.position.coerceAtLeast(DARKEST)
     showLevel()
-    webView.evaluateJavascript("window.brightness?.show(${level?.let { (it * 100).roundToInt() }})", null)
+    val show = "window.brightness?.show(${level?.let { (it * 100).roundToInt() }})"
+    if (show == touch.shown) return
+    touch.shown = show
+    webView.evaluateJavascript(show, null)
   }
 
   /** Gives the window the reader's brightness while reading, or else the phone's own. */
