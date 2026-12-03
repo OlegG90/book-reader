@@ -27,6 +27,10 @@ pub struct Source {
     /// The version of OPDS the catalog at `url` is read in.
     #[serde(default)]
     pub version: Version,
+    /// Saved while its server was out of reach: `url` is as typed, and the
+    /// catalog behind it is looked for when it first opens.
+    #[serde(default)]
+    pub unchecked: bool,
     /// When it was last changed, here or on another device (ms): the devices
     /// agree on the latest. 0 for one saved before lists synced.
     #[serde(default)]

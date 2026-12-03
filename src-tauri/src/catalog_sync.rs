@@ -43,12 +43,23 @@ struct Catalog {
     user: String,
     #[serde(default)]
     version: Version,
+    /// Its address is as typed (see `Source`): the first device that reaches
+    /// the server finds the catalog for all.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unchecked: bool,
 }
 
 impl Catalog {
     /// What a source shares.
     fn of(source: &Source) -> Self {
-        Catalog { changed: source.changed, name: source.name.clone(), url: source.url.clone(), user: source.user.clone(), version: source.version }
+        Catalog {
+            changed: source.changed,
+            name: source.name.clone(),
+            url: source.url.clone(),
+            user: source.user.clone(),
+            version: source.version,
+            unchecked: source.unchecked,
+        }
     }
 
     /// What makes two catalogs the same one, whatever ids their devices gave
@@ -220,8 +231,8 @@ fn sources_from(list: &Catalogs, here: &[Source], has_password: impl Fn(&Source)
             _ => same.iter().copied().find(|source| has_password(source)),
         };
         let password_id = login.map_or_else(|| format!("{id}-{:x}", now_nanos()), |source| source.password_id().to_string());
-        let Catalog { changed, name, url, user, version } = catalog.clone();
-        Source { id: id.into(), name, url, user, sync, version, changed, password_id }
+        let Catalog { changed, name, url, user, version, unchecked } = catalog.clone();
+        Source { id: id.into(), name, url, user, sync, version, unchecked, changed, password_id }
     };
     before.into_iter().map(source).collect()
 }
@@ -364,6 +375,7 @@ mod tests {
         let mut pc = state(&[source("a1", HOME, 5)]);
         pc.sources[0].sync = true;
         pc.sources[0].version = Version::V2;
+        pc.sources[0].unchecked = true;
         let phone = merged(&state(&[]), &[&pc]);
         agree(&phone, &pc);
         assert!(!phone.sources[0].sync);

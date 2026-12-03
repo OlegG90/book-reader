@@ -1,10 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
-import { fetchSources, needsPassword, versionLabel, type FoundCatalog, type OpdsVersion, type Source } from './catalog'
+import { fetchSources, needsPassword, saveSource, sourceFormat, versionLabel, type OpdsVersion, type Source } from './catalog'
 import { el } from 'reader-core'
 import { row } from './settings-panel'
-
-/** What saving came to: kept, or the reader is to choose among the versions found (see catalog_cmds.rs). */
-type SaveOutcome = { kind: 'saved'; warning: string | null } | { kind: 'choose'; options: FoundCatalog[] }
 
 /**
  * The Catalogs part of the settings: the OPDS servers, with a form to add or
@@ -59,7 +56,7 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
           {},
           row(
             el('span', {}, source.name, syncBadge(source), passwordBadge(source)),
-            `${versionLabel(source.version)} · ${source.url}`,
+            `${sourceFormat(source)} · ${source.url}`,
             el('button', { type: 'button', textContent: 'Edit', onclick: () => edit(source) }),
             el('button', { type: 'button', textContent: 'Remove', onclick: () => void remove(source) }),
           ),
@@ -95,13 +92,23 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
       versions.selectedIndex = selected
       versionRow.hidden = false
     }
-    if (source) {
+    if (source && !source.unchecked) {
       const known: OpdsVersion[] = ['2.0', '1.x']
       offerVersions(known.map(v => ({ label: versionLabel(v), keeps: [v] })), known.indexOf(source.version))
     }
     // Another server may have other versions: find out again.
     url.field.addEventListener('input', () => (versionRow.hidden = true))
     const formMessage = el('p', { className: 'muted' })
+    formMessage.setAttribute('role', 'status')
+    /** Says how the save goes; what went wrong stands out, and is in sight. */
+    const say = (text: string, wrong = false) => {
+      formMessage.textContent = text
+      formMessage.className = wrong ? 'error' : 'muted'
+      if (wrong) formMessage.scrollIntoView?.({ block: 'nearest' })
+    }
+    // Offered once the server turned out to be out of reach, for what was typed then.
+    const anyway = el('button', { type: 'button', textContent: 'Save anyway', hidden: true, onclick: () => void save(true) })
+    form.oninput = () => (anyway.hidden = true)
     form.replaceChildren(
       name.row,
       url.row,
@@ -114,28 +121,38 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
         'p',
         { className: 'buttons' },
         el('button', { type: 'submit', textContent: 'Save' }),
+        anyway,
         el('button', { type: 'button', textContent: 'Cancel', onclick: close }),
       ),
     )
-    form.onsubmit = async e => {
+    form.onsubmit = e => {
       e.preventDefault()
+      void save(false)
+    }
+    /** Saves what is typed; `unchecked` without asking the server. */
+    async function save(unchecked: boolean) {
       if (host.inert) return
-      formMessage.textContent = 'Looking for the catalog…'
+      say('Looking for the catalog…')
+      anyway.hidden = true
       // Nothing here changes under a save on its way: not the form, nor the list beside it.
       const focused = document.activeElement as HTMLElement | null
       host.inert = true
       try {
-        const outcome = await invoke<SaveOutcome>('save_catalog_source', {
-          input: {
-            id: source?.id ?? null,
-            name: name.field.value,
-            url: url.field.value,
-            user: user.field.value,
-            password: password.field.value || null,
-            sync: sync.checked,
-            versions: versionRow.hidden ? null : (choices[versions.selectedIndex]),
-          },
+        const outcome = await saveSource({
+          id: source?.id ?? null,
+          name: name.field.value,
+          url: url.field.value,
+          user: user.field.value,
+          password: password.field.value || null,
+          sync: sync.checked,
+          versions: versionRow.hidden ? null : (choices[versions.selectedIndex]),
+          unchecked,
         })
+        if (outcome.kind === 'offline') {
+          say(`The server isn't available now (${outcome.message}). Save the catalog anyway, and it is checked when you open it.`, true)
+          anyway.hidden = false
+          return
+        }
         if (outcome.kind === 'choose') {
           const { options } = outcome
           offerVersions(
@@ -146,17 +163,17 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
             ],
             0,
           )
-          formMessage.textContent = `${options[0].title || 'This catalog'} comes in several formats. Choose and save.`
+          say(`${options[0].title || 'This catalog'} comes in several formats. Choose and save.`)
           return
         }
         // The list follows through catalogs-changed.
         close()
         status.textContent = outcome.warning ?? ''
       } catch (err) {
-        formMessage.textContent = String(err)
+        say(String(err), true)
       } finally {
         host.inert = false
-        if (!form.hidden) (versionRow.hidden ? focused : versions)?.focus()
+        if (!form.hidden) (!anyway.hidden ? anyway : versionRow.hidden ? focused : versions)?.focus()
       }
     }
     form.hidden = false

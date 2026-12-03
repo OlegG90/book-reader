@@ -57,6 +57,8 @@ pub struct Reply {
 /// The largest download accepted: a big illustrated book, with room to spare.
 const MAX_BODY: u64 = 300 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// How long to wait for a server to pick up: one that is off says nothing at all.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One client for the app, so connections to a server are reused.
 fn agent() -> &'static Agent {
@@ -66,6 +68,7 @@ fn agent() -> &'static Agent {
             // 401 is an answer to act on (Digest), not an error.
             .http_status_as_error(false)
             .timeout_global(Some(TIMEOUT))
+            .timeout_connect(Some(CONNECT_TIMEOUT))
             .user_agent(concat!("BookReader/", env!("CARGO_PKG_VERSION")))
             .redirect_auth_headers(RedirectAuthHeaders::SameHost)
             .build()

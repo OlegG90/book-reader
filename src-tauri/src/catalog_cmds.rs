@@ -63,6 +63,10 @@ pub(crate) struct SourceInput {
     /// The versions of OPDS to keep, once the reader chose: a catalog for
     /// each. Missing to see what the server has.
     versions: Option<Vec<opds::Version>>,
+    /// Keep it without looking for the catalog: its server is out of reach,
+    /// and the reader saves it anyway.
+    #[serde(default)]
+    unchecked: bool,
 }
 
 /// What saving a catalog source came to.
@@ -74,6 +78,9 @@ pub(crate) enum SaveOutcome {
     /// Nothing is kept yet: the server has the catalog in several versions,
     /// and the reader chooses.
     Choose { options: Vec<Found> },
+    /// Nothing is kept yet: the server is out of reach (`message` says how),
+    /// and the reader may save the catalog anyway.
+    Offline { message: String },
 }
 
 /// What a saved source starts from: an edit names an existing source (perhaps
@@ -91,6 +98,8 @@ fn source_to_save(store: &Store, requested: Option<&str>) -> CmdResult<catalog::
 /// Adds or changes a catalog source, after finding its OPDS catalog (which
 /// also checks the login). A server with both versions of OPDS is asked about
 /// first; choosing both adds two sources. One source at most syncs progress.
+/// With the server out of reach the reader may keep the source unchecked;
+/// saving it again, from the page that opens it, looks for the catalog then.
 /// The other devices learn of it through the clouds.
 #[tauri::command(async)]
 pub(crate) fn save_catalog_source(
@@ -111,15 +120,20 @@ pub(crate) fn save_catalog_source(
         "" => url.host_str().unwrap_or("Catalog").to_string(),
         name => name.to_string(),
     };
-    let wanted = catalog::Source { name, url: url.to_string(), user: input.user.trim().to_string(), sync: input.sync, ..before };
+    let wanted = catalog::Source { name, url: url.to_string(), user: input.user.trim().to_string(), sync: input.sync, ..before.clone() };
     // The reader types the server's address; the catalog may be under /opds.
     // The new password is tried first and kept only if the server takes it.
     let password = input.password.filter(|p| !p.is_empty());
-    let found = discover::find(&url, chosen.as_deref(), catalog::login_with(&wanted, password.as_deref()).as_ref())?;
-    if chosen.is_none() && found.len() > 1 {
-        return Ok(SaveOutcome::Choose { options: found });
-    }
-    let warning = found.iter().find_map(|f| catalog::insecure_warning(&Url::parse(&f.url).ok()?));
+    let found = if input.unchecked {
+        None
+    } else {
+        match discover::find(&url, chosen.as_deref(), catalog::login_with(&wanted, password.as_deref()).as_ref()) {
+            Ok(found) if chosen.is_none() && found.len() > 1 => return Ok(SaveOutcome::Choose { options: found }),
+            Ok(found) => Some(found),
+            Err(failure) if failure.offline => return Ok(SaveOutcome::Offline { message: failure.message }),
+            Err(failure) => return Err(failure.message),
+        }
+    };
     let _lock = catalog_sync::lock_sources();
     // Another device may have removed it, or joined it with its own, while the server was asked.
     let wanted = if editing {
@@ -128,7 +142,11 @@ pub(crate) fn save_catalog_source(
     } else {
         wanted
     };
-    let sources = sources_for(&wanted, found);
+    let sources = match found {
+        Some(found) => sources_for(&wanted, found),
+        None => vec![as_typed(&before, wanted, chosen.as_deref())],
+    };
+    let warning = sources.iter().find_map(|s| catalog::insecure_warning(&Url::parse(&s.url).ok()?));
     if let Some(password) = password {
         for source in &sources {
             Active::save_password(source.password_id(), &password)?;
@@ -154,10 +172,18 @@ fn sources_for(wanted: &catalog::Source, found: Vec<Found>) -> Vec<catalog::Sour
         id: if i == 0 { wanted.id.clone() } else { format!("{}-{}", wanted.id, i + 1) },
         url: found.url,
         version: found.version,
+        unchecked: false,
         sync: wanted.sync && i == 0,
         ..wanted.clone()
     };
     found.into_iter().enumerate().map(source).collect()
+}
+
+/// The source to keep when its server can't be asked: the catalog is still to
+/// be found, unless the address and version are the ones found `before`.
+fn as_typed(before: &catalog::Source, wanted: catalog::Source, chosen: Option<&[opds::Version]>) -> catalog::Source {
+    let known = before.url == wanted.url && chosen.is_none_or(|versions| versions == [before.version]);
+    catalog::Source { unchecked: before.unchecked || !known, ..wanted }
 }
 
 /// Puts a source in the list, in place of the one with its id. One that syncs
@@ -256,7 +282,7 @@ pub(crate) fn catalog_download(
 
 #[cfg(test)]
 mod tests {
-    use super::{put_source, source_to_save, sources_for};
+    use super::{as_typed, put_source, source_to_save, sources_for};
     use crate::catalog::Source;
     use crate::discover::Found;
     use crate::opds::Version;
@@ -284,6 +310,19 @@ mod tests {
         assert_eq!(source_id(Some("")).unwrap().len(), fresh.len());
         store.update(|s| s.joined_sources.extend([("2b".into(), "1a".into())])).unwrap();
         assert_eq!(source_id(Some("2b")).unwrap(), "1a", "joined with another while its form was open");
+    }
+
+    #[test]
+    fn a_source_saved_offline_is_looked_for_later_unless_it_was_found() {
+        let found = Source { url: "https://h/opds".into(), version: Version::V2, ..Default::default() };
+        let renamed = Source { name: "Renamed".into(), ..found.clone() };
+        assert!(!as_typed(&found, renamed.clone(), Some(&[Version::V2])).unchecked, "only the name changed");
+        assert!(as_typed(&found, renamed.clone(), Some(&[Version::V1])).unchecked, "another version");
+        assert!(as_typed(&found, Source { url: "https://other/".into(), ..found.clone() }, None).unchecked, "another address");
+        assert!(as_typed(&Source::default(), found.clone(), None).unchecked, "a new one");
+        let waiting = Source { unchecked: true, ..found };
+        assert!(as_typed(&waiting, waiting.clone(), None).unchecked, "still not found");
+        assert!(!sources_for(&waiting, vec![Found { version: Version::V1, url: "https://h/opds".into(), title: String::new() }])[0].unchecked);
     }
 
     #[test]
