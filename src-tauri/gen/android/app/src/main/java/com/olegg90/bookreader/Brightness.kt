@@ -34,17 +34,18 @@ class Brightness(private val activity: Activity, private val webView: WebView) {
     const val SIDE = 0.15f
     /** The part of the window's height a finger covers from dark to bright. */
     const val TRAVEL = 0.7f
-    /** A finger that moved less than this (dp) hasn't shown yet where it goes. */
+    /** A finger that moved up or down less than this (dp) may still be a tap. */
     const val SLOP_DP = 16
     /** The top and bottom edges (dp) belong to the system's bars. */
     const val EDGE_DP = 48
     /** The darkest level; the book stays visible. */
     const val DARKEST = 0.01f
-    /** How far below the darkest level a finger goes for the phone's own brightness. */
-    const val BELOW = -0.1f
+    /** Where the phone's own brightness is: a stretch below the darkest level, so a finger can stop on that. */
+    const val PHONE = -0.1f
   }
 
-  private enum class State { UNDECIDED, PAGE, BRIGHTNESS }
+  /** Whose a touch is; DONE is the brightness's still, but changes it no more. */
+  private enum class State { UNDECIDED, PAGE, BRIGHTNESS, DONE }
 
   /** One finger's touch that started on the left side. */
   private class Touch(val x: Float, val y: Float) {
@@ -52,8 +53,10 @@ class Brightness(private val activity: Activity, private val webView: WebView) {
     /** The page's answer: nothing lies over the book. Null until it comes. */
     var free: Boolean? = null
     var lastY = y
-    /** Where the finger has brought the level, below zero for the phone's own. */
+    /** Where the finger has brought the level, down to PHONE. */
     var position = 0f
+    /** The page doesn't get this touch any more. */
+    val taken get() = state == State.BRIGHTNESS || state == State.DONE
   }
 
   private val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -67,7 +70,9 @@ class Brightness(private val activity: Activity, private val webView: WebView) {
   /** A book is open and the setting is on (or not): the reader's brightness, or the phone's. */
   fun turn(on: Boolean) {
     this.on = on
-    apply()
+    // A finger still on the screen as the book closes changes nothing more.
+    if (!on) touch?.let(::finish)
+    showLevel()
   }
 
   /**
@@ -86,19 +91,33 @@ class Brightness(private val activity: Activity, private val webView: WebView) {
         if (touch.state == State.BRIGHTNESS) move(touch, event.y)
         touch.state != State.PAGE
       }
+      // With another finger on the screen, the first one's lift ends the gesture.
+      MotionEvent.ACTION_POINTER_UP -> {
+        if (event.actionIndex == 0) finish(touch)
+        touch.taken
+      }
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
         this.touch = null
-        if (touch.state == State.BRIGHTNESS) save()
-        touch.state == State.BRIGHTNESS
+        finish(touch)
+        touch.taken
       }
       // A second finger: the page's, unless the first already sets the brightness.
       else -> {
         if (touch.state == State.UNDECIDED) touch.state = State.PAGE
-        touch.state == State.BRIGHTNESS
+        touch.taken
       }
     }
   }
 
+  /** Ends the gesture, if this touch is one, and keeps its level for the next books. */
+  private fun finish(touch: Touch) {
+    if (touch.state != State.BRIGHTNESS) return
+    touch.state = State.DONE
+    val level = level
+    prefs.edit().apply { if (level == null) remove(LEVEL) else putFloat(LEVEL, level) }.apply()
+  }
+
+  /** The finger is on the page's left side, clear of the system's bars. */
   private fun onSide(event: MotionEvent): Boolean {
     val window = activity.window.decorView
     val edge = dp(EDGE_DP)
@@ -115,7 +134,9 @@ class Brightness(private val activity: Activity, private val webView: WebView) {
     val dx = abs(event.x - touch.x)
     val dy = abs(event.y - touch.y)
     val held = event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
-    if (touch.free == false || held) touch.state = State.PAGE
+    if (!on || touch.free == false || held) touch.state = State.PAGE
+    // A clear sideways move goes to the page early: without it, a slow swipe would look like a long press.
+    else if (dx > dy && dx >= ViewConfiguration.get(activity).scaledTouchSlop) touch.state = State.PAGE
     else if (hypot(dx, dy) < dp(SLOP_DP)) return
     else if (dy < 1.5f * dx) touch.state = State.PAGE
     else if (touch.free == true) {
@@ -131,20 +152,16 @@ class Brightness(private val activity: Activity, private val webView: WebView) {
   /** Follows the finger: up is brighter, and past the darkest the phone's own brightness comes back. */
   private fun move(touch: Touch, y: Float) {
     val travel = activity.window.decorView.height * TRAVEL
-    touch.position = (touch.position + (touch.lastY - y) / travel).coerceIn(BELOW, 1f)
+    touch.position = (touch.position + (touch.lastY - y) / travel).coerceIn(PHONE, 1f)
     touch.lastY = y
-    level = if (touch.position < 0) null else touch.position.coerceAtLeast(DARKEST)
-    apply()
+    level = if (touch.position <= PHONE) null else touch.position.coerceAtLeast(DARKEST)
+    showLevel()
     webView.evaluateJavascript("window.brightness?.show(${level?.let { (it * 100).roundToInt() }})", null)
   }
 
-  private fun save() {
-    val level = level
-    prefs.edit().apply { if (level == null) remove(LEVEL) else putFloat(LEVEL, level) }.apply()
-  }
-
-  /** The eye tells dark levels apart better than bright ones, so the screen gets the level squared. */
-  private fun apply() {
+  /** Gives the window the reader's brightness while reading, or else the phone's own. */
+  private fun showLevel() {
+    // The eye tells dark levels apart better than bright ones, so the screen gets the level squared.
     val brightness = level?.takeIf { on }?.let { it * it } ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     val window = activity.window
     if (window.attributes.screenBrightness == brightness) return
@@ -161,5 +178,6 @@ class Brightness(private val activity: Activity, private val webView: WebView) {
     return sqrt(now.toFloat() / max).coerceIn(DARKEST, 1f)
   }
 
+  /** A length in dp as pixels on this screen. */
   private fun dp(value: Int) = value * activity.resources.displayMetrics.density
 }
