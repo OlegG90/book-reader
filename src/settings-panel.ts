@@ -99,6 +99,8 @@ export interface PanelActions {
   changeLibrary(): void
   /** Renames the library's books to follow the naming pattern (after a preview). */
   organizeLibrary(): void
+  /** Moves to another section of the settings, as the navigation does. */
+  openSection(section: SettingsSection): void
   /** Closes the settings page. */
   close(): void
   /** Opens the app's source on GitHub in the browser. */
@@ -292,10 +294,10 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   // Whether the Wi-Fi rule applies here at all (a phone, with a cloud's module on).
   let booksWifiAllowed = false
   const syncStatusText = el('span')
-  const syncModulesButton = el('button', { type: 'button', className: 'link', textContent: 'Modules…', onclick: () => showSection('modules') })
+  const syncModulesButton = el('button', { type: 'button', className: 'link', textContent: 'Modules…', onclick: () => actions.openSection('modules') })
   const syncStatus = el('p', { className: 'muted sync-status' }, syncStatusText, ' ', syncModulesButton)
   const kosyncHint = el('span', { className: 'hint' })
-  const kosyncRow = row('KOSync', kosyncHint, el('button', { type: 'button', textContent: 'Catalogs…', onclick: () => showSection('catalogs') }))
+  const kosyncRow = row('KOSync', kosyncHint, el('button', { type: 'button', textContent: 'Catalogs…', onclick: () => actions.openSection('catalogs') }))
   /** Shows what syncs and through what. Each cloud's row shows its state:
   connected (with its last failure, or what it carries), waiting for the
   browser, off, or ready to connect. A cloud whose module is off, or that has
@@ -345,16 +347,22 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       : 'No catalog is marked "sync" in Catalogs.'
     if (kosync) through.push(...syncSources)
     booksWifiRow.hidden = !(booksWifiAllowed && progressOn)
-    syncModulesButton.hidden = progressOn && catalogsOn
+    // With every cloud's module off, only Modules can give sync a way through.
+    const cloudsOn = cloudRows.some(c => !modulesOff.includes(cloudModuleId(c.provider.id)))
+    syncModulesButton.hidden = progressOn && (through.length > 0 || cloudsOn)
     syncStatusText.textContent = !progressOn
       ? catalogsOn
         ? 'Progress sync is turned off: reading positions and books stay on this device; the list of catalogs still syncs.'
         : 'Nothing syncs: progress sync and catalogs are turned off.'
       : through.length
         ? `Syncs through ${listText(through)}.`
-        : catalogsOn
-          ? 'Nothing syncs yet: connect a cloud, or mark a catalog "sync".'
-          : 'Nothing syncs yet: connect a cloud.'
+        : !cloudsOn
+          ? catalogsOn
+            ? 'Nothing syncs yet: mark a catalog "sync", or turn a cloud on.'
+            : 'Nothing syncs: the clouds and catalogs are turned off.'
+          : catalogsOn
+            ? 'Nothing syncs yet: connect a cloud, or mark a catalog "sync".'
+            : 'Nothing syncs yet: connect a cloud.'
     setSectionVisible('sync', kosync || cloudRows.some(c => !c.row.hidden))
   }
   const catalogs = el('div', { className: 'catalogs' })

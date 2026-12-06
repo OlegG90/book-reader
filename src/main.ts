@@ -425,6 +425,8 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
   checkForUpdate: () => invoke('check_for_update'),
   openLatestRelease: () => void invoke('open_latest_release').catch(console.error),
   organizeLibrary: () => void library.organize(),
+  // The library's settings are pages of its navigation, which follows the move.
+  openSection: section => (library.isSettingsEmbedded() ? showView(`settings:${section}`) : settingsPage.showSection(section)),
   close: closePanels,
 })
 const removedView = createRemovedView($('removed-view'), {

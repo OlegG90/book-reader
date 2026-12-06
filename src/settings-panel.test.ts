@@ -29,6 +29,7 @@ function page(found: Promise<{ latest: string; newer: boolean }> = Promise.resol
     disconnectCloud: vi.fn(),
     changeLibrary: vi.fn(),
     organizeLibrary: vi.fn(),
+    openSection: vi.fn(),
     close: vi.fn(),
     openRepository: vi.fn(),
     checkForUpdate: vi.fn(() => found),
@@ -307,6 +308,25 @@ describe('settings page', () => {
     panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }, { id: 'google', connected: true, lastError: null }])
     expect(syncStatus(host)).toBe('Syncs through Dropbox, Google Drive and Calibre.')
     expect(cloudRow(host, 'KOSync').hint).toBe('Reading positions sync through Calibre, marked "sync" in Catalogs.')
+    expect(host.querySelector<HTMLElement>('.sync-status button')?.hidden).toBe(true)
+  })
+
+  it('sends Catalogs… and Modules… through the navigation', () => {
+    const { panel, actions, button } = page()
+    button('Catalogs…').click()
+    expect(actions.openSection).toHaveBeenCalledWith('catalogs')
+    panel.show({ ...initial, disabledModules: ['capability:progress-sync'] })
+    button('Modules…').click()
+    expect(actions.openSection).toHaveBeenCalledWith('modules')
+  })
+
+  it('with every cloud turned off, points to Modules', () => {
+    const { host, panel } = page()
+    panel.show({ ...initial, disabledModules: ['capability:dropbox', 'capability:onedrive', 'capability:googledrive'] })
+    expect(syncStatus(host)).toBe('Nothing syncs yet: mark a catalog "sync", or turn a cloud on.')
+    expect(host.querySelector<HTMLElement>('.sync-status button')?.hidden).toBe(false)
+    panel.setSyncSources(['Calibre'])
+    expect(syncStatus(host)).toBe('Syncs through Calibre.')
     expect(host.querySelector<HTMLElement>('.sync-status button')?.hidden).toBe(true)
   })
 
