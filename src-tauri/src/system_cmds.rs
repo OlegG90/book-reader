@@ -52,12 +52,14 @@ pub(crate) struct CloudConnection {
     last_error: Option<String>,
     /// Used and total space in bytes, as the sync engine last learned it.
     space: Option<(u64, u64)>,
+    /// Where a store SyncKit gives is: a WebDAV address, a folder's path.
+    detail: Option<String>,
 }
 
 /// Every cloud's connection, for the settings' rows; every connected cloud
 /// syncs at once.
 #[tauri::command(async)]
-pub(crate) fn cloud_connections(engine: State<crate::sync_cmds::SyncEngine>) -> Vec<CloudConnection> {
+pub(crate) fn cloud_connections(store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>) -> Vec<CloudConnection> {
     crate::cloud::stores()
         .iter()
         .map(|cloud| CloudConnection {
@@ -65,8 +67,38 @@ pub(crate) fn cloud_connections(engine: State<crate::sync_cmds::SyncEngine>) -> 
             connected: cloud.connected(),
             last_error: cloud.errors().last(),
             space: engine.space(cloud.id()),
+            detail: crate::kit_stores::detail(&store, cloud.id()),
         })
         .collect()
+}
+
+/// Sets up a WebDAV server to sync through (positions, books, catalogs),
+/// beside the clouds. The catalogs of the devices already there come at once.
+#[tauri::command(async)]
+pub(crate) fn webdav_connect(
+    store: State<Store>,
+    engine: State<crate::sync_cmds::SyncEngine>,
+    address: String,
+    user: String,
+    password: String,
+) -> CmdResult<()> {
+    store.read(|s| modules::require(s, modules::id::WEBDAV))?;
+    crate::kit_stores::connect_webdav(&store, &address, &user, &password)?;
+    engine.request_catalogs();
+    engine.request_reconcile();
+    Ok(())
+}
+
+/// Sets up a folder the reader picks to sync through, beside the clouds;
+/// false when the pick was cancelled.
+#[tauri::command(async)]
+pub(crate) fn folder_connect(window: Window, store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>) -> CmdResult<bool> {
+    store.read(|s| modules::require(s, modules::id::FOLDER))?;
+    let Some(path) = Active::chosen_library(&window, true)? else { return Ok(false) };
+    crate::kit_stores::connect_folder(&store, &path)?;
+    engine.request_catalogs();
+    engine.request_reconcile();
+    Ok(true)
 }
 
 /// The cloud the settings name by its id.
@@ -103,8 +135,11 @@ pub(crate) fn cloud_connect(app: AppHandle, store: State<Store>, engine: State<c
 /// Forgets a cloud's login; connecting again starts over. Works with the
 /// module off too, so a switched-off cloud never keeps its token.
 #[tauri::command(async)]
-pub(crate) fn cloud_disconnect(id: String) -> CmdResult<()> {
+pub(crate) fn cloud_disconnect(store: State<Store>, id: String) -> CmdResult<()> {
     let cloud = cloud_by_id(&id)?;
+    if crate::kit_stores::is_kit_store(&id) {
+        return crate::kit_stores::disconnect(&store, &id);
+    }
     // Google also forgets a phone login still waiting for the browser.
     if cloud.id() == google::STORE.id() {
         google::disconnect();

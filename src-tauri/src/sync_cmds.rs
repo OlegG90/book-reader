@@ -185,10 +185,19 @@ static KOSYNC: Kosync = Kosync;
 static DROPBOX: CloudTransport<'static> = CloudTransport(&crate::dropbox::STORE);
 static ONEDRIVE: CloudTransport<'static> = CloudTransport(&crate::onedrive::STORE);
 static GOOGLE: CloudTransport<'static> = CloudTransport(&crate::google::STORE);
+#[cfg(feature = "sync")]
+static WEBDAV: CloudTransport<'static> = CloudTransport(&crate::kit_stores::WEBDAV);
+#[cfg(feature = "sync")]
+static FOLDER: CloudTransport<'static> = CloudTransport(&crate::kit_stores::FOLDER);
 
 /// Every transport, in merge order (first wins timestamp ties).
-fn transports() -> [&'static dyn Transport; 4] {
-    [&KOSYNC, &DROPBOX, &ONEDRIVE, &GOOGLE]
+fn transports() -> Vec<&'static dyn Transport> {
+    let clouds: [&'static dyn Transport; 4] = [&KOSYNC, &DROPBOX, &ONEDRIVE, &GOOGLE];
+    #[cfg(feature = "sync")]
+    let kit: [&'static dyn Transport; 2] = [&WEBDAV, &FOLDER];
+    #[cfg(not(feature = "sync"))]
+    let kit: [&'static dyn Transport; 0] = [];
+    clouds.into_iter().chain(kit).collect()
 }
 
 /// Whether a transport's modules are on.
@@ -1237,7 +1246,7 @@ mod tests {
                 // switch the clouds off here — no keyring, no network, ever.
                 s.settings.insert(
                     "disabledModules".into(),
-                    serde_json::json!(crate::cloud::stores().map(|cloud| cloud.module())),
+                    serde_json::json!(crate::cloud::stores().into_iter().map(|cloud| cloud.module()).collect::<Vec<_>>()),
                 );
             })
             .unwrap();

@@ -390,7 +390,8 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
       stopOauthPoll?.()
       stopOauthPoll = pollOauthAnswer(takeOauthAnswer, finishOauthAnswer)
     }
-    void (phoneGoogle ? invoke('google_connect_android') : invoke('cloud_connect', { id: provider })).then(
+    const command = phoneGoogle ? 'google_connect_android' : provider === 'folder' ? 'folder_connect' : 'cloud_connect'
+    void invoke(command, phoneGoogle || provider === 'folder' ? {} : { id: provider }).then(
       () => {
         void refreshCloudStatus()
         void sourcesPanel.refresh()
@@ -419,6 +420,11 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
       e => showError(undefined, e),
     )
   },
+  connectWebdav: setup =>
+    invoke('webdav_connect', { ...setup }).then(() => {
+      void refreshCloudStatus()
+      void sourcesPanel.refresh()
+    }),
   changeLibrary: () => void library.chooseLibrary(true),
   toggleModule: (id, off) => void toggleModule(id, off),
   openRepository: () => void invoke('open_repository').catch(console.error),

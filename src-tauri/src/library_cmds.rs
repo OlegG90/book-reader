@@ -463,7 +463,7 @@ mod tests {
         let store = Store::load(dir.path().join("breader.json"));
         store
             .update(|s| {
-                s.settings.insert("disabledModules".into(), serde_json::json!(crate::cloud::stores().map(|cloud| cloud.module())));
+                s.settings.insert("disabledModules".into(), serde_json::json!(crate::cloud::stores().into_iter().map(|cloud| cloud.module()).collect::<Vec<_>>()));
             })
             .unwrap();
         let books = LibraryBooks::default();

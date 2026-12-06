@@ -51,6 +51,25 @@ pub struct State {
     /// The library folder and when this device first scanned it (ms): books
     /// found then count as arriving then, whatever their file dates say.
     pub library_since: Option<(PathBuf, u64)>,
+    /// The sync stores set up on this device besides the clouds: a WebDAV
+    /// server and a folder (the WebDAV password is in the OS credential store).
+    pub sync_stores: SyncStores,
+}
+
+/// The WebDAV server and the folder sync runs through, when set up.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SyncStores {
+    pub webdav: Option<WebDavSetup>,
+    pub folder: Option<PathBuf>,
+}
+
+/// A WebDAV server's address and user name.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WebDavSetup {
+    pub address: String,
+    pub user: String,
 }
 
 /// Reads the outbox, skipping entries this build doesn't know (a job kind

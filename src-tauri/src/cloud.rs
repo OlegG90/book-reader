@@ -126,9 +126,14 @@ fn files_of(store: &dyn CloudStore, access: &str, prefix: &str, legacy: Option<&
 }
 
 
-/// Every cloud, in merge order.
-pub fn stores() -> [&'static dyn CloudStore; 3] {
-    [&crate::dropbox::STORE, &crate::onedrive::STORE, &crate::google::STORE]
+/// Every cloud, in merge order: the clouds, then the stores SyncKit gives.
+pub fn stores() -> Vec<&'static dyn CloudStore> {
+    let clouds: [&'static dyn CloudStore; 3] = [&crate::dropbox::STORE, &crate::onedrive::STORE, &crate::google::STORE];
+    #[cfg(feature = "sync")]
+    let kit: [&'static dyn CloudStore; 2] = [&crate::kit_stores::WEBDAV, &crate::kit_stores::FOLDER];
+    #[cfg(not(feature = "sync"))]
+    let kit: [&'static dyn CloudStore; 0] = [];
+    clouds.into_iter().chain(kit).collect()
 }
 
 /// Forgets a cloud's login: the refresh token, the access token, and the
@@ -443,7 +448,7 @@ pub fn remote_book_name(fingerprint: &str, name: &str) -> String {
 /// credential store as catalog passwords: no catalog source may use one,
 /// even one hand-written into the config.
 pub fn is_token_id(id: &str) -> bool {
-    id == crate::google::LOGIN_ID || stores().iter().any(|store| store.token_id() == id)
+    !id.is_empty() && (id == crate::google::LOGIN_ID || stores().iter().any(|store| store.token_id() == id))
 }
 
 /// Uploads a book file no device recorded yet, then adds it to this
@@ -846,6 +851,9 @@ mod tests {
     #[test]
     fn cloud_secrets_are_recognised_by_their_ids() {
         assert!(is_token_id("dropbox") && is_token_id("onedrive") && is_token_id("google") && is_token_id("google-login"));
+        #[cfg(feature = "sync")]
+        assert!(is_token_id("webdav"));
+        assert!(!is_token_id(""), "a store without a password claims no id");
         assert!(!is_token_id("1a2b"));
     }
 
