@@ -99,6 +99,10 @@ export interface PanelActions {
   changeLibrary(): void
   /** Renames the library's books to follow the naming pattern (after a preview). */
   organizeLibrary(): void
+  /** Moves to another section of the settings, as the navigation does. */
+  openSection(section: SettingsSection): void
+  /** A section's tab was hidden or shown again; the navigation follows. */
+  sectionShown(section: SettingsSection, visible: boolean): void
   /** Closes the settings page. */
   close(): void
   /** Opens the app's source on GitHub in the browser. */
@@ -225,7 +229,7 @@ function checkRow(label: string, hint: string, box: HTMLInputElement) {
   return el('label', { className: 'row' }, ...rowParts(label, hint, [box]))
 }
 
-/** A titled group of settings rows, as in Modules (kind) and System (Library, History, Sync). */
+/** A titled group of settings rows, as in Modules (kind), Sync (Clouds) and System (Library, History). */
 function group(title: string, ...rows: HTMLElement[]) {
   return el('div', { className: 'group' }, el('h3', { textContent: title }), ...rows)
 }
@@ -233,18 +237,40 @@ function group(title: string, ...rows: HTMLElement[]) {
 const SECTIONS = [
   { id: 'reading', title: 'Reading' },
   { id: 'catalogs', title: 'Catalogs' },
-  { id: 'modules', title: 'Modules' },
+  { id: 'sync', title: 'Sync' },
   { id: 'system', title: 'System' },
   { id: 'shortcuts', title: 'Shortcuts', desktopOnly: true },
+  { id: 'modules', title: 'Modules' },
   { id: 'about', title: 'About' },
 ] as const
 
 export type SettingsSection = (typeof SECTIONS)[number]['id']
 
+/** Where a section's tab stands in the strip. */
+const tabIndex = (id: SettingsSection) => SECTIONS.findIndex(section => section.id === id)
+
+/** Joins names into an English list: "A", "A and B", "A, B and C". */
+function listText(items: string[]) {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+}
+
+/** The Sync tab's status line: what syncs through what, or what keeps sync from happening. */
+function syncStatusLine(progressOn: boolean, catalogsOn: boolean, cloudsOn: boolean, through: string[]) {
+  if (!progressOn) {
+    return catalogsOn
+      ? 'Progress sync is turned off: reading positions and books stay on this device; the list of catalogs still syncs.'
+      : 'Nothing syncs: progress sync and catalogs are turned off.'
+  }
+  if (through.length) return `Syncs through ${listText(through)}.`
+  if (!cloudsOn) return catalogsOn ? 'Nothing syncs yet: mark a catalog "sync", or turn a cloud on.' : 'Nothing syncs: the clouds and catalogs are turned off.'
+  return catalogsOn ? 'Nothing syncs yet: connect a cloud, or mark a catalog "sync".' : 'Nothing syncs yet: connect a cloud.'
+}
+
 /**
  * The settings page: a back button, the sections' names on the left as tabs,
- * and one section at a time (Reading with the appearance, Catalogs, Modules,
- * System with the library folder, Shortcuts). Every change goes to `onChange` with just the changed values;
+ * and one section at a time (Reading with the appearance, Catalogs, Sync with
+ * the clouds and KOSync, System with the library folder, Shortcuts, Modules,
+ * About). Every change goes to `onChange` with just the changed values;
  * button presses go to `actions`. `catalogs`, `shortcuts` and `about` are
  * the hosts the app fills in (the sources panel, the key list, the version).
  */
@@ -280,18 +306,42 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   const waiting = new Set<string>()
   // The modules switched off; a cloud whose module is off cannot connect.
   let modulesOff = [...initial.disabledModules]
-  /** Shows each cloud's state: connected (with its last failure), waiting for
-  the browser, off, or ready to connect. A cloud whose module is off shows
-  only while it still has a login to forget. */
-  const refreshClouds = () => {
+  // The catalogs marked "sync": KOSync carries positions through them.
+  let syncSources: string[] = []
+  // A phone, where networks can be metered: the only place the Wi-Fi rule means something.
+  let onPhone = false
+  const syncStatusText = el('span')
+  const syncModulesButton = el('button', { type: 'button', className: 'link', textContent: 'Modules…', onclick: () => actions.openSection('modules') })
+  const syncStatus = el('p', { className: 'muted sync-status' }, syncStatusText, ' ', syncModulesButton)
+  const kosyncHint = el('span', { className: 'hint' })
+  const kosyncRow = row('KOSync', kosyncHint, el('button', { type: 'button', textContent: 'Catalogs…', onclick: () => actions.openSection('catalogs') }))
+  /** Shows what syncs and through what. Each cloud's row shows its state:
+  connected (with its last failure, or what it carries), waiting for the
+  browser, off, or ready to connect. A cloud whose module is off, or that has
+  nothing to carry, shows only while it still has a login to forget. The
+  status line names what is turned off; the tab hides when it has no row. */
+  const refreshSync = () => {
+    const progressOn = !modulesOff.includes(MODULE.progressSync)
+    const catalogsOn = !modulesOff.includes(MODULE.catalogs)
+    // What a cloud carries: positions and books with progress sync, the list of catalogs with catalogs.
+    const carries = progressOn || catalogsOn
+    const carried = progressOn ? (catalogsOn ? 'Reading positions, books and the list of catalogs sync' : 'Reading positions and books sync') : 'The list of catalogs syncs'
+    const through: string[] = []
+    let cloudsOn = false
+    let cloudShown = false
     for (const { provider, hint, button, row } of cloudRows) {
       const state = cloudStates.find(c => c.id === provider.id)
       const off = modulesOff.includes(cloudModuleId(provider.id))
-      row.hidden = off && !state?.connected
+      cloudsOn ||= !off
+      row.hidden = (off || !carries) && !state?.connected
+      cloudShown ||= !row.hidden
       hint.title = state?.lastError ?? ''
+      if (state?.connected && !off && carries) through.push(provider.label)
       if (state?.connected) {
         const space = state.space ? ` ${spaceText(state.space)}.` : ''
-        hint.textContent = off ? 'Turned off in Modules; disconnect to forget the login.' : (state.lastError ?? `Reading positions, books and the list of catalogs sync through it.${space}`)
+        if (off) hint.textContent = 'Turned off in Modules; disconnect to forget the login.'
+        else if (!carries) hint.textContent = 'Nothing syncs through it while progress sync and catalogs are turned off.'
+        else hint.textContent = state.lastError ?? `${carried} through it.${space}`
         button.textContent = 'Disconnect'
         button.disabled = false
         button.onclick = () => actions.disconnectCloud(provider.id)
@@ -305,11 +355,24 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
         button.disabled = off
         button.onclick = () => {
           waiting.add(provider.id)
-          refreshClouds()
+          refreshSync()
           actions.connectCloud(provider.id)
         }
       }
     }
+    // KOSync carries positions only, through the catalogs marked "sync".
+    const kosync = progressOn && catalogsOn
+    kosyncRow.hidden = !kosync
+    kosyncHint.textContent = syncSources.length
+      ? `Reading positions sync through ${listText(syncSources)}, marked "sync" in Catalogs.`
+      : 'No catalog is marked "sync" in Catalogs.'
+    if (kosync) through.push(...syncSources)
+    // Book files travel through the clouds, and only with progress sync.
+    booksWifiRow.hidden = !(onPhone && cloudsOn && progressOn)
+    // With every cloud's module off, only Modules can give sync a way through.
+    syncModulesButton.hidden = progressOn && (through.length > 0 || cloudsOn)
+    syncStatusText.textContent = syncStatusLine(progressOn, catalogsOn, cloudsOn, through)
+    setSectionVisible('sync', kosync || cloudShown)
   }
   const catalogs = el('div', { className: 'catalogs' })
   const modules = el('div', { className: 'modules' })
@@ -393,7 +456,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   const content: Record<SettingsSection, HTMLElement[]> = {
     reading: [
       appearance,
-      checkRow('Remember reading position', 'Positions sync through the catalog marked "sync".', savePositions),
+      checkRow('Remember reading position', 'Positions sync between devices as set in Sync.', savePositions),
       volumeKeysRow,
       swipePagesRow,
       brightnessSwipeRow,
@@ -404,10 +467,10 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       el('p', { className: 'muted', textContent: "Turn off what this install doesn't need. A disabled module hides from the interface." }),
       modules,
     ],
+    sync: [syncStatus, group('Clouds', ...cloudRows.map(c => c.row)), kosyncRow, booksWifiRow],
     system: [
       group('Library', libraryRow, offerRow, trayRow),
       group('History', continueRow, clearRow),
-      group('Sync', ...cloudRows.map(c => c.row), booksWifiRow),
       fileTypesRow,
       interfaceRow,
     ],
@@ -486,16 +549,20 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     updatesRow.hidden = !visible
   }
 
-  /** Hides a section's tab (a disabled module takes its interface away), or shows it again. */
+  /** Hides a section's tab (a disabled module takes its interface away), or
+  shows it again, and tells the app. Hiding the section on screen moves to Modules. */
   function setSectionVisible(id: SettingsSection, visible: boolean) {
-    const i = SECTIONS.findIndex(section => section.id === id)
-    nav[i].hidden = !visible
+    const tab = nav[tabIndex(id)]
+    if (tab.hidden === !visible) return
+    tab.hidden = !visible
+    actions.sectionShown(id, visible)
+    if (!visible && tab.getAttribute('aria-selected') === 'true') actions.openSection('modules')
     updateArrows()
   }
 
   /** Shows one section (a tab) and marks it in the list. */
   function showSection(id: SettingsSection) {
-    const shown = SECTIONS.findIndex(section => section.id === id)
+    const shown = tabIndex(id)
     if (shown >= 0) revealTab(shown)
     updateArrows()
     SECTIONS.forEach((section, i) => {
@@ -519,7 +586,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     uiFont.value = values.uiFont
     for (const [id, box] of moduleBoxes) box.checked = !values.disabledModules.includes(id)
     modulesOff = [...values.disabledModules]
-    refreshClouds()
+    refreshSync()
   }
 
   /** Asks for the latest release and says what it found; a newer one gets a button to its page. */
@@ -544,9 +611,11 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     fileTypesButton.textContent = registered ? 'Unregister' : 'Register'
   }
 
-  /** Shows the Wi-Fi rule for book files: only on a phone, where networks can be metered. */
-  function setBooksWifiVisible(visible: boolean) {
-    booksWifiRow.hidden = !visible
+  /** Offers the Wi-Fi rule for book files on a phone, where networks can be
+  metered; it shows while a cloud's module and progress sync are on. */
+  function setOnPhone(phone: boolean) {
+    onPhone = phone
+    refreshSync()
   }
 
   /** Shows every cloud's connection (a login that was waiting has come back
@@ -554,7 +623,13 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   function setClouds(states: CloudConnection[]) {
     cloudStates = states
     waiting.clear()
-    refreshClouds()
+    refreshSync()
+  }
+
+  /** Names the catalogs marked "sync", which KOSync carries positions through. */
+  function setSyncSources(names: string[]) {
+    syncSources = names
+    refreshSync()
   }
 
   function setLibraryFolder(folder: string | null) {
@@ -573,7 +648,8 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     setFileTypesVisible,
     setLibraryFolder,
     setClouds,
-    setBooksWifiVisible,
+    setOnPhone,
+    setSyncSources,
     setOrganizeVisible,
     setSectionVisible,
     showSection,

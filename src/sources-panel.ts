@@ -8,7 +8,10 @@ import { row } from './settings-panel'
  * change one. Passwords go straight to the backend, which keeps them in the
  * OS credential store; they never come back.
  */
-export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boolean; cloudReady: () => boolean }) {
+export function createSourcesPanel(
+  host: HTMLElement,
+  deps: { syncOff: () => boolean; cloudReady: () => boolean; /** Hears the catalogs each time the list is shown. */ onSources: (sources: Source[]) => void },
+) {
   const list = el('ul', { className: 'sources' })
   const status = el('p', { className: 'muted source-status' })
   const add = el('button', { type: 'button', textContent: 'Add catalog…', onclick: () => edit(undefined) })
@@ -33,6 +36,7 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
 
   async function refresh() {
     const sources = await fetchSources()
+    deps.onSources(sources)
     // The badge promises syncing; with the module off nothing syncs.
     const syncBadge = (source: Source) =>
       source.sync && !deps.syncOff() ? el('span', { className: 'badge', textContent: 'sync', title: 'Syncs reading progress' }) : ''
@@ -42,7 +46,7 @@ export function createSourcesPanel(host: HTMLElement, deps: { syncOff: () => boo
         ? el('span', { className: 'badge', textContent: 'Password needed', title: 'Passwords stay on each device: type it once with Edit' })
         : ''
     // No cloud needs a per-source badge (a cloud syncs every local book when it can);
-    // connected state lives in the System rows. Here only the intent and the fallback speak.
+    // connected state lives in the Sync rows. Here only the intent and the fallback speak.
     const note = deps.syncOff()
       ? 'Progress sync is turned off.'
       : !sources.some(s => s.sync) && !deps.cloudReady()
