@@ -139,11 +139,10 @@ export function onLongPress(target: HTMLElement, action: (at: { x: number; y: nu
     if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > SLACK_PX) cancel()
   })
   target.addEventListener('pointerup', cancel)
-  target.addEventListener('pointercancel', () => {
-    cancel()
-    // No click follows a cancelled press: nothing to swallow.
-    fired = false
-  })
+  // Android's WebView cancels the pointer during a long press and may still
+  // send the click when the finger lifts, so a press that fired stays fired
+  // until the next one starts: that click must not act a second time.
+  target.addEventListener('pointercancel', cancel)
   // The WebView's own long-press "context menu" (before or after the timer):
   // the same one press, so the menu shows once, and the target's own handler doesn't run.
   target.addEventListener(
