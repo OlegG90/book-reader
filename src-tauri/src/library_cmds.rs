@@ -571,11 +571,10 @@ pub(crate) fn open_library_book(
 /// Deletes books from the library: those of Books by their library key, those
 /// of Continue reading by their history entry (`recent`, by fingerprint). Each
 /// file goes to the Recycle Bin (a phone deletes it), and a folder left empty
-/// goes with it. Their reading positions
-/// and bookmarks stay, so a book picks up where it was if it comes back; the
-/// history forgets them. A history book that lies outside the library only
-/// leaves the history. One file that can't be deleted doesn't stop the others;
-/// the error names each such file.
+/// goes with it. Their reading positions and bookmarks stay, so a book picks
+/// up where it was if it comes back; the history forgets them. A history book
+/// that lies outside the library only leaves the history. One file that can't
+/// be deleted doesn't stop the others; the error names each such file.
 #[tauri::command(async)]
 pub(crate) fn delete_library_books(
     app: AppHandle,
