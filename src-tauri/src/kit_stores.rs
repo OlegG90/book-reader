@@ -137,22 +137,27 @@ struct AppPlatform;
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 impl synckit::Platform for AppPlatform {
+    /// A login SyncKit kept, from the system's password store.
     fn credential_get(&self, key: &str) -> Option<Secret> {
         Active::password(key).map(Secret::from)
     }
 
+    /// Keeps a login in the system's password store.
     fn credential_set(&self, key: &str, value: &Secret) -> Result<(), String> {
         Active::save_password(key, value.expose())
     }
 
+    /// Forgets a login.
     fn credential_delete(&self, key: &str) {
         Active::forget_password(key);
     }
 
+    /// Whether the network is metered now (never on the desktop).
     fn network(&self) -> synckit::Network {
         if Active::network_metered() { synckit::Network::Metered } else { synckit::Network::Unmetered }
     }
 
+    /// Opens a sign-in page in the system browser.
     fn open_browser(&self, url: &str) -> Result<(), String> {
         let app = APP.get().ok_or("The app is still starting.")?;
         app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
@@ -203,22 +208,27 @@ fn google_setup_help() -> Option<&'static str> {
 }
 
 impl CloudStore for KitCloud {
+    /// The store's id.
     fn id(&self) -> &'static str {
         self.id
     }
 
+    /// The module that turns the store on and off.
     fn module(&self) -> &'static str {
         self.module
     }
 
+    /// Where its login is kept.
     fn token_id(&self) -> &'static str {
         self.token_id
     }
 
+    /// The store's name, for the settings and messages.
     fn label(&self) -> &'static str {
         self.label
     }
 
+    /// Whether it is signed in to, or set up.
     fn connected(&self) -> bool {
         match &self.source {
             Source::SetUp(slot) => slot.lock().unwrap().is_some(),
@@ -234,6 +244,7 @@ impl CloudStore for KitCloud {
         }
     }
 
+    /// A file's bytes, or nothing when the store lacks it.
     fn get(&self, _access: &str, name: &str) -> Result<Option<Vec<u8>>, SyncError> {
         self.with(|store| match store.get(name) {
             Ok((bytes, _)) => Ok(Some(bytes)),
@@ -242,15 +253,18 @@ impl CloudStore for KitCloud {
         })
     }
 
+    /// Writes a file whole.
     fn put(&self, _access: &str, name: &str, bytes: &[u8]) -> Result<(), SyncError> {
         self.with(|store| store.put(name, bytes, Precondition::None).map(|_| ()))
     }
 
+    /// The names of its files that start with `prefix`.
     fn list(&self, _access: &str, prefix: &str) -> Result<Vec<String>, SyncError> {
         let entries = self.with(|store| store.list(""))?;
         Ok(entries.into_iter().map(|e| e.name).filter(|n| n.starts_with(prefix)).collect())
     }
 
+    /// Deletes a file; one already gone is fine.
     fn delete(&self, _access: &str, name: &str) -> Result<(), SyncError> {
         self.with(|store| match store.delete(name, Precondition::None) {
             Err(e) if e.kind != synckit::Kind::NotFound => Err(e),
@@ -258,10 +272,12 @@ impl CloudStore for KitCloud {
         })
     }
 
+    /// Used and total space, when the store tells.
     fn space(&self, _access: &str) -> Result<Option<(u64, u64)>, SyncError> {
         Ok(self.with(|store| store.quota())?.map(|q| (q.used, q.total)))
     }
 
+    /// Its recent failures, for the settings.
     fn errors(&self) -> &ErrorSlot {
         &self.errors
     }
@@ -297,8 +313,14 @@ pub fn connect_webdav(store: &Store, address: &str, user: &str, password: &str) 
     let setup = WebDavSetup { address: address.trim().to_string(), user: user.trim().to_string() };
     let kit = webdav(&setup, password.to_string())?;
     kit.list("").map_err(|e| e.message)?;
-    Active::save_password(WEBDAV_PASSWORD_ID, password)?;
+    // The password is kept only for a server the config names: a config
+    // that can't be written leaves the last server and its password as they were.
+    let before = store.read(|s| s.sync_stores.webdav.clone());
     store.update(|s| s.sync_stores.webdav = Some(setup)).map_err(|e| e.to_string())?;
+    if let Err(e) = Active::save_password(WEBDAV_PASSWORD_ID, password) {
+        let _ = store.update(|s| s.sync_stores.webdav = before);
+        return Err(e);
+    }
     WEBDAV.set(Some(kit));
     Ok(())
 }

@@ -160,6 +160,8 @@ pub(crate) fn save_catalog_source(
             }
         })
         .map_err(|e| e.to_string())?;
+    // A saved catalog may carry the KOSync login that was turned down.
+    engine.unblock("kosync");
     engine.request_catalogs();
     catalogs_changed(&app);
     Ok(SaveOutcome::Saved { warning })

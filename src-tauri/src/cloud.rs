@@ -101,38 +101,47 @@ impl<'a> Bound<'a> {
 }
 
 impl synckit::Store for Bound<'_> {
+    /// The cloud's id, as the settings and the engine name it.
     fn id(&self) -> &'static str {
         self.cloud.id()
     }
 
+    /// The cloud's name, for messages.
     fn label(&self) -> &'static str {
         self.cloud.label()
     }
 
+    /// What the cloud offers SyncKit: no conditional writes and no quota through
+    /// this adapter, and it needs the network.
     fn caps(&self) -> synckit::Caps {
         synckit::Caps { conditional: synckit::Conditional::None, quota: false, needs_network: true }
     }
 
+    /// The files whose names start with `dir`; no revisions or sizes come back.
     fn list(&self, dir: &str) -> Result<Vec<synckit::Entry>, StoreError> {
         let names = self.cloud.list(&self.access, dir)?;
         Ok(names.into_iter().map(|name| synckit::Entry { name, revision: None, size: 0 }).collect())
     }
 
+    /// A file's bytes, with a revision taken from its content.
     fn get(&self, path: &str) -> Result<(Vec<u8>, Revision), StoreError> {
         let bytes = self.cloud.get(&self.access, path)?.ok_or_else(|| StoreError::new(synckit::Kind::NotFound, format!("{path} is not in {}", self.cloud.label())))?;
         let revision = Revision::of_content(&bytes);
         Ok((bytes, revision))
     }
 
+    /// Writes a file whole; the cloud can't check a precondition.
     fn put(&self, path: &str, data: &[u8], _when: Precondition) -> Result<Revision, StoreError> {
         self.cloud.put(&self.access, path, data)?;
         Ok(Revision::of_content(data))
     }
 
+    /// Deletes a file; the cloud can't check a precondition.
     fn delete(&self, path: &str, _when: Precondition) -> Result<(), StoreError> {
         Ok(self.cloud.delete(&self.access, path)?)
     }
 
+    /// Space is asked of the cloud elsewhere, so none is reported here.
     fn quota(&self) -> Result<Option<synckit::Quota>, StoreError> {
         Ok(None)
     }
@@ -144,6 +153,7 @@ impl synckit::Store for Bound<'_> {
 struct PositionsFile;
 
 impl Format<Register> for PositionsFile {
+    /// The positions in a device's file, each a register keyed by book.
     fn parse(&self, bytes: &[u8]) -> Result<Vec<Register>, String> {
         let file: SyncFile = serde_json::from_slice(bytes).map_err(|e| format!("positions file is not ours: {e}"))?;
         file.positions
@@ -155,6 +165,7 @@ impl Format<Register> for PositionsFile {
             .collect()
     }
 
+    /// A device's positions as the file released versions read.
     fn render(&self, records: &[Register]) -> Result<Vec<u8>, String> {
         let positions = records.iter().map(|r| Ok((r.key.clone(), remote_record(r)?))).collect::<Result<_, String>>()?;
         serde_json::to_vec(&SyncFile { version: POSITIONS_VERSION, positions }).map_err(|e| e.to_string())
@@ -171,6 +182,7 @@ fn remote_record(register: &Register) -> Result<RemoteRecord, String> {
 struct BooksFile;
 
 impl Format<Member> for BooksFile {
+    /// The books in a device's manifest, each a member keyed by book.
     fn parse(&self, bytes: &[u8]) -> Result<Vec<Member>, String> {
         parse_manifest(bytes)?
             .into_iter()
@@ -181,6 +193,7 @@ impl Format<Member> for BooksFile {
             .collect()
     }
 
+    /// A device's books as the manifest released versions read.
     fn render(&self, members: &[Member]) -> Result<Vec<u8>, String> {
         render_manifest(&members.iter().map(|m| Ok((m.key.clone(), book_record(m)?))).collect::<Result<_, String>>()?)
     }

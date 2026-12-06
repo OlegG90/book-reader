@@ -62,7 +62,8 @@ pub(crate) fn cloud_connections(store: State<Store>, engine: State<crate::sync_c
         .map(|cloud| CloudConnection {
             id: cloud.id(),
             connected: cloud.connected(),
-            last_error: cloud.errors().last(),
+            // A turned-down login stays shown until the store is connected again.
+            last_error: engine.blocked(cloud.id()).or_else(|| cloud.errors().last()),
             space: engine.space(cloud.id()),
             detail: crate::kit_stores::detail(&store, cloud.id()),
         })

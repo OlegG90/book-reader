@@ -33,12 +33,14 @@ pub enum Kind {
 pub struct SyncError {
     pub kind: Kind,
     pub message: String,
+    /// How long a store that asks to slow down wants us to wait, when it says.
+    pub retry_after: Option<std::time::Duration>,
 }
 
 impl SyncError {
     /// A failure of `kind` saying `message`.
     pub fn new(kind: Kind, message: impl Into<String>) -> Self {
-        SyncError { kind, message: message.into() }
+        SyncError { kind, message: message.into(), retry_after: None }
     }
 
     /// A request that got no answer; `message` (from net) says why.
@@ -109,7 +111,11 @@ impl From<synckit::StoreError> for SyncError {
             synckit::Kind::Data => Kind::Data,
             _ => Kind::Http,
         };
-        SyncError::new(kind, e.message)
+        let retry_after = match e.kind {
+            synckit::Kind::RateLimited { after } => after,
+            _ => None,
+        };
+        SyncError { retry_after, ..SyncError::new(kind, e.message) }
     }
 }
 
@@ -129,10 +135,14 @@ impl From<Kind> for synckit::Kind {
     }
 }
 
-/// A sync failure in SyncKit's terms.
+/// A sync failure in SyncKit's terms; a rate limit keeps the wait it asked for.
 impl From<SyncError> for synckit::StoreError {
     fn from(e: SyncError) -> Self {
-        synckit::StoreError::new(e.kind.into(), e.message)
+        let kind = match e.kind {
+            Kind::RateLimited => synckit::Kind::RateLimited { after: e.retry_after },
+            kind => kind.into(),
+        };
+        synckit::StoreError::new(kind, e.message)
     }
 }
 

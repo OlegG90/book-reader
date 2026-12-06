@@ -253,9 +253,11 @@ function createWebdavForm(connect: (setup: WebDavSetup) => Promise<void>, change
   const state = {
     form,
     open: false,
+    /** Opens the form: the panel shows it first, so the address can take the focus. */
     show() {
       state.open = true
       error.hidden = true
+      changed()
       address.input.focus()
     },
   }
@@ -373,7 +375,6 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
         button.disabled = off || webdavForm.open
         button.onclick = () => {
           webdavForm.show()
-          refreshClouds()
         }
       } else {
         hint.textContent = off ? `Turn on ${provider.label} in Modules to connect.` : provider.id === 'folder' ? 'Not set up: a folder, such as a share on a NAS.' : 'Not connected'

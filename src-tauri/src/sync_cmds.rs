@@ -286,9 +286,15 @@ fn merge_cloud_positions(store: &Store, clouds: &[&dyn Transport], library: &BTr
 }
 
 /// Uploads a library book's file to every cloud that keeps books and lacks it;
-/// true when one gained it. A cloud's failure is reported only when no cloud
-/// gained the book.
-fn push_book_to_cloud(store: &Store, books: &LibraryBooks, transports: &[&dyn Transport], fingerprint: &str) -> Result<bool, SyncError> {
+/// true when one gained it. A cloud that turns out full is added to `full`. A
+/// cloud's failure is reported only when no cloud gained the book.
+fn push_book_to_cloud(
+    store: &Store,
+    books: &LibraryBooks,
+    transports: &[&dyn Transport],
+    fingerprint: &str,
+    full: &mut std::collections::BTreeSet<String>,
+) -> Result<bool, SyncError> {
     let clouds = book_stores(store, transports);
     if clouds.is_empty() {
         return Ok(false);
@@ -313,7 +319,11 @@ fn push_book_to_cloud(store: &Store, books: &LibraryBooks, transports: &[&dyn Tr
     let mut failed = None;
     // One cloud down never keeps the book from the others.
     for t in clouds {
-        match t.push_book(store, fingerprint, &record, &bytes) {
+        let result = t.push_book(store, fingerprint, &record, &bytes);
+        if result.as_ref().is_err_and(|e| e.kind == crate::sync_error::Kind::NoSpace) {
+            full.insert(t.id().to_string());
+        }
+        match result {
             Ok(gained) => pushed |= gained,
             // A full cloud outweighs another failure: the book waits for space.
             Err(e) if failed.as_ref().is_none_or(|f: &SyncError| f.kind != crate::sync_error::Kind::NoSpace) => failed = Some(e),
@@ -708,7 +718,7 @@ pub(crate) fn sync_removed_books(store: State<Store>, engine: State<SyncEngine>)
 /// they land.
 #[tauri::command(async)]
 pub(crate) fn sync_restore_books(store: State<Store>, engine: State<SyncEngine>, fingerprints: Vec<String>) -> CmdResult<()> {
-    engine.queue(restore_books(&store, &fingerprints)?);
+    engine.queue(&store, restore_books(&store, &fingerprints)?);
     Ok(())
 }
 
@@ -772,8 +782,8 @@ pub(crate) fn sync_pulled(engine: State<SyncEngine>) -> bool {
 }
 
 /// Queues jobs and wakes the engine.
-fn queue_jobs(_store: &Store, engine: &SyncEngine, jobs: impl IntoIterator<Item = Job>) -> CmdResult<()> {
-    engine.queue(jobs);
+fn queue_jobs(store: &Store, engine: &SyncEngine, jobs: impl IntoIterator<Item = Job>) -> CmdResult<()> {
+    engine.queue(store, jobs);
     Ok(())
 }
 
@@ -1257,7 +1267,7 @@ mod tests {
     fn push_book_stays_quiet_without_a_cloud() {
         let (_dir, store, books, root) = library_with(&[("A.epub", "aaa")]);
         let fp = books.snapshot(&store, &root).into_iter().next().unwrap().fingerprint;
-        assert_eq!(push_book_to_cloud(&store, &books, &transports(), &fp).unwrap(), false);
+        assert!(!push_book_to_cloud(&store, &books, &transports(), &fp, &mut Default::default()).unwrap());
     }
 
     #[test]
@@ -1272,11 +1282,11 @@ mod tests {
         let via = CloudTransport(&cloud);
         let (_dir, store, books, _root) = library_with(&[("A/Book.epub", "the book")]);
         let fp = books.snapshot(&store, &library_root(&store).unwrap()).into_iter().next().unwrap().fingerprint;
-        assert!(push_book_to_cloud(&store, &books, &[&via], &fp).unwrap());
+        assert!(push_book_to_cloud(&store, &books, &[&via], &fp, &mut Default::default()).unwrap());
         let names = cloud.names();
         assert_eq!(names[0], format!("book-{fp}-A_Book.epub"));
         assert!(names[1].starts_with("books-") && names.len() == 2, "{names:?}");
-        assert!(!push_book_to_cloud(&store, &books, &[&via], &fp).unwrap(), "already there");
+        assert!(!push_book_to_cloud(&store, &books, &[&via], &fp, &mut Default::default()).unwrap(), "already there");
         // Another device: offered, then downloaded under its name, same bytes.
         let (_dir2, other, other_books, other_root) = library_with(&[]);
         let missing = missing_cloud_books(&other, &other_books, &[&via]).unwrap();
@@ -1291,11 +1301,36 @@ mod tests {
         let up = MemCloud::new(false);
         let (_dir, store, books, _root) = library_with(&[("Book.epub", "bytes")]);
         let fp = books.snapshot(&store, &library_root(&store).unwrap()).into_iter().next().unwrap().fingerprint;
-        assert!(push_book_to_cloud(&store, &books, &[&CloudTransport(&down), &CloudTransport(&up)], &fp).unwrap());
+        assert!(push_book_to_cloud(&store, &books, &[&CloudTransport(&down), &CloudTransport(&up)], &fp, &mut Default::default()).unwrap());
         assert_eq!(up.names().len(), 2);
         assert_eq!(down.errors.last().as_deref(), Some("Mem is down"), "the settings show why");
         // Only the down cloud: its failure is the answer.
-        assert!(push_book_to_cloud(&store, &books, &[&CloudTransport(&down)], &fp).is_err());
+        assert!(push_book_to_cloud(&store, &books, &[&CloudTransport(&down)], &fp, &mut Default::default()).is_err());
+    }
+
+    #[test]
+    fn book_files_skip_a_blocked_cloud_and_wait_for_a_full_one() {
+        let cloud = MemCloud::new(false);
+        let via = CloudTransport(&cloud);
+        let (_dir, store, books, _root) = library_with(&[("Book.epub", "bytes")]);
+        let fp = books.snapshot(&store, &library_root(&store).unwrap()).into_iter().next().unwrap().fingerprint;
+        let upload = Job::Upload { fingerprint: fp.clone() };
+        let blocked = Outcome { blocked: ["mem".to_string()].into(), ..Outcome::default() };
+        let mut outcome = blocked;
+        assert_eq!(work(&store, &books, &[&via], &upload, &mut outcome), Verdict::Done, "the reconcile queues it once signed in");
+        assert_eq!(cloud.puts(), 0);
+        let mut outcome = Outcome { full: ["mem".to_string()].into(), ..Outcome::default() };
+        let Verdict::Retry(e) = work(&store, &books, &[&via], &upload, &mut outcome) else { panic!("a full cloud holds the upload") };
+        assert_eq!((e.kind, cloud.puts()), (Kind::NoSpace, 0));
+        assert_eq!(run(&store, &books, &[&via], &upload).0, Verdict::Done);
+        assert_eq!(cloud.puts(), 2);
+        // Another device whose login to the cloud was turned down waits for it.
+        let (_dir2, other, other_books, _other_root) = library_with(&[]);
+        let mut outcome = Outcome { blocked: ["mem".to_string()].into(), ..Outcome::default() };
+        let download = Job::Download { fingerprint: fp };
+        assert_eq!(work(&other, &other_books, &[&via], &download, &mut outcome), Verdict::Done);
+        assert!(outcome.arrived.is_empty());
+        assert_eq!(run(&other, &other_books, &[&via], &download).1.arrived.len(), 1);
     }
 
     #[test]
@@ -1353,7 +1388,7 @@ mod tests {
         let via = CloudTransport(&cloud);
         let (_dir, store, books, root) = library_with(&[("Book.epub", "bytes")]);
         let fp = books.snapshot(&store, &library_root(&store).unwrap()).into_iter().next().unwrap().fingerprint;
-        assert!(push_book_to_cloud(&store, &books, &[&via], &fp).unwrap());
+        assert!(push_book_to_cloud(&store, &books, &[&via], &fp, &mut Default::default()).unwrap());
         std::fs::remove_file(root.join("Book.epub")).unwrap();
         store.update(|s| { s.removed_here.insert(fp.clone()); }).unwrap();
         let jobs = super::restore_books(&store, std::slice::from_ref(&fp)).unwrap();
@@ -1379,7 +1414,7 @@ mod tests {
         let via = CloudTransport(&cloud);
         let (_dir, store, books, _root) = library_with(&[("Book.epub", "bytes")]);
         let fp = books.snapshot(&store, &library_root(&store).unwrap()).into_iter().next().unwrap().fingerprint;
-        assert!(push_book_to_cloud(&store, &books, &[&via], &fp).unwrap());
+        assert!(push_book_to_cloud(&store, &books, &[&via], &fp, &mut Default::default()).unwrap());
         assert_eq!(run(&store, &books, &[&via], &Job::Remove { fingerprint: fp.clone() }).0, Verdict::Done);
         assert!(!cloud.names().iter().any(|n| n.starts_with("book-")), "the file went");
         assert!(store.read(|s| !s.removed_here.contains(&fp)), "Removed books forgets it once every cloud has the removal");
@@ -1393,7 +1428,7 @@ mod tests {
     #[test]
     fn pull_book_stays_quiet_without_a_cloud() {
         let (_dir, store, _books, _root) = library_with(&[]);
-        assert_eq!(pull_book_from_cloud(&store, &transports(), "fp").unwrap(), false);
+        assert!(!pull_book_from_cloud(&store, &transports(), "fp").unwrap());
     }
 
     #[test]
