@@ -678,15 +678,17 @@ pub(crate) fn sync_remove_from_clouds(store: State<Store>, engine: State<SyncEng
 /// The books deleted from this library that the clouds still hold: the
 /// Removed books list, from which they can be removed from the clouds too.
 #[tauri::command(async)]
-pub(crate) fn sync_removed_books(store: State<Store>) -> Vec<MissingBook> {
+pub(crate) fn sync_removed_books(store: State<Store>, engine: State<SyncEngine>) -> Vec<MissingBook> {
     // A book on its way out of the clouds is no longer listed.
-    let removed_here: BTreeSet<String> = store.read(|s| {
-        let leaving: BTreeSet<&str> = s.outbox.iter().filter_map(|p| match &p.job {
-            Job::Remove { fingerprint } => Some(fingerprint.as_str()),
+    let leaving: BTreeSet<String> = engine
+        .pending()
+        .into_iter()
+        .filter_map(|(job, _)| match job {
+            Job::Remove { fingerprint } => Some(fingerprint),
             _ => None,
-        }).collect();
-        s.removed_here.iter().filter(|f| !leaving.contains(f.as_str())).cloned().collect()
-    });
+        })
+        .collect();
+    let removed_here: BTreeSet<String> = store.read(|s| s.removed_here.iter().filter(|f| !leaving.contains(*f)).cloned().collect());
     if removed_here.is_empty() {
         return Vec::new();
     }
@@ -706,22 +708,20 @@ pub(crate) fn sync_removed_books(store: State<Store>) -> Vec<MissingBook> {
 /// they land.
 #[tauri::command(async)]
 pub(crate) fn sync_restore_books(store: State<Store>, engine: State<SyncEngine>, fingerprints: Vec<String>) -> CmdResult<()> {
-    restore_books(&store, &fingerprints)?;
-    engine.wake();
+    engine.queue(restore_books(&store, &fingerprints)?);
     Ok(())
 }
 
-/// Takes books off Removed books and queues their downloads, in one write so
-/// a reconcile in between can't see one without the other.
-fn restore_books(store: &Store, fingerprints: &[String]) -> CmdResult<()> {
+/// Takes books off Removed books; returns their downloads to queue.
+fn restore_books(store: &Store, fingerprints: &[String]) -> CmdResult<Vec<Job>> {
     store
         .update(|s| {
             for fingerprint in fingerprints {
                 s.removed_here.remove(fingerprint);
-                engine::queue(&mut s.outbox, Job::Download { fingerprint: fingerprint.clone() });
             }
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(fingerprints.iter().map(|fingerprint| Job::Download { fingerprint: fingerprint.clone() }).collect())
 }
 
 /// Queues downloads of cloud books the library lacks; the windows hear
@@ -736,15 +736,13 @@ pub(crate) fn sync_queue_downloads(store: State<Store>, engine: State<SyncEngine
 /// (a cloud is full). Books with no state yet are left out. No network: it
 /// reads what the engine last learned.
 #[tauri::command]
-pub(crate) fn sync_book_states(store: State<Store>, engine: State<SyncEngine>) -> HashMap<String, &'static str> {
+pub(crate) fn sync_book_states(engine: State<SyncEngine>) -> HashMap<String, &'static str> {
     let mut states: HashMap<String, &'static str> = engine.in_clouds().into_iter().map(|fingerprint| (fingerprint, "cloud")).collect();
-    store.read(|s| {
-        for pending in &s.outbox {
-            if let Job::Upload { fingerprint } = &pending.job {
-                states.insert(fingerprint.clone(), if pending.no_room { "nofit" } else { "waiting" });
-            }
+    for (job, full) in engine.pending() {
+        if let Job::Upload { fingerprint } = job {
+            states.insert(fingerprint, if full { "nofit" } else { "waiting" });
         }
-    });
+    }
     states
 }
 
@@ -759,11 +757,11 @@ pub(crate) fn sync_wake(engine: State<SyncEngine>) {
 /// another window stays open (not closing too) the engine keeps running and
 /// sends them itself.
 #[tauri::command(async)]
-pub(crate) fn sync_flush(window: Window, store: State<Store>, books: State<LibraryBooks>, windows: State<ReaderWindows>) {
+pub(crate) fn sync_flush(window: Window, engine: State<SyncEngine>, windows: State<ReaderWindows>) {
     if windows.has_others(window.label()) {
         return;
     }
-    engine::run_positions(&store, &books, &transports(), now_ms());
+    engine.run_positions();
 }
 
 /// Whether the engine's startup pull changed positions, for a window that
@@ -773,16 +771,9 @@ pub(crate) fn sync_pulled(engine: State<SyncEngine>) -> bool {
     engine.pulled()
 }
 
-/// Puts jobs in the outbox and wakes the engine.
-fn queue_jobs(store: &Store, engine: &SyncEngine, jobs: impl IntoIterator<Item = Job>) -> CmdResult<()> {
-    store
-        .update(|s| {
-            for job in jobs {
-                engine::queue(&mut s.outbox, job);
-            }
-        })
-        .map_err(|e| e.to_string())?;
-    engine.wake();
+/// Queues jobs and wakes the engine.
+fn queue_jobs(_store: &Store, engine: &SyncEngine, jobs: impl IntoIterator<Item = Job>) -> CmdResult<()> {
+    engine.queue(jobs);
     Ok(())
 }
 
@@ -797,6 +788,7 @@ mod tests {
     use crate::cloud::mem::MemCloud;
     use crate::sync_error::{Kind, SyncError};
     use crate::store::Job;
+    use super::engine::{work, Outcome, Verdict};
     use crate::library_cmds::library_root;
     use crate::library_cmds::LibraryBooks;
     use crate::cloud::push_book_missing;
@@ -1363,10 +1355,10 @@ mod tests {
         assert!(push_book_to_cloud(&store, &books, &[&via], &fp).unwrap());
         std::fs::remove_file(root.join("Book.epub")).unwrap();
         store.update(|s| { s.removed_here.insert(fp.clone()); }).unwrap();
-        super::restore_books(&store, &[fp.clone()]).unwrap();
+        let jobs = super::restore_books(&store, std::slice::from_ref(&fp)).unwrap();
         assert!(store.read(|s| !s.removed_here.contains(&fp)), "no longer removed here");
-        super::engine::run_due(&store, &books, &[&via], 0);
-        assert!(store.read(|s| s.outbox.is_empty()));
+        assert_eq!(jobs, [Job::Download { fingerprint: fp.clone() }]);
+        assert_eq!(run(&store, &books, &[&via], &jobs[0]).0, Verdict::Done);
         assert!(root.join("Book.epub").exists(), "the file is back in the library");
     }
 
@@ -1374,14 +1366,9 @@ mod tests {
     fn a_removal_waits_for_a_cloud_that_cannot_be_read() {
         let down = MemCloud::new(true);
         let (_dir, store, books, _root) = library_with(&[]);
-        store
-            .update(|s| {
-                s.removed_here.insert("fp".into());
-                super::engine::queue(&mut s.outbox, Job::Remove { fingerprint: "fp".into() });
-            })
-            .unwrap();
-        super::engine::run_due(&store, &books, &[&CloudTransport(&down)], 0);
-        assert_eq!(store.read(|s| s.outbox[0].attempts), 1, "retried, not done");
+        store.update(|s| { s.removed_here.insert("fp".into()); }).unwrap();
+        let (verdict, _) = run(&store, &books, &[&CloudTransport(&down)], &Job::Remove { fingerprint: "fp".into() });
+        assert!(matches!(verdict, Verdict::Retry(_)), "retried, not done");
         assert!(store.read(|s| s.removed_here.contains("fp")), "and never downloaded back meanwhile");
     }
 
@@ -1392,9 +1379,7 @@ mod tests {
         let (_dir, store, books, _root) = library_with(&[("Book.epub", "bytes")]);
         let fp = books.snapshot(&store, &library_root(&store).unwrap()).into_iter().next().unwrap().fingerprint;
         assert!(push_book_to_cloud(&store, &books, &[&via], &fp).unwrap());
-        store.update(|s| super::engine::queue(&mut s.outbox, Job::Remove { fingerprint: fp.clone() })).unwrap();
-        super::engine::run_due(&store, &books, &[&via], 0);
-        assert!(store.read(|s| s.outbox.is_empty()));
+        assert_eq!(run(&store, &books, &[&via], &Job::Remove { fingerprint: fp.clone() }).0, Verdict::Done);
         assert!(!cloud.names().iter().any(|n| n.starts_with("book-")), "the file went");
         assert!(store.read(|s| !s.removed_here.contains(&fp)), "Removed books forgets it once every cloud has the removal");
         let latest = super::latest_books(&store, &[&via]).unwrap();
@@ -1488,29 +1473,22 @@ mod tests {
         assert_eq!(remote.map(|p| p.progress).as_deref(), Some("b"), "ties keep the first");
     }
 
-    /// Queues the book's position for these transports, as a window does.
-    fn queue_position(store: &Store, ids: &[&str]) {
-        store
-            .update(|s| {
-                for id in ids {
-                    let job = Job::Position { transport: id.to_string(), fingerprint: "fp".into(), document: "doc".into(), cfi: "a".into(), fraction: 0.5 };
-                    super::engine::queue(&mut s.outbox, job);
-                }
-            })
-            .unwrap();
+    /// Tries one job as the engine does, with what it brought.
+    fn run(store: &Store, books: &LibraryBooks, transports: &[&dyn Transport], job: &Job) -> (Verdict, Outcome) {
+        let mut outcome = Outcome::default();
+        (work(store, books, transports, job, &mut outcome), outcome)
     }
 
-    /// The transports still owed a position.
-    fn owed(store: &Store) -> Vec<String> {
-        store.read(|s| {
-            s.outbox
-                .iter()
-                .filter_map(|p| match &p.job {
-                    Job::Position { transport, .. } => Some(transport.clone()),
-                    _ => None,
-                })
-                .collect()
-        })
+    /// The transports a window's position for the book is still owed to,
+    /// after one try each.
+    fn owed(store: &Store, transports: &[&dyn Transport], ids: &[&str]) -> Vec<String> {
+        ids.iter()
+            .filter(|id| {
+                let job = Job::Position { transport: id.to_string(), fingerprint: "fp".into(), document: "doc".into(), cfi: "a".into(), fraction: 0.5 };
+                run(store, &LibraryBooks::default(), transports, &job).0 != Verdict::Done
+            })
+            .map(|id| id.to_string())
+            .collect()
     }
 
     #[test]
@@ -1519,10 +1497,8 @@ mod tests {
         let off = Fake::of("off", Ok(Some(server("b", "phone", 2))), Ok(())).off();
         let remote = pull_merged(&store, &as_transports(&[&off]), &book());
         assert!(remote.is_none());
-        queue_position(&store, &["off"]);
-        super::engine::run_due(&store, &LibraryBooks::default(), &as_transports(&[&off]), 0);
+        assert!(owed(&store, &as_transports(&[&off]), &["off"]).is_empty(), "nothing to do for a transport that is off");
         assert!(off.calls.borrow().is_empty());
-        assert!(owed(&store).is_empty(), "nothing to do for a transport that is off");
     }
 
     #[test]
@@ -1531,45 +1507,33 @@ mod tests {
         let kosync = Fake::of("kosync", Ok(None), Ok(()));
         let cloud = Fake::of("dropbox", Ok(Some(server("b", "phone", 2))), Err("not connected".into())).disconnected();
         assert!(pull_merged(&store, &as_transports(&[&kosync, &cloud]), &book()).is_none());
-        queue_position(&store, &["kosync", "dropbox"]);
-        super::engine::run_due(&store, &LibraryBooks::default(), &as_transports(&[&kosync, &cloud]), 0);
-        assert!(owed(&store).is_empty(), "a cloud without a login is never retried");
+        assert!(owed(&store, &as_transports(&[&kosync, &cloud]), &["kosync", "dropbox"]).is_empty(), "a cloud without a login is never retried");
         assert!(cloud.calls.borrow().is_empty());
     }
 
     #[test]
-    fn a_failing_transport_is_retried_alone_later() {
+    fn a_position_goes_to_its_own_transport_alone() {
         let (_dir, store) = synced_store(&[]);
         let ok = Fake::of("ok", Ok(None), Ok(()));
         let failing = Fake::of("failing", Ok(None), Err("down".into()));
         let both = as_transports(&[&ok, &failing]);
-        queue_position(&store, &["ok", "failing"]);
-        super::engine::run_due(&store, &LibraryBooks::default(), &both, 1_000);
-        assert_eq!(owed(&store), ["failing"]);
-        // Not due yet: nothing is tried.
-        super::engine::run_due(&store, &LibraryBooks::default(), &both, 2_000);
-        assert_eq!(failing.calls.borrow().len(), 1);
-        // Due again later: only the failing one goes.
-        super::engine::run_due(&store, &LibraryBooks::default(), &both, 1_000_000);
-        assert_eq!(ok.calls.borrow().as_slice(), ["push"], "a clean transport is not sent the same place again");
-        assert_eq!(failing.calls.borrow().as_slice(), ["push", "push"]);
-        assert_eq!(store.read(|s| s.outbox[0].attempts), 2);
+        assert_eq!(owed(&store, &both, &["ok", "failing"]), ["failing"]);
+        assert_eq!(ok.calls.borrow().as_slice(), ["push"], "the failing one's job never sends to the clean one");
+        assert_eq!(failing.calls.borrow().as_slice(), ["push"]);
     }
 
     #[test]
-    fn book_files_wait_and_arrive_through_the_outbox() {
+    fn book_files_go_up_and_arrive() {
         let cloud = MemCloud::new(false);
         let via = CloudTransport(&cloud);
         let (_dir, store, books, _root) = library_with(&[("Book.epub", "bytes")]);
         let fp = books.snapshot(&store, &library_root(&store).unwrap()).into_iter().next().unwrap().fingerprint;
-        store.update(|s| super::engine::queue(&mut s.outbox, Job::Upload { fingerprint: fp.clone() })).unwrap();
-        super::engine::run_due(&store, &books, &[&via], 0);
+        let (verdict, outcome) = run(&store, &books, &[&via], &Job::Upload { fingerprint: fp.clone() });
+        assert_eq!((verdict, outcome.uploaded), (Verdict::Done, true));
         assert_eq!(cloud.names().len(), 2, "uploaded");
-        assert!(store.read(|s| s.outbox.is_empty()));
         // Another device asks for it: it lands and is reported as arrived.
         let (_dir2, other, other_books, other_root) = library_with(&[]);
-        other.update(|s| super::engine::queue(&mut s.outbox, Job::Download { fingerprint: fp.clone() })).unwrap();
-        assert_eq!(super::engine::run_due(&other, &other_books, &[&via], 0).arrived, [fp]);
+        assert_eq!(run(&other, &other_books, &[&via], &Job::Download { fingerprint: fp.clone() }).1.arrived, [fp]);
         assert!(other_root.join("Book.epub").is_file());
     }
 

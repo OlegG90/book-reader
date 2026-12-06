@@ -94,21 +94,6 @@ pub enum Job {
     Remove { fingerprint: String },
 }
 
-impl Job {
-    /// Two jobs with the same key are the same work: a newer one replaces
-    /// the older (a book's newest position per transport, one upload or
-    /// download per book).
-    pub fn same_work(&self, other: &Job) -> bool {
-        match (self, other) {
-            (Job::Position { transport: a, fingerprint: f, .. }, Job::Position { transport: b, fingerprint: g, .. }) => a == b && f == g,
-            (Job::Upload { fingerprint: f }, Job::Upload { fingerprint: g }) => f == g,
-            (Job::Download { fingerprint: f }, Job::Download { fingerprint: g }) => f == g,
-            (Job::Remove { fingerprint: f }, Job::Remove { fingerprint: g }) => f == g,
-            _ => false,
-        }
-    }
-}
-
 /// A job in the outbox with its retry state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
