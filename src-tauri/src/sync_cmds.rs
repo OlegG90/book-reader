@@ -6,6 +6,7 @@ use crate::cloud::{self, CloudStore, RemoteRecord};
 use crate::fingerprint;
 use crate::formats;
 use crate::kosync;
+use crate::library;
 use crate::library_cmds::{library_root, LibraryBooks};
 use crate::modules;
 use crate::naming;
@@ -434,26 +435,46 @@ fn safe_relative(name: &str) -> Result<PathBuf, String> {
     Ok(path.to_path_buf())
 }
 
-/// Where a downloaded book lands: its manifest name, unless a different
-/// book already holds it — then ` (2)`, like Organize (`naming::place`).
-/// `None` when the library already has this very book there. Names that
-/// aren't book files the app opens never land, whatever the cloud claims.
-fn place_book(root: &Path, name: &str, fingerprint: &str) -> CmdResult<Option<PathBuf>> {
+/// A hidden folder in the library where a download waits while its metadata
+/// is read: scans skip it, and it is on the library's drive, so the move out
+/// is a rename.
+const INCOMING: &str = ".incoming";
+
+/// Places a verified download in the library under the naming template, from
+/// the book's own metadata as Copy / Move do, not under the other device's
+/// path; a name another book holds gains ` (2)`, like Organize. False when
+/// the library already has this very book there. Names that aren't book files
+/// the app opens never land, whatever the cloud claims.
+fn land_book(root: &Path, name: &str, fingerprint: &str, bytes: &[u8]) -> CmdResult<bool> {
     safe_relative(name)?;
-    formats::split(name).ok_or("The cloud name is not a book file.")?;
-    Ok(match naming::place(root, name, fingerprint, &HashSet::new()).map_err(|e| e.to_string())? {
-        naming::Placement::Free(rel) => Some(root.join(rel)),
-        naming::Placement::Exists(_) => None,
-    })
+    let (_, reader) = formats::split(name).ok_or("The cloud name is not a book file.")?;
+    let extension = reader.extension_for(name).unwrap_or("epub");
+    let incoming = root.join(INCOMING);
+    let staged = incoming.join(format!("download.{extension}"));
+    // A copy an interrupted download left behind.
+    let _ = std::fs::remove_file(&staged);
+    naming::write_new(&staged, bytes).map_err(|e| e.to_string())?;
+    let landed = move_into_place(root, &staged, name, fingerprint, extension);
+    let _ = std::fs::remove_file(&staged);
+    let _ = std::fs::remove_dir(&incoming);
+    landed
 }
 
-/// Places a verified download in the library: picks its name and writes it,
-/// trying the next free name when another file appears there meanwhile.
-/// False when the library already holds the book.
-fn land_book(root: &Path, name: &str, fingerprint: &str, bytes: &[u8]) -> CmdResult<bool> {
+/// Moves a staged download to its template path, trying the next free name
+/// when another file appears there meanwhile. A book whose metadata can't be
+/// read is titled after its cloud name.
+fn move_into_place(root: &Path, staged: &Path, name: &str, fingerprint: &str, extension: &str) -> CmdResult<bool> {
+    let mut meta = formats::read(staged).unwrap_or_default();
+    if meta.book.title.is_empty() {
+        meta.book.title = library::title_from_file_name(Path::new(name));
+    }
+    let wanted = naming::template_path(&meta.book, extension);
     for _ in 0..3 {
-        let Some(dest) = place_book(root, name, fingerprint)? else { return Ok(false) };
-        match naming::write_new(&dest, bytes) {
+        let rel = match naming::place(root, &wanted, fingerprint, &HashSet::new()).map_err(|e| e.to_string())? {
+            naming::Placement::Free(rel) => rel,
+            naming::Placement::Exists(_) => return Ok(false),
+        };
+        match naming::move_file(staged, &library::join(root, &rel)) {
             Ok(()) => return Ok(true),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.to_string()),
@@ -789,7 +810,7 @@ fn queue_jobs(store: &Store, engine: &SyncEngine, jobs: impl IntoIterator<Item =
 
 #[cfg(test)]
 mod tests {
-    use super::{book_format_allowed, book_transfer_allowed, book_transfer_gate, collect_missing, compare_positions, land_book, merge_remote, missing_cloud_books, place_book, pull_all_clouds, pull_book_from_cloud, pull_merged, push_book_to_cloud, safe_relative, sync_source, transports, BookKey, CloudTransport, Kosync, Transport};
+    use super::{book_format_allowed, book_transfer_allowed, book_transfer_gate, collect_missing, compare_positions, land_book, merge_remote, missing_cloud_books, pull_all_clouds, pull_book_from_cloud, pull_merged, push_book_to_cloud, safe_relative, sync_source, transports, BookKey, CloudTransport, Kosync, Transport};
     // The clouds' transports, as the app has them.
     #[cfg(feature = "sync")]
     static DROPBOX: CloudTransport<'static> = CloudTransport(&crate::kit_stores::DROPBOX);
@@ -1038,22 +1059,31 @@ mod tests {
     }
 
     #[test]
-    fn occupied_names_gain_a_counter() {
-        use std::io::Write;
+    fn downloads_land_by_the_template_and_occupied_names_gain_a_counter() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        // Free name passes through.
-        let dest = place_book(root, "Author/Book.epub", "fp").unwrap().unwrap();
-        assert_eq!(dest, root.join("Author/Book.epub"));
+        // Unreadable metadata: titled after the cloud name, not under its folder.
+        assert!(land_book(root, "Other Device/Book.epub", "fp", b"one").unwrap());
+        let dest = root.join("Unknown Author/Book.epub");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"one");
+        assert!(!root.join("Other Device").exists());
+        assert!(!root.join(super::INCOMING).exists(), "the staging folder goes");
         // Same book already there: nothing to do.
-        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
-        let mut file = std::fs::File::create(&dest).unwrap();
-        file.write_all(b"same").unwrap();
         let fp = crate::fingerprint::fingerprint(&dest).unwrap();
-        assert_eq!(place_book(root, "Author/Book.epub", &fp).unwrap(), None);
+        assert!(!land_book(root, "Other Device/Book.epub", &fp, b"one").unwrap());
         // Another book under the same name: " (2)", like Organize.
-        let dest2 = place_book(root, "Author/Book.epub", "other").unwrap().unwrap();
-        assert_eq!(dest2, root.join("Author/Book (2).epub"));
+        assert!(land_book(root, "Book.epub", "other", b"two").unwrap());
+        assert_eq!(std::fs::read(root.join("Unknown Author/Book (2).epub")).unwrap(), b"two");
+    }
+
+    #[test]
+    fn a_download_takes_its_name_from_its_metadata() {
+        let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/alice-in-wonderland.epub");
+        let bytes = std::fs::read(&sample).unwrap();
+        let wanted = crate::naming::template_path(&crate::formats::read(&sample).unwrap().book, "epub");
+        let dir = tempfile::tempdir().unwrap();
+        assert!(land_book(dir.path(), "Somewhere/else.epub", "fp", &bytes).unwrap());
+        assert_eq!(std::fs::read(crate::library::join(dir.path(), &wanted)).unwrap(), bytes);
     }
 
     #[test]
@@ -1068,18 +1098,18 @@ mod tests {
     fn only_book_files_land_and_never_over_a_file() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        assert!(place_book(root, "Author/run.exe", "fp").is_err(), "not a book file");
-        assert!(place_book(root, "Author/link.lnk", "fp").is_err());
+        assert!(land_book(root, "Author/run.exe", "fp", b"x").is_err(), "not a book file");
+        assert!(land_book(root, "Author/link.lnk", "fp", b"x").is_err());
+        assert!(land_book(root, "../B.epub", "fp", b"x").is_err(), "not a library path");
         // A double ending keeps both parts after the counter.
-        std::fs::create_dir_all(root.join("A")).unwrap();
-        std::fs::write(root.join("A/B.fb2.zip"), b"one").unwrap();
-        assert_eq!(place_book(root, "A/B.fb2.zip", "other").unwrap().unwrap(), root.join("A/B (2).fb2.zip"));
+        assert!(land_book(root, "A/B.fb2.zip", "fp", b"one").unwrap());
+        assert!(land_book(root, "A/B.fb2.zip", "other", b"two").unwrap());
+        assert_eq!(std::fs::read(root.join("Unknown Author/B (2).fb2.zip")).unwrap(), b"two");
         // A file that appears between choosing the name and writing is kept.
+        std::fs::create_dir_all(root.join("A")).unwrap();
         std::fs::write(root.join("A/C.epub"), b"theirs").unwrap();
         assert_eq!(crate::naming::write_new(&root.join("A/C.epub"), b"ours").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read(root.join("A/C.epub")).unwrap(), b"theirs");
-        assert!(land_book(root, "A/D.epub", "fp", b"ours").unwrap());
-        assert_eq!(std::fs::read(root.join("A/D.epub")).unwrap(), b"ours");
     }
 
     /// What a `push_book_missing` run did: the books it stored as its own manifest.
@@ -1287,12 +1317,12 @@ mod tests {
         assert_eq!(names[0], format!("book-{fp}-A_Book.epub"));
         assert!(names[1].starts_with("books-") && names.len() == 2, "{names:?}");
         assert!(!push_book_to_cloud(&store, &books, &[&via], &fp, &mut Default::default()).unwrap(), "already there");
-        // Another device: offered, then downloaded under its name, same bytes.
+        // Another device: offered, then downloaded by the template, same bytes.
         let (_dir2, other, other_books, other_root) = library_with(&[]);
         let missing = missing_cloud_books(&other, &other_books, &[&via]).unwrap();
         assert_eq!((missing.len(), missing[0].name.as_str()), (1, "A/Book.epub"));
         assert!(pull_book_from_cloud(&other, &[&via], &fp).unwrap());
-        assert_eq!(std::fs::read(other_root.join("A/Book.epub")).unwrap(), b"the book");
+        assert_eq!(std::fs::read(other_root.join("Unknown Author/Book.epub")).unwrap(), b"the book");
     }
 
     #[test]
@@ -1393,7 +1423,7 @@ mod tests {
         assert!(store.read(|s| !s.removed_here.contains(&fp)), "no longer removed here");
         assert_eq!(jobs, [Job::Download { fingerprint: fp.clone() }]);
         assert_eq!(run(&store, &books, &[&via], &jobs[0]).0, Verdict::Done);
-        assert!(root.join("Book.epub").exists(), "the file is back in the library");
+        assert!(root.join("Unknown Author/Book.epub").exists(), "the file is back in the library");
     }
 
     #[test]
@@ -1568,7 +1598,7 @@ mod tests {
         // Another device asks for it: it lands and is reported as arrived.
         let (_dir2, other, other_books, other_root) = library_with(&[]);
         assert_eq!(run(&other, &other_books, &[&via], &Job::Download { fingerprint: fp.clone() }).1.arrived, [fp]);
-        assert!(other_root.join("Book.epub").is_file());
+        assert!(other_root.join("Unknown Author/Book.epub").is_file());
     }
 
 }
