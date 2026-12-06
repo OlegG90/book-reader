@@ -93,16 +93,7 @@ pub(super) enum Verdict {
 /// login waits for the reader, a full cloud waits without giving up.
 fn kit_result(verdict: Verdict) -> Result<(), StoreError> {
     let Verdict::Retry(kind) = verdict else { return Ok(()) };
-    let kit = match kind {
-        Kind::NotConnected => synckit::Kind::NotConnected,
-        Kind::Offline => synckit::Kind::Offline,
-        Kind::Rejected => synckit::Kind::SignIn,
-        Kind::RateLimited => synckit::Kind::RateLimited { after: None },
-        Kind::NoSpace => synckit::Kind::Full,
-        Kind::Data => synckit::Kind::Data,
-        Kind::Http | Kind::Other => synckit::Kind::Http { status: 0 },
-    };
-    Err(StoreError::new(kit, format!("{kind:?}")))
+    Err(StoreError::new(kind.into(), format!("{kind:?}")))
 }
 
 /// Removes a book from every cloud that holds it; done when none does. A

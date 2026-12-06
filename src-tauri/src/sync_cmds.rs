@@ -1202,8 +1202,9 @@ mod tests {
         let cloud = MemCloud::new(false);
         cloud.files.lock().unwrap().insert("positions-broken.json".into(), b"not json".to_vec());
         cloud.files.lock().unwrap().insert("positions-phone.json".into(), positions_file(&[("fp", "new", 200, "phone")]));
-        // The shared file of an earlier version: read, but it loses a tie.
-        cloud.files.lock().unwrap().insert("sync-state.json".into(), positions_file(&[("fp", "old", 200, "tab"), ("only-old", "o", 5, "tab")]));
+        // The shared file of an earlier version is read too; a tie between
+        // two devices goes to the greater device id.
+        cloud.files.lock().unwrap().insert("sync-state.json".into(), positions_file(&[("fp", "old", 200, "alpha"), ("only-old", "o", 5, "alpha")]));
         assert_eq!(crate::cloud::pull(&cloud, "fp").unwrap().progress, "new");
         assert_eq!(crate::cloud::pull(&cloud, "only-old").unwrap().progress, "o");
     }

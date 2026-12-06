@@ -97,6 +97,45 @@ impl From<&str> for SyncError {
     }
 }
 
+/// A SyncKit failure in the sync code's kinds.
+impl From<synckit::StoreError> for SyncError {
+    fn from(e: synckit::StoreError) -> Self {
+        let kind = match e.kind {
+            synckit::Kind::NotConnected => Kind::NotConnected,
+            synckit::Kind::Offline | synckit::Kind::Busy => Kind::Offline,
+            synckit::Kind::SignIn => Kind::Rejected,
+            synckit::Kind::RateLimited { .. } => Kind::RateLimited,
+            synckit::Kind::Full => Kind::NoSpace,
+            synckit::Kind::Data => Kind::Data,
+            _ => Kind::Http,
+        };
+        SyncError::new(kind, e.message)
+    }
+}
+
+/// A kind of failure in SyncKit's terms, which set the engine's retry: a
+/// turned-down login waits for the reader, a full cloud waits without giving up.
+impl From<Kind> for synckit::Kind {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::NotConnected => synckit::Kind::NotConnected,
+            Kind::Offline => synckit::Kind::Offline,
+            Kind::Rejected => synckit::Kind::SignIn,
+            Kind::RateLimited => synckit::Kind::RateLimited { after: None },
+            Kind::NoSpace => synckit::Kind::Full,
+            Kind::Data => synckit::Kind::Data,
+            Kind::Http | Kind::Other => synckit::Kind::Http { status: 0 },
+        }
+    }
+}
+
+/// A sync failure in SyncKit's terms.
+impl From<SyncError> for synckit::StoreError {
+    fn from(e: SyncError) -> Self {
+        synckit::StoreError::new(e.kind.into(), e.message)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

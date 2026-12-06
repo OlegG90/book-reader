@@ -51,9 +51,9 @@ impl KitCloud {
         match &self.source {
             Source::SetUp(slot) => {
                 let store = slot.lock().unwrap().clone().ok_or_else(|| SyncError::new(Kind::NotConnected, format!("{} is not set up.", self.label)))?;
-                call(store.as_ref()).map_err(sync_error)
+                call(store.as_ref()).map_err(SyncError::from)
             }
-            Source::Cloud(cloud) => call(&***cloud).map_err(sync_error),
+            Source::Cloud(cloud) => call(&***cloud).map_err(SyncError::from),
         }
     }
 
@@ -200,20 +200,6 @@ fn google_setup_help() -> Option<&'static str> {
     } else {
         "Google Drive is not set up yet: build with GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the environment (a Desktop OAuth client in the Google Cloud Console, drive.appdata scope)."
     })
-}
-
-/// A SyncKit failure in the sync code's kinds.
-fn sync_error(e: synckit::StoreError) -> SyncError {
-    let kind = match e.kind {
-        synckit::Kind::NotConnected => Kind::NotConnected,
-        synckit::Kind::Offline | synckit::Kind::Busy => Kind::Offline,
-        synckit::Kind::SignIn => Kind::Rejected,
-        synckit::Kind::RateLimited { .. } => Kind::RateLimited,
-        synckit::Kind::Full => Kind::NoSpace,
-        synckit::Kind::Data => Kind::Data,
-        _ => Kind::Http,
-    };
-    SyncError::new(kind, e.message)
 }
 
 impl CloudStore for KitCloud {
@@ -421,9 +407,9 @@ mod tests {
 
     #[test]
     fn errors_keep_their_meaning() {
-        assert_eq!(sync_error(synckit::StoreError::new(synckit::Kind::SignIn, "no")).kind, Kind::Rejected);
-        assert_eq!(sync_error(synckit::StoreError::new(synckit::Kind::Full, "no")).kind, Kind::NoSpace);
-        assert_eq!(sync_error(synckit::StoreError::new(synckit::Kind::Busy, "no")).kind, Kind::Offline);
+        assert_eq!(SyncError::from(synckit::StoreError::new(synckit::Kind::SignIn, "no")).kind, Kind::Rejected);
+        assert_eq!(SyncError::from(synckit::StoreError::new(synckit::Kind::Full, "no")).kind, Kind::NoSpace);
+        assert_eq!(SyncError::from(synckit::StoreError::new(synckit::Kind::Busy, "no")).kind, Kind::Offline);
     }
 
     #[test]

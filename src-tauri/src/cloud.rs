@@ -1,9 +1,10 @@
 //! What the cloud transports (Dropbox, OneDrive, Google Drive, a WebDAV
 //! server, a folder) share. Each cloud is a `CloudStore`: a flat folder of
 //! named files, which SyncKit reaches with its own login. On top of that,
-//! written once here: the fingerprint-keyed positions file and its
-//! newest-wins merge, the book manifest and book files, and a slot for the
-//! last failure each cloud shows in the settings.
+//! written once here: the fingerprint-keyed positions file and the book
+//! manifest in the shapes Book Reader released (SyncKit's classes merge
+//! them), book files, and a slot for the last failure each cloud shows in
+//! the settings.
 
 use crate::kosync;
 use crate::platform::{Active, Platform};
@@ -12,6 +13,7 @@ use crate::sync_error::{Kind, SyncError};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
+use synckit::{Format, Layout, Member, Precondition, Register, Revision, StoreError};
 
 /// One cloud as the sync code sees it: named files in the app's own folder,
 /// read and written with an access token. Each cloud only knows its HTTP;
@@ -56,33 +58,142 @@ pub trait CloudStore: Sync {
 /// Each device writes only its own files in a cloud's app folder, so two
 /// devices never overwrite each other: `positions-<device id>.json`,
 /// `books-<device id>.json` and `catalogs-<device id>.json`. Readers merge
-/// every device's file.
-const POSITIONS_PREFIX: &str = "positions-";
-const BOOKS_PREFIX: &str = "books-";
-const CATALOGS_PREFIX: &str = "catalogs-";
-/// The shared files earlier versions wrote; still read, so nothing they
-/// hold is lost, and never written again.
-const LEGACY_POSITIONS: &str = "sync-state.json";
-const LEGACY_BOOKS: &str = "sync-books.json";
+/// every device's file, and the shared files earlier versions wrote
+/// (`sync-state.json`, `sync-books.json`), still read so nothing they hold
+/// is lost, and never written again.
+fn layout(prefix: &str, legacy: Option<&str>) -> Layout {
+    Layout { prefix: prefix.into(), suffix: ".json".into(), legacy: legacy.map(String::from) }
+}
+
+/// Where the positions files are.
+fn positions_layout() -> Layout {
+    layout("positions-", Some("sync-state.json"))
+}
+
+/// Where the book manifests are.
+fn books_layout() -> Layout {
+    layout("books-", Some("sync-books.json"))
+}
+
+/// Where the lists of catalogs are.
+fn catalogs_layout() -> Layout {
+    layout("catalogs-", None)
+}
+
 /// The positions file's envelope version.
 const POSITIONS_VERSION: u32 = 1;
 /// The book manifest's envelope version.
 const BOOKS_VERSION: u32 = 1;
 
-/// A device's own file of a kind.
-fn device_file(prefix: &str, device_id: &str) -> String {
-    format!("{prefix}{device_id}.json")
+/// A cloud with its access token, as SyncKit's classes reach a store: a flat
+/// folder that writes without conditions (only a device's own file is
+/// written, so none are needed).
+struct Bound<'a> {
+    cloud: &'a dyn CloudStore,
+    access: String,
 }
 
-/// Every file of a kind in the cloud, from one listing: each device's (in
-/// name order), then the legacy one when the kind has one and it is there.
-fn files_of(store: &dyn CloudStore, access: &str, prefix: &str, legacy: Option<&str>) -> Result<Vec<String>, SyncError> {
-    let listed = store.list(access, "")?;
-    let mut names: Vec<String> = listed.iter().filter(|n| n.starts_with(prefix) && n.ends_with(".json")).cloned().collect();
-    names.sort();
-    names.dedup();
-    names.extend(legacy.filter(|legacy| listed.iter().any(|n| n == legacy)).map(String::from));
-    Ok(names)
+impl<'a> Bound<'a> {
+    /// The cloud, signed in; fails when it has no login.
+    fn of(cloud: &'a dyn CloudStore) -> Result<Self, SyncError> {
+        Ok(Bound { cloud, access: cloud.access_token()? })
+    }
+}
+
+impl synckit::Store for Bound<'_> {
+    fn id(&self) -> &'static str {
+        self.cloud.id()
+    }
+
+    fn label(&self) -> &'static str {
+        self.cloud.label()
+    }
+
+    fn caps(&self) -> synckit::Caps {
+        synckit::Caps { conditional: synckit::Conditional::None, quota: false, needs_network: true }
+    }
+
+    fn list(&self, dir: &str) -> Result<Vec<synckit::Entry>, StoreError> {
+        let names = self.cloud.list(&self.access, dir)?;
+        Ok(names.into_iter().map(|name| synckit::Entry { name, revision: None, size: 0 }).collect())
+    }
+
+    fn get(&self, path: &str) -> Result<(Vec<u8>, Revision), StoreError> {
+        let bytes = self.cloud.get(&self.access, path)?.ok_or_else(|| StoreError::new(synckit::Kind::NotFound, format!("{path} is not in {}", self.cloud.label())))?;
+        let revision = Revision::of_content(&bytes);
+        Ok((bytes, revision))
+    }
+
+    fn put(&self, path: &str, data: &[u8], _when: Precondition) -> Result<Revision, StoreError> {
+        self.cloud.put(&self.access, path, data)?;
+        Ok(Revision::of_content(data))
+    }
+
+    fn delete(&self, path: &str, _when: Precondition) -> Result<(), StoreError> {
+        Ok(self.cloud.delete(&self.access, path)?)
+    }
+
+    fn quota(&self) -> Result<Option<synckit::Quota>, StoreError> {
+        Ok(None)
+    }
+}
+
+/// The positions file as Book Reader writes it, `{ version, positions:
+/// { fingerprint: record } }`: a register per book, its writer's device id
+/// telling apart two saved in the same millisecond.
+struct PositionsFile;
+
+impl Format<Register> for PositionsFile {
+    fn parse(&self, bytes: &[u8]) -> Result<Vec<Register>, String> {
+        let file: SyncFile = serde_json::from_slice(bytes).map_err(|e| format!("positions file is not ours: {e}"))?;
+        file.positions
+            .into_iter()
+            .map(|(key, record)| {
+                let (time, device) = (record.time, record.device_id.clone());
+                Ok(Register { key, value: serde_json::to_value(record).map_err(|e| e.to_string())?, time, device })
+            })
+            .collect()
+    }
+
+    fn render(&self, records: &[Register]) -> Result<Vec<u8>, String> {
+        let positions = records.iter().map(|r| Ok((r.key.clone(), remote_record(r)?))).collect::<Result<_, String>>()?;
+        serde_json::to_vec(&SyncFile { version: POSITIONS_VERSION, positions }).map_err(|e| e.to_string())
+    }
+}
+
+/// A register's position record.
+fn remote_record(register: &Register) -> Result<RemoteRecord, String> {
+    serde_json::from_value(register.value.clone()).map_err(|e| e.to_string())
+}
+
+/// The book manifest as Book Reader writes it, `{ version, books:
+/// { fingerprint: record } }`: a member per book, there until removed.
+struct BooksFile;
+
+impl Format<Member> for BooksFile {
+    fn parse(&self, bytes: &[u8]) -> Result<Vec<Member>, String> {
+        parse_manifest(bytes)?
+            .into_iter()
+            .map(|(key, record)| {
+                let (added, removed) = (record.added, record.removed);
+                Ok(Member { key, added, removed, device: String::new(), data: serde_json::to_value(record).map_err(|e| e.to_string())? })
+            })
+            .collect()
+    }
+
+    fn render(&self, members: &[Member]) -> Result<Vec<u8>, String> {
+        render_manifest(&members.iter().map(|m| Ok((m.key.clone(), book_record(m)?))).collect::<Result<_, String>>()?)
+    }
+}
+
+/// A member's book record.
+fn book_record(member: &Member) -> Result<BookRecord, String> {
+    serde_json::from_value(member.data.clone()).map_err(|e| e.to_string())
+}
+
+/// Members by key, as book records.
+fn book_records(members: impl IntoIterator<Item = (String, Member)>) -> Result<HashMap<String, BookRecord>, SyncError> {
+    members.into_iter().map(|(key, member)| Ok((key, book_record(&member).map_err(SyncError::data)?))).collect()
 }
 
 
@@ -101,35 +212,20 @@ fn settle<T>(store: &dyn CloudStore, result: Result<T, SyncError>) -> Result<T, 
     }
 }
 
-/// One positions file's records.
-fn parse_positions(store: &dyn CloudStore, body: &[u8]) -> Result<HashMap<String, RemoteRecord>, SyncError> {
-    let file: SyncFile = serde_json::from_slice(body).map_err(|e| SyncError::data(format!("{} file is not ours: {e}", store.label())))?;
-    Ok(file.positions)
-}
-
 /// Every device's positions, merged newest per book: `None` when no device
 /// ever wrote one. A device's file also holds positions it took from others,
 /// still under their writer, so a tie is the same record. Another device's
 /// broken file is passed over, so it never stops the rest.
-fn all_positions(store: &dyn CloudStore, access: &str) -> Result<Option<HashMap<String, RemoteRecord>>, SyncError> {
-    let mut merged: Option<HashMap<String, RemoteRecord>> = None;
-    for name in files_of(store, access, POSITIONS_PREFIX, Some(LEGACY_POSITIONS))? {
-        let Some(body) = store.get(access, &name)? else { continue };
-        let Ok(records) = parse_positions(store, &body) else { continue };
-        let all = merged.get_or_insert_with(HashMap::new);
-        for (fingerprint, record) in records {
-            if all.get(&fingerprint).is_none_or(|have| record.time > have.time) {
-                all.insert(fingerprint, record);
-            }
-        }
-    }
-    Ok(merged)
+fn all_positions(store: &dyn CloudStore) -> Result<Option<HashMap<String, RemoteRecord>>, SyncError> {
+    let Some(merged) = synckit::registers(&Bound::of(store)?, &positions_layout(), &PositionsFile)? else { return Ok(None) };
+    let records = merged.into_iter().map(|(key, register)| Ok((key, remote_record(&register).map_err(SyncError::data)?)));
+    Ok(Some(records.collect::<Result<_, SyncError>>()?))
 }
 
 /// The cloud's positions from every device, if any device ever synced; a
 /// dead cloud reports nothing (its failure goes to the settings).
 pub fn remote_positions(store: &dyn CloudStore) -> Option<HashMap<String, RemoteRecord>> {
-    settle(store, store.access_token().and_then(|access| all_positions(store, &access))).ok().flatten()
+    settle(store, all_positions(store)).ok().flatten()
 }
 
 /// The open book's position in the cloud, in KOSync's shape (time in
@@ -158,44 +254,33 @@ pub fn push(
     device_id: &str,
 ) -> Result<(), SyncError> {
     let pushed = (|| {
-        let access = store.access_token()?;
+        let bound = Bound::of(store)?;
         let mut local = local.clone();
         local.insert(fingerprint.into(), Position { cfi: cfi.into(), fraction, time: crate::clock::now_ms(), by: None });
-        let mine = own_records(&local, device, device_id);
-        let body = serde_json::to_vec(&SyncFile { version: POSITIONS_VERSION, positions: mine }).map_err(|e| SyncError::data(e.to_string()))?;
-        store.put(&access, &device_file(POSITIONS_PREFIX, device_id), &body)
+        let mine = own_records(&local, device, device_id)
+            .into_iter()
+            .map(|(key, record)| {
+                let (time, device) = (record.time, record.device_id.clone());
+                Ok(Register { key, value: serde_json::to_value(record).map_err(|e| SyncError::data(e.to_string()))?, time, device })
+            })
+            .collect::<Result<Vec<_>, SyncError>>()?;
+        Ok(synckit::write_own(&bound, &positions_layout(), device_id, &PositionsFile, &mine)?)
     })();
     settle(store, pushed)
-}
-
-/// One manifest file's books.
-fn manifest_books(body: &[u8]) -> Result<HashMap<String, BookRecord>, SyncError> {
-    parse_manifest(body).map_err(SyncError::data)
 }
 
 /// What every device recorded about each book, the latest event winning: an
 /// upload, or a removal from the clouds (`removed`). `None` when no device
 /// ever uploaded a book. Another device's broken manifest is passed over.
-fn all_books(store: &dyn CloudStore, access: &str) -> Result<Option<HashMap<String, BookRecord>>, SyncError> {
-    let mut union: Option<HashMap<String, BookRecord>> = None;
-    for name in files_of(store, access, BOOKS_PREFIX, Some(LEGACY_BOOKS))? {
-        let Some(body) = store.get(access, &name)? else { continue };
-        let Ok(books) = manifest_books(&body) else { continue };
-        let all = union.get_or_insert_with(HashMap::new);
-        for (fingerprint, record) in books {
-            if all.get(&fingerprint).is_none_or(|have| record.event_time() > have.event_time()) {
-                all.insert(fingerprint, record);
-            }
-        }
-    }
-    Ok(union)
+fn all_books(bound: &Bound) -> Result<Option<HashMap<String, BookRecord>>, SyncError> {
+    synckit::members(bound, &books_layout(), &BooksFile)?.map(book_records).transpose()
 }
 
 /// Every book the cloud knows, removed ones included (`removed` set): `None`
 /// when no book was ever uploaded, an error when the cloud could not be read
 /// (never mistaken for an empty one).
 pub fn book_events(store: &dyn CloudStore) -> Result<Option<HashMap<String, BookRecord>>, SyncError> {
-    all_books(store, &store.access_token()?)
+    all_books(&Bound::of(store)?)
 }
 
 /// The books the cloud holds now (removed ones left out); `None` and errors
@@ -215,7 +300,7 @@ pub fn book_manifest(store: &dyn CloudStore) -> Option<HashMap<String, BookRecor
 
 /// The name of a device's list of catalogs in a cloud.
 pub fn catalogs_file(device_id: &str) -> String {
-    device_file(CATALOGS_PREFIX, device_id)
+    catalogs_layout().own(device_id)
 }
 
 /// Every device's list of catalogs in the cloud, by file name; `None` when
@@ -223,7 +308,7 @@ pub fn catalogs_file(device_id: &str) -> String {
 pub fn catalog_files(store: &dyn CloudStore) -> Option<HashMap<String, Vec<u8>>> {
     let read = store.access_token().and_then(|access| {
         let mut files = HashMap::new();
-        for name in files_of(store, &access, CATALOGS_PREFIX, None)? {
+        for name in catalogs_layout().files(&store.list(&access, "")?) {
             if let Some(body) = store.get(&access, &name)? {
                 files.insert(name, body);
             }
@@ -253,12 +338,10 @@ pub fn space(store: &dyn CloudStore) -> Option<(u64, u64)> {
 /// (so every device learns of it, and the book isn't uploaded again), then
 /// the file is deleted.
 pub fn remove_book(store: &dyn CloudStore, device_id: &str, fingerprint: &str, record: &BookRecord) -> Result<(), SyncError> {
-    let own = device_file(BOOKS_PREFIX, device_id);
-    let removed = store.access_token().and_then(|access| {
-        let mut mine = store.get(&access, &own)?.and_then(|body| manifest_books(&body).ok()).unwrap_or_default();
-        mine.insert(fingerprint.into(), BookRecord { removed: Some(crate::clock::now_ms()), ..record.clone() });
-        store.put(&access, &own, &render_manifest(&mine).map_err(SyncError::data)?)?;
-        store.delete(&access, &remote_book_name(fingerprint, &record.name))
+    let removed = Bound::of(store).and_then(|bound| {
+        let gone = BookRecord { removed: Some(crate::clock::now_ms()), ..record.clone() };
+        synckit::record_member(&bound, &books_layout(), device_id, &BooksFile, member(fingerprint, &gone)?)?;
+        store.delete(&bound.access, &remote_book_name(fingerprint, &record.name))
     });
     settle(store, removed)
 }
@@ -266,21 +349,33 @@ pub fn remove_book(store: &dyn CloudStore, device_id: &str, fingerprint: &str, r
 /// Uploads a book file the cloud lacks and records it in this device's
 /// manifest; true when the cloud gained the book.
 pub fn push_book(store: &dyn CloudStore, device_id: &str, fingerprint: &str, record: &BookRecord, bytes: &[u8]) -> Result<bool, SyncError> {
-    let own = device_file(BOOKS_PREFIX, device_id);
-    let pushed = store.access_token().and_then(|access| {
+    let layout = books_layout();
+    let pushed = Bound::of(store).and_then(|bound| {
         push_book_missing(
             fingerprint,
             record,
             bytes,
-            || all_books(store, &access),
-            |name, bytes| store.put(&access, name, bytes),
+            || all_books(&bound),
+            |name, bytes| store.put(&bound.access, name, bytes),
             // A broken own manifest starts over: the books it named are
             // uploaded again under the same names. A failed read stops.
-            || Ok(store.get(&access, &own)?.and_then(|body| manifest_books(&body).ok())),
-            |books| store.put(&access, &own, &render_manifest(books).map_err(SyncError::data)?),
+            || {
+                let mine = synckit::own_members(&bound, &layout, device_id, &BooksFile)?;
+                Ok(Some(book_records(mine.into_iter().map(|m| (m.key.clone(), m)))?))
+            },
+            |books| {
+                let members = books.iter().map(|(key, record)| member(key, record)).collect::<Result<Vec<_>, _>>()?;
+                Ok(synckit::write_own(&bound, &layout, device_id, &BooksFile, &members)?)
+            },
         )
     });
     settle(store, pushed)
+}
+
+/// A book record as a member of the set of books.
+fn member(fingerprint: &str, record: &BookRecord) -> Result<Member, SyncError> {
+    let data = serde_json::to_value(record).map_err(|e| SyncError::data(e.to_string()))?;
+    Ok(Member { key: fingerprint.into(), added: record.added, removed: record.removed, device: String::new(), data })
 }
 
 /// One book's synced position as a cloud file keeps it: the local shape
@@ -570,6 +665,30 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(future.positions["fp"].cfi, "a");
+    }
+
+    #[test]
+    fn the_files_keep_the_shapes_released_versions_read() {
+        let cloud = mem::MemCloud::new(false);
+        let mut local = HashMap::new();
+        local.insert("old".into(), position("a", 100));
+        push(&cloud, &local, "fp", "b", 0.5, "PC", "pc").unwrap();
+        let file: SyncFile = serde_json::from_slice(&cloud.get("", "positions-pc.json").unwrap().unwrap()).unwrap();
+        assert_eq!((file.version, file.positions.len(), file.positions["fp"].device_id.as_str()), (1, 2, "pc"));
+        // A released version's file of another device, and the legacy shared one, merge in.
+        let theirs = SyncFile { version: 1, positions: [("old".to_string(), record("c", 200))].into() };
+        cloud.put("", "positions-phone.json", &serde_json::to_vec(&theirs).unwrap()).unwrap();
+        let legacy = SyncFile { version: 1, positions: [("legacy".to_string(), record("d", 50))].into() };
+        cloud.put("", "sync-state.json", &serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let merged = remote_positions(&cloud).unwrap();
+        assert_eq!((merged["old"].cfi.as_str(), merged["fp"].cfi.as_str(), merged["legacy"].cfi.as_str()), ("c", "b", "d"));
+
+        push_book(&cloud, "pc", "fp", &book_record("Book.epub"), b"bytes").unwrap();
+        remove_book(&cloud, "pc", "fp", &book_record("Book.epub")).unwrap();
+        let mine = parse_manifest(&cloud.get("", "books-pc.json").unwrap().unwrap()).unwrap();
+        assert!(mine["fp"].removed.is_some(), "the removal is in this device's manifest");
+        assert!(book_events(&cloud).unwrap().unwrap()["fp"].removed.is_some());
+        assert_eq!(manifest(&cloud).unwrap(), Some(HashMap::new()));
     }
 
     /// A cloud whose every file call fails with `kind`.
