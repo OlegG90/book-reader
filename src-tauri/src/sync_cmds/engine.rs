@@ -10,8 +10,7 @@ use super::{book_stores, book_transfer_allowed, cloud_books, enabled, latest_of,
 use crate::catalog_cmds::catalogs_changed;
 use crate::catalog_sync;
 use crate::clock::now_ms;
-use crate::library_cmds::{library_root, LibraryBooks};
-use crate::platform::{Active, Platform};
+use crate::library_cmds::{delete_library_file, library_root, LibraryBooks};
 use crate::cloud::BookRecord;
 use crate::library::Entry;
 use crate::store::{Job, Pending, Store};
@@ -245,7 +244,7 @@ pub(super) fn reconcile(store: &Store, books: &LibraryBooks, transports: &[&dyn 
     });
     let mut moved = 0;
     for entry in moved_out {
-        if Active::delete_book(&entry.absolute(&root)).is_ok() {
+        if delete_library_file(&root, &entry.absolute(&root)).is_ok() {
             books.forget(&entry.path);
             moved += 1;
         }

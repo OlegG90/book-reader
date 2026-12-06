@@ -237,6 +237,17 @@ mod tests {
     }
 
     #[test]
+    fn cleaning_keeps_folders_that_still_hold_something() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("Author/Series")).unwrap();
+        fs::write(root.join("Author/cover.jpg"), "x").unwrap();
+        remove_empty_dirs(root, root.join("Author/Series"));
+        assert!(!root.join("Author/Series").exists());
+        assert!(root.join("Author/cover.jpg").is_file());
+    }
+
+    #[test]
     fn an_existing_target_is_never_overwritten() {
         let dir = tempfile::tempdir().unwrap();
         let (a, b) = (dir.path().join("a.epub"), dir.path().join("b.epub"));
