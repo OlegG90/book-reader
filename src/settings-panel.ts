@@ -55,15 +55,20 @@ export interface ModuleInfo {
 /** The clouds sync can run through; every connected one is used at once.
 The last two are SyncKit's stores, shown only when the backend reports them. */
 export const CLOUD_PROVIDERS = [
-  { id: 'dropbox', label: 'Dropbox' },
-  { id: 'onedrive', label: 'OneDrive' },
-  { id: 'google', label: 'Google Drive' },
-  { id: 'webdav', label: 'WebDAV' },
-  { id: 'folder', label: 'Sync folder' },
+  { id: 'dropbox', label: 'Dropbox', setup: 'login' },
+  { id: 'onedrive', label: 'OneDrive', setup: 'login' },
+  { id: 'google', label: 'Google Drive', setup: 'login' },
+  { id: 'webdav', label: 'WebDAV', setup: 'form' },
+  { id: 'folder', label: 'Sync folder', setup: 'folder' },
 ] as const
 
-/** The stores set up with an address or a folder instead of a login in the browser. */
-const KIT_STORES: readonly string[] = ['webdav', 'folder']
+/** What a store's row says while it is not connected, by how it is set up:
+a login in the browser, an address in a form, or a folder picked. */
+const SETUP_TEXT = {
+  login: { idle: 'Not connected', connect: 'Connect', waiting: 'Waiting for the browser…' },
+  form: { idle: 'Not set up: a server such as a NAS at home.', connect: 'Set up…', waiting: '' },
+  folder: { idle: 'Not set up: a folder, such as a share on a NAS.', connect: 'Choose…', waiting: 'Choosing a folder…' },
+}
 
 /** A WebDAV server's setup, as the form collects it. */
 export interface WebDavSetup {
@@ -353,11 +358,12 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     for (const { provider, hint, button, row } of cloudRows) {
       const state = cloudStates.find(c => c.id === provider.id)
       const off = modulesOff.includes(cloudModuleId(provider.id))
-      const kit = KIT_STORES.includes(provider.id)
-      // SyncKit's stores exist only in builds that report them.
-      row.hidden = (off && !state?.connected) || (kit && !state)
+      const text = SETUP_TEXT[provider.setup]
+      // The stores set up without a login come from SyncKit, and exist only
+      // in builds that report them.
+      row.hidden = (off && !state?.connected) || (provider.setup !== 'login' && !state)
       hint.title = state?.lastError ?? ''
-      if (provider.id === 'webdav') webdavForm.form.hidden = row.hidden || !!state?.connected || !webdavForm.open
+      if (provider.setup === 'form') webdavForm.form.hidden = row.hidden || !!state?.connected || !webdavForm.open
       if (state?.connected) {
         const space = state.space ? ` ${spaceText(state.space)}.` : ''
         const where = state.detail ? `${state.detail}. ` : ''
@@ -366,19 +372,19 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
         button.disabled = false
         button.onclick = () => actions.disconnectCloud(provider.id)
       } else if (waiting.has(provider.id)) {
-        hint.textContent = provider.id === 'folder' ? 'Choosing a folder…' : 'Waiting for the browser…'
+        hint.textContent = text.waiting
         button.textContent = 'Connect'
         button.disabled = true
-      } else if (provider.id === 'webdav') {
-        hint.textContent = off ? `Turn on ${provider.label} in Modules to set it up.` : 'Not set up: a server such as a NAS at home.'
-        button.textContent = 'Set up…'
+      } else if (provider.setup === 'form') {
+        hint.textContent = off ? `Turn on ${provider.label} in Modules to set it up.` : text.idle
+        button.textContent = text.connect
         button.disabled = off || webdavForm.open
         button.onclick = () => {
           webdavForm.show()
         }
       } else {
-        hint.textContent = off ? `Turn on ${provider.label} in Modules to connect.` : provider.id === 'folder' ? 'Not set up: a folder, such as a share on a NAS.' : 'Not connected'
-        button.textContent = provider.id === 'folder' ? 'Choose…' : 'Connect'
+        hint.textContent = off ? `Turn on ${provider.label} in Modules to connect.` : text.idle
+        button.textContent = text.connect
         button.disabled = off
         button.onclick = () => {
           waiting.add(provider.id)
@@ -484,7 +490,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     system: [
       group('Library', libraryRow, offerRow, trayRow),
       group('History', continueRow, clearRow),
-      group('Sync', ...cloudRows.flatMap(c => (c.provider.id === 'webdav' ? [c.row, webdavForm.form] : [c.row])), booksWifiRow),
+      group('Sync', ...cloudRows.flatMap(c => (c.provider.setup === 'form' ? [c.row, webdavForm.form] : [c.row])), booksWifiRow),
       fileTypesRow,
       interfaceRow,
     ],

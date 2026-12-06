@@ -75,7 +75,7 @@ impl KitCloud {
 
     /// Clears the failure the settings showed for the store.
     fn forget_failure(&self) {
-        let _ = self.errors.track::<(), SyncError>(Ok(()));
+        self.errors.clear();
     }
 }
 
@@ -91,8 +91,11 @@ pub static ONEDRIVE: KitCloud = KitCloud::cloud("onedrive", "OneDrive", id::ONED
 pub static GOOGLE: KitCloud = KitCloud::cloud("google", "Google Drive", id::GOOGLE_DRIVE, "google", google);
 
 /// Every store, in merge order: the clouds, then the stores the settings set up.
+static ALL: [&KitCloud; 5] = [&DROPBOX, &ONEDRIVE, &GOOGLE, &WEBDAV, &FOLDER];
+
+/// Every store, in merge order.
 pub fn stores() -> Vec<&'static dyn CloudStore> {
-    vec![&DROPBOX, &ONEDRIVE, &GOOGLE, &WEBDAV, &FOLDER]
+    ALL.iter().map(|&kit| kit as &dyn CloudStore).collect()
 }
 
 /// Where the WebDAV password is kept, like catalog passwords.
@@ -236,16 +239,16 @@ impl CloudStore for KitCloud {
         }
     }
 
-    /// No token here: SyncKit keeps the store's login.
-    fn access_token(&self) -> Result<String, SyncError> {
+    /// SyncKit keeps the store's login; this only says whether there is one.
+    fn ready(&self) -> Result<(), SyncError> {
         match self.connected() {
-            true => Ok(String::new()),
+            true => Ok(()),
             false => Err(SyncError::new(Kind::NotConnected, format!("{} is not connected.", self.label))),
         }
     }
 
     /// A file's bytes, or nothing when the store lacks it.
-    fn get(&self, _access: &str, name: &str) -> Result<Option<Vec<u8>>, SyncError> {
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, SyncError> {
         self.with(|store| match store.get(name) {
             Ok((bytes, _)) => Ok(Some(bytes)),
             Err(e) if e.kind == synckit::Kind::NotFound => Ok(None),
@@ -254,18 +257,18 @@ impl CloudStore for KitCloud {
     }
 
     /// Writes a file whole.
-    fn put(&self, _access: &str, name: &str, bytes: &[u8]) -> Result<(), SyncError> {
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), SyncError> {
         self.with(|store| store.put(name, bytes, Precondition::None).map(|_| ()))
     }
 
     /// The names of its files that start with `prefix`.
-    fn list(&self, _access: &str, prefix: &str) -> Result<Vec<String>, SyncError> {
+    fn list(&self, prefix: &str) -> Result<Vec<String>, SyncError> {
         let entries = self.with(|store| store.list(""))?;
         Ok(entries.into_iter().map(|e| e.name).filter(|n| n.starts_with(prefix)).collect())
     }
 
     /// Deletes a file; one already gone is fine.
-    fn delete(&self, _access: &str, name: &str) -> Result<(), SyncError> {
+    fn delete(&self, name: &str) -> Result<(), SyncError> {
         self.with(|store| match store.delete(name, Precondition::None) {
             Err(e) if e.kind != synckit::Kind::NotFound => Err(e),
             _ => Ok(()),
@@ -273,7 +276,7 @@ impl CloudStore for KitCloud {
     }
 
     /// Used and total space, when the store tells.
-    fn space(&self, _access: &str) -> Result<Option<(u64, u64)>, SyncError> {
+    fn space(&self) -> Result<Option<(u64, u64)>, SyncError> {
         Ok(self.with(|store| store.quota())?.map(|q| (q.used, q.total)))
     }
 
@@ -336,23 +339,22 @@ pub fn connect_folder(store: &Store, path: &Path) -> Result<(), String> {
 
 /// The store SyncKit gives under this id, if it is one.
 fn by_id(id: &str) -> Option<&'static KitCloud> {
-    [&DROPBOX, &ONEDRIVE, &GOOGLE, &WEBDAV, &FOLDER].into_iter().find(|kit| kit.id == id)
+    ALL.into_iter().find(|kit| kit.id == id)
 }
 
-/// The cloud with this id, ready to sign in.
-fn signing_in(id: &str) -> Result<&'static KitCloud, String> {
-    let cloud = by_id(id).filter(|kit| kit.login().is_some()).ok_or_else(|| format!("{id} has no login."))?;
+/// The cloud with this id and its login, ready to sign in.
+fn signing_in(id: &str) -> Result<(&'static KitCloud, &'static Login), String> {
+    let (cloud, login) = by_id(id).and_then(|kit| Some((kit, kit.login()?))).ok_or_else(|| format!("{id} has no login."))?;
     match google_setup_help() {
         Some(help) if cloud.id == GOOGLE.id => Err(help.into()),
-        _ => Ok(cloud),
+        _ => Ok((cloud, login)),
     }
 }
 
 /// Signs in to a cloud: opens its page in the browser, waits for the answer
 /// on the loopback address and keeps the login.
 pub fn sign_in(id: &str) -> Result<(), String> {
-    let cloud = signing_in(id)?;
-    let login = cloud.login().expect("a cloud has a login");
+    let (cloud, login) = signing_in(id)?;
     let pending = login.begin()?;
     AppPlatform.open_browser(&pending.url)?;
     login.finish(pending)?;
@@ -363,7 +365,7 @@ pub fn sign_in(id: &str) -> Result<(), String> {
 /// Starts a sign-in whose answer comes back on the app's scheme (Google on
 /// the phone); returns the address opened in the browser.
 pub fn begin_sign_in(id: &str) -> Result<String, String> {
-    let pending = signing_in(id)?.login().expect("a cloud has a login").begin()?;
+    let pending = signing_in(id)?.1.begin()?;
     AppPlatform.open_browser(&pending.url)?;
     Ok(pending.url.clone())
 }
@@ -371,8 +373,8 @@ pub fn begin_sign_in(id: &str) -> Result<String, String> {
 /// Finishes a sign-in on the app's scheme with the address the browser came
 /// back to.
 pub fn finish_sign_in(id: &str, answer: &str) -> Result<(), String> {
-    let cloud = signing_in(id)?;
-    cloud.login().expect("a cloud has a login").finish_answer(answer)?;
+    let (cloud, login) = signing_in(id)?;
+    login.finish_answer(answer)?;
     cloud.forget_failure();
     Ok(())
 }
@@ -385,9 +387,9 @@ pub fn disconnect(store: &Store, id: &str) -> Result<(), String> {
         Some(login) => login.disconnect(),
         None => {
             store
-                .update(|s| match kit.id {
-                    "webdav" => s.sync_stores.webdav = None,
-                    _ => s.sync_stores.folder = None,
+                .update(|s| match std::ptr::eq(kit, &WEBDAV) {
+                    true => s.sync_stores.webdav = None,
+                    false => s.sync_stores.folder = None,
                 })
                 .map_err(|e| e.to_string())?;
             if !kit.token_id.is_empty() {
@@ -417,14 +419,14 @@ mod tests {
     fn a_folder_syncs_like_a_cloud() {
         let dir = tempfile::tempdir().unwrap();
         let cloud = KitCloud::set_up("folder", "The sync folder", id::FOLDER, "");
-        assert_eq!(cloud.access_token().unwrap_err().kind, Kind::NotConnected);
+        assert_eq!(cloud.ready().unwrap_err().kind, Kind::NotConnected);
         cloud.set(Some(folder(dir.path()).unwrap()));
         assert!(cloud.connected());
-        crate::cloud::push(&cloud, &Default::default(), "fp", "epubcfi(/6/2)", 0.5, "PC", "pc").unwrap();
-        assert_eq!(cloud.list("", "positions-").unwrap(), ["positions-pc.json"]);
+        crate::cloud::push(&cloud, Default::default(), "fp", "epubcfi(/6/2)", 0.5, "PC", "pc").unwrap();
+        assert_eq!(cloud.list("positions-").unwrap(), ["positions-pc.json"]);
         assert_eq!(crate::cloud::pull(&cloud, "fp").unwrap().progress, "epubcfi(/6/2)");
-        assert_eq!(cloud.get("", "missing.json").unwrap(), None);
-        cloud.delete("", "missing.json").unwrap();
+        assert_eq!(cloud.get("missing.json").unwrap(), None);
+        cloud.delete("missing.json").unwrap();
     }
 
     #[test]

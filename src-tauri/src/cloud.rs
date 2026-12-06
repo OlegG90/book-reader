@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use synckit::{Format, Layout, Member, Precondition, Register, Revision, StoreError};
 
 /// One cloud as the sync code sees it: named files in the app's own folder,
-/// read and written with an access token. Each cloud only knows its HTTP;
+/// reached through its login. Each cloud only knows its HTTP;
 /// what lives in the files is the same everywhere (see the functions below).
 pub trait CloudStore: Sync {
     /// The transport id ("dropbox", "google") that the frontend's pending set names.
@@ -28,18 +28,17 @@ pub trait CloudStore: Sync {
     /// The cloud's name in messages ("Dropbox", "Google Drive").
     fn label(&self) -> &'static str;
     /// A file's bytes by name; `None` when the cloud has no such file.
-    fn get(&self, access: &str, name: &str) -> Result<Option<Vec<u8>>, SyncError>;
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, SyncError>;
     /// Writes a file by name, creating it or replacing what is there.
-    fn put(&self, access: &str, name: &str, bytes: &[u8]) -> Result<(), SyncError>;
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), SyncError>;
     /// The names of the files whose name starts with `prefix` ("" lists
     /// every file); an app folder not made yet lists nothing.
-    fn list(&self, access: &str, prefix: &str) -> Result<Vec<String>, SyncError>;
+    fn list(&self, prefix: &str) -> Result<Vec<String>, SyncError>;
     /// Deletes a file by name; a file that isn't there is no failure.
-    fn delete(&self, access: &str, name: &str) -> Result<(), SyncError>;
+    fn delete(&self, name: &str) -> Result<(), SyncError>;
     /// How much of the account is used and how much there is (bytes);
     /// `None` when the cloud doesn't say (no limit).
-    fn space(&self, access: &str) -> Result<Option<(u64, u64)>, SyncError> {
-        let _ = access;
+    fn space(&self) -> Result<Option<(u64, u64)>, SyncError> {
         Ok(None)
     }
     /// The cloud's last failure, for the settings.
@@ -50,8 +49,8 @@ pub trait CloudStore: Sync {
         Active::has_password(self.token_id())
     }
 
-    /// What the file calls take: `NotConnected` when no login is kept.
-    fn access_token(&self) -> Result<String, SyncError>;
+    /// Whether file calls can go: `NotConnected` when no login is kept.
+    fn ready(&self) -> Result<(), SyncError>;
 
 }
 
@@ -85,18 +84,18 @@ const POSITIONS_VERSION: u32 = 1;
 /// The book manifest's envelope version.
 const BOOKS_VERSION: u32 = 1;
 
-/// A cloud with its access token, as SyncKit's classes reach a store: a flat
+/// A cloud that is ready, as SyncKit's classes reach a store: a flat
 /// folder that writes without conditions (only a device's own file is
 /// written, so none are needed).
 struct Bound<'a> {
     cloud: &'a dyn CloudStore,
-    access: String,
 }
 
 impl<'a> Bound<'a> {
     /// The cloud, signed in; fails when it has no login.
     fn of(cloud: &'a dyn CloudStore) -> Result<Self, SyncError> {
-        Ok(Bound { cloud, access: cloud.access_token()? })
+        cloud.ready()?;
+        Ok(Bound { cloud })
     }
 }
 
@@ -119,26 +118,26 @@ impl synckit::Store for Bound<'_> {
 
     /// The files whose names start with `dir`; no revisions or sizes come back.
     fn list(&self, dir: &str) -> Result<Vec<synckit::Entry>, StoreError> {
-        let names = self.cloud.list(&self.access, dir)?;
+        let names = self.cloud.list(dir)?;
         Ok(names.into_iter().map(|name| synckit::Entry { name, revision: None, size: 0 }).collect())
     }
 
     /// A file's bytes, with a revision taken from its content.
     fn get(&self, path: &str) -> Result<(Vec<u8>, Revision), StoreError> {
-        let bytes = self.cloud.get(&self.access, path)?.ok_or_else(|| StoreError::new(synckit::Kind::NotFound, format!("{path} is not in {}", self.cloud.label())))?;
+        let bytes = self.cloud.get(path)?.ok_or_else(|| StoreError::new(synckit::Kind::NotFound, format!("{path} is not in {}", self.cloud.label())))?;
         let revision = Revision::of_content(&bytes);
         Ok((bytes, revision))
     }
 
     /// Writes a file whole; the cloud can't check a precondition.
     fn put(&self, path: &str, data: &[u8], _when: Precondition) -> Result<Revision, StoreError> {
-        self.cloud.put(&self.access, path, data)?;
+        self.cloud.put(path, data)?;
         Ok(Revision::of_content(data))
     }
 
     /// Deletes a file; the cloud can't check a precondition.
     fn delete(&self, path: &str, _when: Precondition) -> Result<(), StoreError> {
-        Ok(self.cloud.delete(&self.access, path)?)
+        Ok(self.cloud.delete(path)?)
     }
 
     /// Space is asked of the cloud elsewhere, so none is reported here.
@@ -259,7 +258,7 @@ pub fn pull(store: &dyn CloudStore, fingerprint: &str) -> Option<kosync::Progres
 /// nothing needs reading first.
 pub fn push(
     store: &dyn CloudStore,
-    local: &HashMap<String, Position>,
+    mut local: HashMap<String, Position>,
     fingerprint: &str,
     cfi: &str,
     fraction: f64,
@@ -268,7 +267,6 @@ pub fn push(
 ) -> Result<(), SyncError> {
     let pushed = (|| {
         let bound = Bound::of(store)?;
-        let mut local = local.clone();
         local.insert(fingerprint.into(), Position { cfi: cfi.into(), fraction, time: crate::clock::now_ms(), by: None });
         let mine = own_records(&local, device, device_id)
             .into_iter()
@@ -319,10 +317,10 @@ pub fn catalogs_file(device_id: &str) -> String {
 /// Every device's list of catalogs in the cloud, by file name; `None` when
 /// the cloud couldn't be read whole (its failure goes to the settings).
 pub fn catalog_files(store: &dyn CloudStore) -> Option<HashMap<String, Vec<u8>>> {
-    let read = store.access_token().and_then(|access| {
+    let read = store.ready().and_then(|()| {
         let mut files = HashMap::new();
-        for name in catalogs_layout().files(&store.list(&access, "")?) {
-            if let Some(body) = store.get(&access, &name)? {
+        for name in catalogs_layout().files(&store.list("")?) {
+            if let Some(body) = store.get(&name)? {
                 files.insert(name, body);
             }
         }
@@ -333,18 +331,18 @@ pub fn catalog_files(store: &dyn CloudStore) -> Option<HashMap<String, Vec<u8>>>
 
 /// Writes this device's list of catalogs, under the name `catalogs_file` gives.
 pub fn put_catalogs(store: &dyn CloudStore, name: &str, body: &[u8]) -> Result<(), SyncError> {
-    settle(store, store.access_token().and_then(|access| store.put(&access, name, body)))
+    settle(store, store.ready().and_then(|()| store.put(name, body)))
 }
 
 /// A book file by its cloud name; `None` when the cloud never saw it.
 pub fn download_book(store: &dyn CloudStore, remote_name: &str) -> Result<Option<Vec<u8>>, SyncError> {
-    settle(store, store.access_token().and_then(|access| store.get(&access, remote_name)))
+    settle(store, store.ready().and_then(|()| store.get(remote_name)))
 }
 
 /// The cloud's used and total space, if it says. A failure here isn't a
 /// sync failure, so the settings' last error stays as sync left it.
 pub fn space(store: &dyn CloudStore) -> Option<(u64, u64)> {
-    store.access_token().and_then(|access| store.space(&access)).ok().flatten()
+    store.ready().and_then(|()| store.space()).ok().flatten()
 }
 
 /// Removes a book from the cloud: this device's manifest records the removal
@@ -354,7 +352,7 @@ pub fn remove_book(store: &dyn CloudStore, device_id: &str, fingerprint: &str, r
     let removed = Bound::of(store).and_then(|bound| {
         let gone = BookRecord { removed: Some(crate::clock::now_ms()), ..record.clone() };
         synckit::record_member(&bound, &books_layout(), device_id, &BooksFile, member(fingerprint, &gone)?)?;
-        store.delete(&bound.access, &remote_book_name(fingerprint, &record.name))
+        store.delete(&remote_book_name(fingerprint, &record.name))
     });
     settle(store, removed)
 }
@@ -369,7 +367,7 @@ pub fn push_book(store: &dyn CloudStore, device_id: &str, fingerprint: &str, rec
             record,
             bytes,
             || all_books(&bound),
-            |name, bytes| store.put(&bound.access, name, bytes),
+            |name, bytes| store.put(name, bytes),
             // A broken own manifest starts over: the books it named are
             // uploaded again under the same names. A failed read stops.
             || {
@@ -542,6 +540,12 @@ impl ErrorSlot {
         result
     }
 
+    /// Forgets the last failure.
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    pub fn clear(&self) {
+        *self.0.lock().unwrap() = None;
+    }
+
     /// The last sync failure, if any.
     pub fn last(&self) -> Option<String> {
         self.0.lock().unwrap().clone()
@@ -596,21 +600,21 @@ pub mod mem {
         fn connected(&self) -> bool {
             true
         }
-        fn access_token(&self) -> Result<String, SyncError> {
-            if self.down { Err(SyncError::offline("Mem is down".into())) } else { Ok("token".into()) }
+        fn ready(&self) -> Result<(), SyncError> {
+            if self.down { Err(SyncError::offline("Mem is down".into())) } else { Ok(()) }
         }
-        fn get(&self, _access: &str, name: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        fn get(&self, name: &str) -> Result<Option<Vec<u8>>, SyncError> {
             Ok(self.files.lock().unwrap().get(name).cloned())
         }
-        fn put(&self, _access: &str, name: &str, bytes: &[u8]) -> Result<(), SyncError> {
+        fn put(&self, name: &str, bytes: &[u8]) -> Result<(), SyncError> {
             self.puts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.files.lock().unwrap().insert(name.into(), bytes.to_vec());
             Ok(())
         }
-        fn list(&self, _access: &str, prefix: &str) -> Result<Vec<String>, SyncError> {
+        fn list(&self, prefix: &str) -> Result<Vec<String>, SyncError> {
             Ok(self.names().into_iter().filter(|n| n.starts_with(prefix)).collect())
         }
-        fn delete(&self, _access: &str, name: &str) -> Result<(), SyncError> {
+        fn delete(&self, name: &str) -> Result<(), SyncError> {
             self.files.lock().unwrap().remove(name);
             Ok(())
         }
@@ -685,20 +689,20 @@ mod tests {
         let cloud = mem::MemCloud::new(false);
         let mut local = HashMap::new();
         local.insert("old".into(), position("a", 100));
-        push(&cloud, &local, "fp", "b", 0.5, "PC", "pc").unwrap();
-        let file: SyncFile = serde_json::from_slice(&cloud.get("", "positions-pc.json").unwrap().unwrap()).unwrap();
+        push(&cloud, local, "fp", "b", 0.5, "PC", "pc").unwrap();
+        let file: SyncFile = serde_json::from_slice(&cloud.get("positions-pc.json").unwrap().unwrap()).unwrap();
         assert_eq!((file.version, file.positions.len(), file.positions["fp"].device_id.as_str()), (1, 2, "pc"));
         // A released version's file of another device, and the legacy shared one, merge in.
         let theirs = SyncFile { version: 1, positions: [("old".to_string(), record("c", 200))].into() };
-        cloud.put("", "positions-phone.json", &serde_json::to_vec(&theirs).unwrap()).unwrap();
+        cloud.put("positions-phone.json", &serde_json::to_vec(&theirs).unwrap()).unwrap();
         let legacy = SyncFile { version: 1, positions: [("legacy".to_string(), record("d", 50))].into() };
-        cloud.put("", "sync-state.json", &serde_json::to_vec(&legacy).unwrap()).unwrap();
+        cloud.put("sync-state.json", &serde_json::to_vec(&legacy).unwrap()).unwrap();
         let merged = remote_positions(&cloud).unwrap();
         assert_eq!((merged["old"].cfi.as_str(), merged["fp"].cfi.as_str(), merged["legacy"].cfi.as_str()), ("c", "b", "d"));
 
         push_book(&cloud, "pc", "fp", &book_record("Book.epub"), b"bytes").unwrap();
         remove_book(&cloud, "pc", "fp", &book_record("Book.epub")).unwrap();
-        let mine = parse_manifest(&cloud.get("", "books-pc.json").unwrap().unwrap()).unwrap();
+        let mine = parse_manifest(&cloud.get("books-pc.json").unwrap().unwrap()).unwrap();
         assert!(mine["fp"].removed.is_some(), "the removal is in this device's manifest");
         assert!(book_events(&cloud).unwrap().unwrap()["fp"].removed.is_some());
         assert_eq!(manifest(&cloud).unwrap(), Some(HashMap::new()));
@@ -723,22 +727,22 @@ mod tests {
         fn label(&self) -> &'static str {
             "Failing"
         }
-        fn access_token(&self) -> Result<String, SyncError> {
+        fn ready(&self) -> Result<(), SyncError> {
             if self.kind == Kind::NotConnected {
                 return Err(SyncError::new(Kind::NotConnected, "Failing is not connected."));
             }
-            Ok("token".into())
+            Ok(())
         }
-        fn get(&self, _access: &str, _name: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        fn get(&self, _name: &str) -> Result<Option<Vec<u8>>, SyncError> {
             Err(SyncError::new(self.kind, "nope"))
         }
-        fn put(&self, _access: &str, _name: &str, _bytes: &[u8]) -> Result<(), SyncError> {
+        fn put(&self, _name: &str, _bytes: &[u8]) -> Result<(), SyncError> {
             Err(SyncError::new(self.kind, "nope"))
         }
-        fn list(&self, _access: &str, _prefix: &str) -> Result<Vec<String>, SyncError> {
+        fn list(&self, _prefix: &str) -> Result<Vec<String>, SyncError> {
             Err(SyncError::new(self.kind, "nope"))
         }
-        fn delete(&self, _access: &str, _name: &str) -> Result<(), SyncError> {
+        fn delete(&self, _name: &str) -> Result<(), SyncError> {
             Err(SyncError::new(self.kind, "nope"))
         }
         fn errors(&self) -> &ErrorSlot {
@@ -754,7 +758,7 @@ mod tests {
     fn each_kind_of_failure_is_handled_its_own_way() {
         // No login: nothing to report, nothing to retry.
         let store = failing(Kind::NotConnected);
-        assert_eq!(push(&store, &HashMap::new(), "fp", "a", 0.5, "pc", "pc").unwrap_err().kind, Kind::NotConnected);
+        assert_eq!(push(&store, HashMap::new(), "fp", "a", 0.5, "pc", "pc").unwrap_err().kind, Kind::NotConnected);
         assert_eq!(store.errors.last(), None);
         // A turned-down login shows.
         let store = failing(Kind::Rejected);

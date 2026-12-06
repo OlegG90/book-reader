@@ -13,7 +13,7 @@ use crate::library_cmds::{delete_library_file, library_root, LibraryBooks};
 use crate::cloud::BookRecord;
 use crate::library::Entry;
 use crate::store::{Job, Store};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use crate::sync_error::{Kind, SyncError};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -299,9 +299,6 @@ pub(crate) struct SyncEngine {
     /// The startup pull changed positions (for a window that started
     /// listening after it said so).
     pulled: AtomicBool,
-    /// The stores whose login was turned down, with what they said, until
-    /// they are connected again.
-    blocked: Mutex<BTreeMap<String, String>>,
 }
 
 impl SyncEngine {
@@ -349,7 +346,6 @@ impl SyncEngine {
     /// saved): its jobs, stopped by a turned-down login, may go again, and
     /// the books it missed meanwhile are looked for.
     pub(crate) fn unblock(&self, store: &str) {
-        self.blocked.lock().unwrap().remove(store);
         if let Some(kit) = self.kit.get() {
             kit.unblock(store);
             kit.request_reconcile(BOOKS);
@@ -359,20 +355,9 @@ impl SyncEngine {
     /// What a store whose login was turned down said, while it waits to be
     /// connected again.
     pub(crate) fn blocked(&self, store: &str) -> Option<String> {
-        self.blocked.lock().unwrap().get(store).cloned()
-    }
-
-    /// Notes a store's new state: a turned-down login or an untrusted
-    /// certificate holds it, anything else lets it go.
-    fn note(&self, store: &str, state: &synckit::StoreState) {
-        let mut blocked = self.blocked.lock().unwrap();
-        match state {
-            synckit::StoreState::SignIn { message } | synckit::StoreState::Certificate { message } => {
-                blocked.insert(store.to_string(), message.clone());
-            }
-            _ => {
-                blocked.remove(store);
-            }
+        match self.kit.get()?.store_state(store) {
+            synckit::StoreState::SignIn { message } | synckit::StoreState::Certificate { message } => Some(message),
+            _ => None,
         }
     }
 
@@ -417,12 +402,13 @@ impl synckit::Handler for Work {
         let store = self.app.state::<Store>();
         let books = self.app.state::<LibraryBooks>();
         let engine = self.app.state::<SyncEngine>();
+        let transports = transports();
         let mut outcome = Outcome {
             full: self.outcome.lock().unwrap().full.clone(),
-            blocked: engine.blocked.lock().unwrap().keys().cloned().collect(),
+            blocked: transports.iter().map(|t| t.id()).filter(|id| engine.blocked(id).is_some()).map(String::from).collect(),
             ..Outcome::default()
         };
-        let verdict = work(&store, &books, &transports(), &job, &mut outcome);
+        let verdict = work(&store, &books, &transports, &job, &mut outcome);
         let mut shared = self.outcome.lock().unwrap();
         shared.arrived.extend(outcome.arrived);
         shared.uploaded |= outcome.uploaded;
@@ -478,9 +464,7 @@ impl synckit::Handler for Work {
 
     /// A store's state changed: the settings' rows show a turned-down login
     /// until it is connected again.
-    fn event(&self, event: synckit::Event) {
-        let synckit::Event::Store { id, state } = event;
-        self.app.state::<SyncEngine>().note(&id, &state);
+    fn event(&self, _event: synckit::Event) {
         let _ = self.app.emit("sync-states-changed", ());
     }
 
@@ -514,16 +498,12 @@ pub(crate) fn start(app: &AppHandle) {
         Ok(kit) => kit,
         Err(e) => return eprintln!("The sync engine could not start: {e}"),
     };
-    let engine = app.state::<SyncEngine>();
-    for t in transports() {
-        engine.note(t.id(), &kit.store_state(t.id()));
-    }
     let owed = store.read(|s| s.outbox.iter().map(|p| to_kit(&p.job)).collect::<Vec<_>>());
     // The config keeps them until the engine's file holds them.
     if !owed.is_empty() && kit.queue(owed).is_ok() {
         let _ = store.update(|s| s.outbox.clear());
     }
-    let _ = engine.kit.set(kit);
+    let _ = app.state::<SyncEngine>().kit.set(kit);
 }
 
 #[cfg(test)]

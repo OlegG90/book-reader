@@ -146,7 +146,7 @@ impl Transport for CloudTransport<'_> {
     fn push(&self, store: &Store, book: &BookKey, cfi: &str, fraction: f64) -> Result<(), SyncError> {
         let local = store.read(|s| s.positions.clone());
         let device_id = device_id(store)?;
-        cloud::push(self.0, &local, book.fingerprint, cfi, fraction, DEVICE_NAME, &device_id)
+        cloud::push(self.0, local, book.fingerprint, cfi, fraction, DEVICE_NAME, &device_id)
     }
 
     fn remote(&self, _store: &Store) -> Option<HashMap<String, RemoteRecord>> {
@@ -1191,7 +1191,7 @@ mod tests {
     #[test]
     fn two_devices_keep_their_own_files_and_see_each_others() {
         let cloud = MemCloud::new(false);
-        crate::cloud::push(&cloud, &HashMap::new(), "fp", "epubcfi(/6/2)", 0.2, "PC", "pc").unwrap();
+        crate::cloud::push(&cloud, HashMap::new(), "fp", "epubcfi(/6/2)", 0.2, "PC", "pc").unwrap();
         assert_eq!(cloud.names(), ["positions-pc.json"], "only its own file");
         // The phone read on later.
         cloud.files.lock().unwrap().insert("positions-phone.json".into(), positions_file(&[("fp", "epubcfi(/6/9)", u64::MAX, "phone")]));
@@ -1315,8 +1315,7 @@ mod tests {
         let (_dir, store, books, _root) = library_with(&[("Book.epub", "bytes")]);
         let fp = books.snapshot(&store, &library_root(&store).unwrap()).into_iter().next().unwrap().fingerprint;
         let upload = Job::Upload { fingerprint: fp.clone() };
-        let blocked = Outcome { blocked: ["mem".to_string()].into(), ..Outcome::default() };
-        let mut outcome = blocked;
+        let mut outcome = Outcome { blocked: ["mem".to_string()].into(), ..Outcome::default() };
         assert_eq!(work(&store, &books, &[&via], &upload, &mut outcome), Verdict::Done, "the reconcile queues it once signed in");
         assert_eq!(cloud.puts(), 0);
         let mut outcome = Outcome { full: ["mem".to_string()].into(), ..Outcome::default() };
@@ -1336,14 +1335,13 @@ mod tests {
     #[test]
     fn positions_round_trip_through_a_cloud() {
         let cloud = MemCloud::new(false);
-        let local = HashMap::new();
-        crate::cloud::push(&cloud, &local, "fp", "epubcfi(/6/4)", 0.4, "Phone", "phone-id").unwrap();
+        crate::cloud::push(&cloud, HashMap::new(), "fp", "epubcfi(/6/4)", 0.4, "Phone", "phone-id").unwrap();
         let progress = crate::cloud::pull(&cloud, "fp").unwrap();
         assert_eq!((progress.progress.as_str(), progress.device_id.as_str()), ("epubcfi(/6/4)", "phone-id"));
         // The startup pull gives a library book never opened here the cloud's place.
         let (_dir, store, books, _root) = library_with(&[("Book.epub", "bytes")]);
         let fp = books.snapshot(&store, &library_root(&store).unwrap()).into_iter().next().unwrap().fingerprint;
-        crate::cloud::push(&cloud, &local, &fp, "epubcfi(/6/8)", 0.7, "Phone", "phone-id").unwrap();
+        crate::cloud::push(&cloud, HashMap::new(), &fp, "epubcfi(/6/8)", 0.7, "Phone", "phone-id").unwrap();
         assert_eq!(pull_all_clouds(&store, &books, &[&CloudTransport(&cloud)]).unwrap(), 1);
         assert_eq!(store.read(|s| s.positions[&fp].cfi.clone()), "epubcfi(/6/8)");
     }
