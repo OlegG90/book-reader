@@ -1,51 +1,206 @@
-//! The sync stores SyncKit gives (a WebDAV server, a folder), seen by the sync
-//! code as two more clouds: positions, books and the list of catalogs go to
-//! them like to Dropbox. Only this module names SyncKit.
+//! The stores SyncKit gives (a WebDAV server, a folder, Dropbox, OneDrive and
+//! Google Drive), seen by the sync code as clouds: positions, books and the
+//! list of catalogs go to each. Only this module names SyncKit.
 
-use crate::cloud::{CloudStore, ErrorSlot, TokenCache};
+use crate::cloud::{CloudStore, ErrorSlot};
+use crate::modules::id;
 use crate::platform::{Active, Platform};
 use crate::store::{Store, WebDavSetup};
 use crate::sync_error::{Kind, SyncError};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use synckit::{Folder, Precondition, WebDav, WebDavConfig};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use synckit::{Cloud, CloudSetup, Folder, Login, Precondition, Redirect, Secret, WebDav, WebDavConfig};
+use synckit::Platform as _;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_opener::OpenerExt;
 
-/// A store SyncKit gives, once it is set up.
+/// Where a store comes from.
+enum Source {
+    /// Set up in the settings: a server's address, a folder's path.
+    SetUp(Mutex<Option<Arc<dyn synckit::Store>>>),
+    /// A cloud: always there, connected once signed in.
+    Cloud(LazyLock<Box<dyn Cloud>>),
+}
+
+/// A store SyncKit gives.
 pub struct KitCloud {
     id: &'static str,
     label: &'static str,
     module: &'static str,
-    /// Where the store's password is kept (a folder keeps none).
+    /// Where the store's password or refresh token is kept (a folder keeps none).
     token_id: &'static str,
-    store: Mutex<Option<Arc<dyn synckit::Store>>>,
+    source: Source,
     errors: ErrorSlot,
-    tokens: TokenCache,
 }
 
 impl KitCloud {
-    const fn new(id: &'static str, label: &'static str, module: &'static str, token_id: &'static str) -> Self {
-        KitCloud { id, label, module, token_id, store: Mutex::new(None), errors: ErrorSlot::new(), tokens: TokenCache::new() }
+    /// A store the settings set up.
+    const fn set_up(id: &'static str, label: &'static str, module: &'static str, token_id: &'static str) -> Self {
+        let source = Source::SetUp(Mutex::new(None));
+        KitCloud { id, label, module, token_id, source, errors: ErrorSlot::new() }
     }
 
-    /// The store, or `NotConnected` while none is set up.
-    fn store(&self) -> Result<Arc<dyn synckit::Store>, SyncError> {
-        self.store.lock().unwrap().clone().ok_or_else(|| SyncError::new(Kind::NotConnected, format!("{} is not set up.", self.label)))
+    /// A cloud, made the first time it is used.
+    const fn cloud(id: &'static str, label: &'static str, module: &'static str, token_id: &'static str, make: fn() -> Box<dyn Cloud>) -> Self {
+        let source = Source::Cloud(LazyLock::new(make));
+        KitCloud { id, label, module, token_id, source, errors: ErrorSlot::new() }
     }
 
-    /// Puts a store in place, or takes it away.
+    /// Runs a call on the store; `NotConnected` while none is set up.
+    fn with<T>(&self, call: impl FnOnce(&dyn synckit::Store) -> Result<T, synckit::StoreError>) -> Result<T, SyncError> {
+        match &self.source {
+            Source::SetUp(slot) => {
+                let store = slot.lock().unwrap().clone().ok_or_else(|| SyncError::new(Kind::NotConnected, format!("{} is not set up.", self.label)))?;
+                call(store.as_ref()).map_err(sync_error)
+            }
+            Source::Cloud(cloud) => call(&***cloud).map_err(sync_error),
+        }
+    }
+
+    /// Puts a set-up store in place, or takes it away.
     fn set(&self, store: Option<Arc<dyn synckit::Store>>) {
-        *self.store.lock().unwrap() = store;
+        if let Source::SetUp(slot) = &self.source {
+            *slot.lock().unwrap() = store;
+        }
+        self.forget_failure();
+    }
+
+    /// The cloud's login, if the store is a cloud.
+    fn login(&self) -> Option<&Login> {
+        match &self.source {
+            Source::Cloud(cloud) => Some(cloud.login()),
+            Source::SetUp(_) => None,
+        }
+    }
+
+    /// Clears the failure the settings showed for the store.
+    fn forget_failure(&self) {
         let _ = self.errors.track::<(), SyncError>(Ok(()));
     }
 }
 
 /// The WebDAV server (a NAS).
-pub static WEBDAV: KitCloud = KitCloud::new("webdav", "WebDAV", crate::modules::id::WEBDAV, WEBDAV_PASSWORD_ID);
+pub static WEBDAV: KitCloud = KitCloud::set_up("webdav", "WebDAV", id::WEBDAV, WEBDAV_PASSWORD_ID);
 /// A folder: a local one, or a network share.
-pub static FOLDER: KitCloud = KitCloud::new("folder", "The sync folder", crate::modules::id::FOLDER, "");
+pub static FOLDER: KitCloud = KitCloud::set_up("folder", "The sync folder", id::FOLDER, "");
+/// The app's Dropbox folder.
+pub static DROPBOX: KitCloud = KitCloud::cloud("dropbox", "Dropbox", id::DROPBOX, "dropbox", dropbox);
+/// The app's OneDrive folder.
+pub static ONEDRIVE: KitCloud = KitCloud::cloud("onedrive", "OneDrive", id::ONEDRIVE, "onedrive", onedrive);
+/// The app's hidden Google Drive folder.
+pub static GOOGLE: KitCloud = KitCloud::cloud("google", "Google Drive", id::GOOGLE_DRIVE, "google", google);
+
+/// Every store, in merge order: the clouds, then the stores the settings set up.
+pub fn stores() -> Vec<&'static dyn CloudStore> {
+    vec![&DROPBOX, &ONEDRIVE, &GOOGLE, &WEBDAV, &FOLDER]
+}
 
 /// Where the WebDAV password is kept, like catalog passwords.
 pub(crate) const WEBDAV_PASSWORD_ID: &str = "webdav";
+
+/// The Dropbox app key: the "BookReader Sync" scoped app in the App Console,
+/// with app-folder access. A public identifier, not a secret.
+const DROPBOX_APP_KEY: &str = "hq54wf951whc1jv";
+
+/// The "Book Reader" registration in Microsoft Entra: personal accounts only,
+/// a public client with no secret.
+const ONEDRIVE_CLIENT_ID: &str = "49f35fef-3df6-4d60-a932-cd6865fd6788";
+
+/// The Google Cloud OAuth client. Desktop: a Desktop client with its secret
+/// (sent even with PKCE). Phone: an Android client for the app's package and
+/// release key, with no secret. Baked in at build time from the environment
+/// (CI reads them from repository secrets); empty in a plain checkout.
+#[cfg(not(mobile))]
+const GOOGLE_CLIENT_ID: &str = match option_env!("GOOGLE_CLIENT_ID") {
+    Some(id) => id,
+    None => "",
+};
+#[cfg(mobile)]
+const GOOGLE_CLIENT_ID: &str = match option_env!("GOOGLE_ANDROID_CLIENT_ID") {
+    Some(id) => id,
+    None => "",
+};
+#[cfg(not(mobile))]
+const GOOGLE_CLIENT_SECRET: &str = match option_env!("GOOGLE_CLIENT_SECRET") {
+    Some(secret) => secret,
+    None => "",
+};
+#[cfg(mobile)]
+const GOOGLE_CLIENT_SECRET: &str = "";
+
+/// The app's side of SyncKit: logins in the credential store catalog
+/// passwords use, under the ids Book Reader always kept them under, so nobody
+/// signs in again.
+struct AppPlatform;
+
+/// The running app, for opening the browser.
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+impl synckit::Platform for AppPlatform {
+    fn credential_get(&self, key: &str) -> Option<Secret> {
+        Active::password(key).map(Secret::from)
+    }
+
+    fn credential_set(&self, key: &str, value: &Secret) -> Result<(), String> {
+        Active::save_password(key, value.expose())
+    }
+
+    fn credential_delete(&self, key: &str) {
+        Active::forget_password(key);
+    }
+
+    fn network(&self) -> synckit::Network {
+        if Active::network_metered() { synckit::Network::Metered } else { synckit::Network::Unmetered }
+    }
+
+    fn open_browser(&self, url: &str) -> Result<(), String> {
+        let app = APP.get().ok_or("The app is still starting.")?;
+        app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+    }
+}
+
+/// A cloud's setup: the app's client, and its login kept under `token_id`.
+fn setup(client_id: &str, client_secret: &str, redirect: Redirect, token_id: &str) -> CloudSetup {
+    let client_secret = Some(client_secret.to_string()).filter(|s| !s.is_empty());
+    CloudSetup { client_id: client_id.into(), client_secret, redirect, credential_key: token_id.into() }
+}
+
+/// Dropbox. Its loopback callback is registered in the App Console, and
+/// works in the desktop browser and on the phone alike.
+fn dropbox() -> Box<dyn Cloud> {
+    let redirect = Redirect::Loopback { port: 51943, path: "/dropbox" };
+    Box::new(synckit::Dropbox::new(Arc::new(AppPlatform), setup(DROPBOX_APP_KEY, "", redirect, "dropbox")))
+}
+
+/// OneDrive, with its callback registered under "Mobile and desktop
+/// applications".
+fn onedrive() -> Box<dyn Cloud> {
+    let redirect = Redirect::Loopback { port: 51945, path: "/onedrive" };
+    Box::new(synckit::OneDrive::new(Arc::new(AppPlatform), setup(ONEDRIVE_CLIENT_ID, "", redirect, "onedrive")))
+}
+
+/// Google Drive. Desktop: a loopback address (Desktop clients take any
+/// port). Phone: the app's own scheme, caught by an intent filter (see
+/// AndroidManifest.xml).
+fn google() -> Box<dyn Cloud> {
+    #[cfg(not(mobile))]
+    let redirect = Redirect::Loopback { port: 51944, path: "/googledrive" };
+    #[cfg(mobile)]
+    let redirect = Redirect::Scheme { uri: "com.olegg90.bookreader:/oauth2redirect".into(), pending_key: "google-login".into() };
+    Box::new(synckit::GoogleDrive::new(Arc::new(AppPlatform), setup(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, redirect, "google")))
+}
+
+/// Why Google Drive can't sign in in this build, if it can't.
+fn google_setup_help() -> Option<&'static str> {
+    if !GOOGLE_CLIENT_ID.is_empty() && (cfg!(mobile) || !GOOGLE_CLIENT_SECRET.is_empty()) {
+        return None;
+    }
+    Some(if cfg!(mobile) {
+        "Google Drive is not set up yet: build with GOOGLE_ANDROID_CLIENT_ID in the environment (an Android OAuth client in the Google Cloud Console)."
+    } else {
+        "Google Drive is not set up yet: build with GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the environment (a Desktop OAuth client in the Google Cloud Console, drive.appdata scope)."
+    })
+}
 
 /// A SyncKit failure in the sync code's kinds.
 fn sync_error(e: synckit::StoreError) -> SyncError {
@@ -79,52 +234,50 @@ impl CloudStore for KitCloud {
     }
 
     fn connected(&self) -> bool {
-        self.store.lock().unwrap().is_some()
-    }
-
-    /// No token: the store carries its own login.
-    fn access_token(&self) -> Result<String, SyncError> {
-        self.store().map(|_| String::new())
-    }
-
-    fn refresh(&self, _refresh_token: &str) -> Result<(String, u64), SyncError> {
-        Ok((String::new(), u64::MAX))
-    }
-
-    fn get(&self, _access: &str, name: &str) -> Result<Option<Vec<u8>>, SyncError> {
-        match self.store()?.get(name) {
-            Ok((bytes, _)) => Ok(Some(bytes)),
-            Err(e) if e.kind == synckit::Kind::NotFound => Ok(None),
-            Err(e) => Err(sync_error(e)),
+        match &self.source {
+            Source::SetUp(slot) => slot.lock().unwrap().is_some(),
+            Source::Cloud(cloud) => cloud.login().connected(),
         }
     }
 
+    /// No token here: SyncKit keeps the store's login.
+    fn access_token(&self) -> Result<String, SyncError> {
+        match self.connected() {
+            true => Ok(String::new()),
+            false => Err(SyncError::new(Kind::NotConnected, format!("{} is not connected.", self.label))),
+        }
+    }
+
+    fn get(&self, _access: &str, name: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        self.with(|store| match store.get(name) {
+            Ok((bytes, _)) => Ok(Some(bytes)),
+            Err(e) if e.kind == synckit::Kind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        })
+    }
+
     fn put(&self, _access: &str, name: &str, bytes: &[u8]) -> Result<(), SyncError> {
-        self.store()?.put(name, bytes, Precondition::None).map(|_| ()).map_err(sync_error)
+        self.with(|store| store.put(name, bytes, Precondition::None).map(|_| ()))
     }
 
     fn list(&self, _access: &str, prefix: &str) -> Result<Vec<String>, SyncError> {
-        let entries = self.store()?.list("").map_err(sync_error)?;
+        let entries = self.with(|store| store.list(""))?;
         Ok(entries.into_iter().map(|e| e.name).filter(|n| n.starts_with(prefix)).collect())
     }
 
     fn delete(&self, _access: &str, name: &str) -> Result<(), SyncError> {
-        match self.store()?.delete(name, Precondition::None) {
-            Err(e) if e.kind != synckit::Kind::NotFound => Err(sync_error(e)),
+        self.with(|store| match store.delete(name, Precondition::None) {
+            Err(e) if e.kind != synckit::Kind::NotFound => Err(e),
             _ => Ok(()),
-        }
+        })
     }
 
     fn space(&self, _access: &str) -> Result<Option<(u64, u64)>, SyncError> {
-        Ok(self.store()?.quota().map_err(sync_error)?.map(|q| (q.used, q.total)))
+        Ok(self.with(|store| store.quota())?.map(|q| (q.used, q.total)))
     }
 
     fn errors(&self) -> &ErrorSlot {
         &self.errors
-    }
-
-    fn tokens(&self) -> &TokenCache {
-        &self.tokens
     }
 }
 
@@ -140,8 +293,9 @@ fn folder(path: &Path) -> Result<Arc<dyn synckit::Store>, String> {
 }
 
 /// Puts the stores set up earlier in place, at the app's start.
-pub fn restore(store: &Store) {
-    let stores = store.read(|s| s.sync_stores.clone());
+pub fn restore(app: &AppHandle) {
+    let _ = APP.set(app.clone());
+    let stores = app.state::<Store>().read(|s| s.sync_stores.clone());
     if let Some(setup) = &stores.webdav {
         WEBDAV.set(webdav(setup, Active::password(WEBDAV_PASSWORD_ID).unwrap_or_default()).ok());
     }
@@ -174,27 +328,67 @@ pub fn connect_folder(store: &Store, path: &Path) -> Result<(), String> {
 
 /// The store SyncKit gives under this id, if it is one.
 fn by_id(id: &str) -> Option<&'static KitCloud> {
-    [&WEBDAV, &FOLDER].into_iter().find(|kit| kit.id == id)
+    [&DROPBOX, &ONEDRIVE, &GOOGLE, &WEBDAV, &FOLDER].into_iter().find(|kit| kit.id == id)
 }
 
-/// Whether the store with this id is one SyncKit gives.
-pub fn is_kit_store(id: &str) -> bool {
-    by_id(id).is_some()
-}
-
-/// Forgets a store: its setup and password here; its files stay where they are.
-pub fn disconnect(store: &Store, id: &str) -> Result<(), String> {
-    let Some(cloud) = by_id(id) else { return Ok(()) };
-    store
-        .update(|s| match cloud.id {
-            "webdav" => s.sync_stores.webdav = None,
-            _ => s.sync_stores.folder = None,
-        })
-        .map_err(|e| e.to_string())?;
-    if !cloud.token_id.is_empty() {
-        Active::forget_password(cloud.token_id);
+/// The cloud with this id, ready to sign in.
+fn signing_in(id: &str) -> Result<&'static KitCloud, String> {
+    let cloud = by_id(id).filter(|kit| kit.login().is_some()).ok_or_else(|| format!("{id} has no login."))?;
+    match google_setup_help() {
+        Some(help) if cloud.id == GOOGLE.id => Err(help.into()),
+        _ => Ok(cloud),
     }
-    cloud.set(None);
+}
+
+/// Signs in to a cloud: opens its page in the browser, waits for the answer
+/// on the loopback address and keeps the login.
+pub fn sign_in(id: &str) -> Result<(), String> {
+    let cloud = signing_in(id)?;
+    let login = cloud.login().expect("a cloud has a login");
+    let pending = login.begin()?;
+    AppPlatform.open_browser(&pending.url)?;
+    login.finish(pending)?;
+    cloud.forget_failure();
+    Ok(())
+}
+
+/// Starts a sign-in whose answer comes back on the app's scheme (Google on
+/// the phone); returns the address opened in the browser.
+pub fn begin_sign_in(id: &str) -> Result<String, String> {
+    let pending = signing_in(id)?.login().expect("a cloud has a login").begin()?;
+    AppPlatform.open_browser(&pending.url)?;
+    Ok(pending.url.clone())
+}
+
+/// Finishes a sign-in on the app's scheme with the address the browser came
+/// back to.
+pub fn finish_sign_in(id: &str, answer: &str) -> Result<(), String> {
+    let cloud = signing_in(id)?;
+    cloud.login().expect("a cloud has a login").finish_answer(answer)?;
+    cloud.forget_failure();
+    Ok(())
+}
+
+/// Forgets a store: its setup and password, or a cloud's login (and a sign-in
+/// still waiting for the browser). Its files stay where they are.
+pub fn disconnect(store: &Store, id: &str) -> Result<(), String> {
+    let Some(kit) = by_id(id) else { return Ok(()) };
+    match kit.login() {
+        Some(login) => login.disconnect(),
+        None => {
+            store
+                .update(|s| match kit.id {
+                    "webdav" => s.sync_stores.webdav = None,
+                    _ => s.sync_stores.folder = None,
+                })
+                .map_err(|e| e.to_string())?;
+            if !kit.token_id.is_empty() {
+                Active::forget_password(kit.token_id);
+            }
+            kit.set(None);
+        }
+    }
+    kit.forget_failure();
     Ok(())
 }
 
@@ -202,7 +396,8 @@ pub fn disconnect(store: &Store, id: &str) -> Result<(), String> {
 pub fn detail(store: &Store, id: &str) -> Option<String> {
     store.read(|s| match by_id(id)?.id {
         "webdav" => s.sync_stores.webdav.as_ref().map(|w| if w.user.is_empty() { w.address.clone() } else { format!("{} ({})", w.address, w.user) }),
-        _ => s.sync_stores.folder.as_ref().map(|p| p.display().to_string()),
+        "folder" => s.sync_stores.folder.as_ref().map(|p| p.display().to_string()),
+        _ => None,
     })
 }
 
@@ -213,7 +408,7 @@ mod tests {
     #[test]
     fn a_folder_syncs_like_a_cloud() {
         let dir = tempfile::tempdir().unwrap();
-        let cloud = KitCloud::new("folder", "The sync folder", crate::modules::id::FOLDER, "");
+        let cloud = KitCloud::set_up("folder", "The sync folder", id::FOLDER, "");
         assert_eq!(cloud.access_token().unwrap_err().kind, Kind::NotConnected);
         cloud.set(Some(folder(dir.path()).unwrap()));
         assert!(cloud.connected());
@@ -229,5 +424,22 @@ mod tests {
         assert_eq!(sync_error(synckit::StoreError::new(synckit::Kind::SignIn, "no")).kind, Kind::Rejected);
         assert_eq!(sync_error(synckit::StoreError::new(synckit::Kind::Full, "no")).kind, Kind::NoSpace);
         assert_eq!(sync_error(synckit::StoreError::new(synckit::Kind::Busy, "no")).kind, Kind::Offline);
+    }
+
+    #[test]
+    fn logins_stay_under_the_ids_book_reader_always_used() {
+        // Nobody signs in again: the refresh tokens kept before SyncKit are found.
+        let ids: Vec<_> = stores().iter().map(|s| (s.id(), s.token_id())).collect();
+        assert_eq!(ids, [("dropbox", "dropbox"), ("onedrive", "onedrive"), ("google", "google"), ("webdav", "webdav"), ("folder", "")]);
+        for store in stores() {
+            assert!(store.token_id().is_empty() || crate::cloud::is_token_id(store.token_id()), "{}", store.id());
+        }
+    }
+
+    #[test]
+    fn only_clouds_sign_in() {
+        assert!(signing_in("webdav").is_err());
+        assert!(signing_in("dropbox").is_ok());
+        assert_eq!(GOOGLE.id, "google");
     }
 }

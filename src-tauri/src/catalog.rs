@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn a_source_with_a_cloud_tokens_id_gets_no_password() {
         let mut hijack = source("https://books.example/opds");
-        hijack.id = crate::google::TOKEN_ID.into();
+        hijack.id = "google".into();
         hijack.user = "me".into();
         // Never reaches the credential store, so the token can't leave as Basic auth.
         assert_eq!(login(&hijack).unwrap().password, "");

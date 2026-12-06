@@ -17,6 +17,7 @@ use crate::CmdResult;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 
 mod engine;
@@ -182,22 +183,11 @@ impl Transport for CloudTransport<'_> {
 }
 
 static KOSYNC: Kosync = Kosync;
-static DROPBOX: CloudTransport<'static> = CloudTransport(&crate::dropbox::STORE);
-static ONEDRIVE: CloudTransport<'static> = CloudTransport(&crate::onedrive::STORE);
-static GOOGLE: CloudTransport<'static> = CloudTransport(&crate::google::STORE);
-#[cfg(feature = "sync")]
-static WEBDAV: CloudTransport<'static> = CloudTransport(&crate::kit_stores::WEBDAV);
-#[cfg(feature = "sync")]
-static FOLDER: CloudTransport<'static> = CloudTransport(&crate::kit_stores::FOLDER);
+static CLOUDS: LazyLock<Vec<CloudTransport<'static>>> = LazyLock::new(|| cloud::stores().into_iter().map(CloudTransport).collect());
 
-/// Every transport, in merge order (first wins timestamp ties).
+/// Every transport, in merge order (first wins timestamp ties): KOSync, then the clouds.
 fn transports() -> Vec<&'static dyn Transport> {
-    let clouds: [&'static dyn Transport; 4] = [&KOSYNC, &DROPBOX, &ONEDRIVE, &GOOGLE];
-    #[cfg(feature = "sync")]
-    let kit: [&'static dyn Transport; 2] = [&WEBDAV, &FOLDER];
-    #[cfg(not(feature = "sync"))]
-    let kit: [&'static dyn Transport; 0] = [];
-    clouds.into_iter().chain(kit).collect()
+    std::iter::once(&KOSYNC as &dyn Transport).chain(CLOUDS.iter().map(|cloud| cloud as &dyn Transport)).collect()
 }
 
 /// Whether a transport's modules are on.
@@ -798,7 +788,12 @@ fn queue_jobs(store: &Store, engine: &SyncEngine, jobs: impl IntoIterator<Item =
 
 #[cfg(test)]
 mod tests {
-    use super::{book_format_allowed, book_transfer_allowed, book_transfer_gate, collect_missing, compare_positions, land_book, merge_remote, missing_cloud_books, place_book, pull_all_clouds, pull_book_from_cloud, pull_merged, push_book_to_cloud, safe_relative, sync_source, transports, BookKey, CloudTransport, Kosync, Transport, DROPBOX, GOOGLE};
+    use super::{book_format_allowed, book_transfer_allowed, book_transfer_gate, collect_missing, compare_positions, land_book, merge_remote, missing_cloud_books, place_book, pull_all_clouds, pull_book_from_cloud, pull_merged, push_book_to_cloud, safe_relative, sync_source, transports, BookKey, CloudTransport, Kosync, Transport};
+    // The clouds' transports, as the app has them.
+    #[cfg(feature = "sync")]
+    static DROPBOX: CloudTransport<'static> = CloudTransport(&crate::kit_stores::DROPBOX);
+    #[cfg(feature = "sync")]
+    static GOOGLE: CloudTransport<'static> = CloudTransport(&crate::kit_stores::GOOGLE);
     use crate::cloud::mem::MemCloud;
     use crate::sync_error::{Kind, SyncError};
     use crate::store::Job;
@@ -913,6 +908,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "sync")]
     fn dropbox_needs_its_module_and_the_intent() {
         let (_dir, store) = synced_store(&[]);
         assert!(store.read(|s| DROPBOX.enabled(s)));
@@ -926,6 +922,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "sync")]
     fn clouds_work_with_catalogs_off() {
         // The spec promises it twice; KOSync alone goes quiet.
         let (_dir, store) = synced_store(&[crate::modules::id::CATALOGS]);
@@ -1414,6 +1411,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "sync")]
     fn google_needs_its_module_and_the_intent() {
         let (_dir, store) = synced_store(&[]);
         assert!(store.read(|s| GOOGLE.enabled(s)));

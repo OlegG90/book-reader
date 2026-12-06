@@ -2,12 +2,9 @@
 
 use crate::cli::Launch;
 use crate::cloud::CloudStore;
-use crate::dropbox;
-use crate::onedrive;
-use crate::google;
 use crate::formats;
+use crate::kit_stores;
 use crate::modules;
-use crate::oauth::PendingLogin;
 use crate::platform::{Active, Platform};
 use crate::store::Store;
 use crate::register;
@@ -106,28 +103,16 @@ fn cloud_by_id(id: &str) -> CmdResult<&'static dyn CloudStore> {
     crate::cloud::stores().into_iter().find(|cloud| cloud.id() == id).ok_or_else(|| format!("Unknown cloud: {id}."))
 }
 
-/// A cloud's way to finish a login the browser came back from.
-type LoginFinish = fn(PendingLogin) -> CmdResult<()>;
-
 /// Connects a cloud on the desktop: opens its login in the browser, waits
 /// for the answer and keeps the refresh token like a catalog password. (A
 /// phone's Google login comes back on the app's scheme instead, see
 /// `google_connect_android`.) The catalogs of the devices already there come
 /// at once.
 #[tauri::command(async)]
-pub(crate) fn cloud_connect(app: AppHandle, store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>, id: String) -> CmdResult<()> {
+pub(crate) fn cloud_connect(store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>, id: String) -> CmdResult<()> {
     let cloud = cloud_by_id(&id)?;
     store.read(|s| modules::require(s, cloud.module()))?;
-    // Each cloud has its own login; a cloud without one here can't connect.
-    let (begin, finish): (fn() -> CmdResult<PendingLogin>, LoginFinish) = match cloud.id() {
-        id if id == dropbox::STORE.id() => (dropbox::begin, dropbox::finish),
-        id if id == onedrive::STORE.id() => (onedrive::begin, onedrive::finish),
-        id if id == google::STORE.id() => (google::begin, google::finish),
-        id => return Err(format!("{id} has no login yet.")),
-    };
-    let pending = begin()?;
-    app.opener().open_url(&pending.url, None::<&str>).map_err(|e| e.to_string())?;
-    finish(pending)?;
+    kit_stores::sign_in(cloud.id())?;
     engine.request_catalogs();
     Ok(())
 }
@@ -136,28 +121,16 @@ pub(crate) fn cloud_connect(app: AppHandle, store: State<Store>, engine: State<c
 /// module off too, so a switched-off cloud never keeps its token.
 #[tauri::command(async)]
 pub(crate) fn cloud_disconnect(store: State<Store>, id: String) -> CmdResult<()> {
-    let cloud = cloud_by_id(&id)?;
-    if crate::kit_stores::is_kit_store(&id) {
-        return crate::kit_stores::disconnect(&store, &id);
-    }
-    // Google also forgets a phone login still waiting for the browser.
-    if cloud.id() == google::STORE.id() {
-        google::disconnect();
-    } else {
-        crate::cloud::disconnect(cloud);
-    }
-    Ok(())
+    kit_stores::disconnect(&store, cloud_by_id(&id)?.id())
 }
 
 /// Starts the phone's Google login: opens its page in the browser, and the
 /// answer comes back through the app's intent filter (`google_finish`).
 /// The desktop waits on a loopback address instead (`cloud_connect`).
 #[tauri::command(async)]
-pub(crate) fn google_connect_android(app: AppHandle, store: State<Store>) -> CmdResult<String> {
+pub(crate) fn google_connect_android(store: State<Store>) -> CmdResult<String> {
     store.read(|s| modules::require(s, modules::id::GOOGLE_DRIVE))?;
-    let url = google::begin_android()?;
-    app.opener().open_url(&url, None::<&str>).map_err(|e| e.to_string())?;
-    Ok(url)
+    kit_stores::begin_sign_in("google")
 }
 
 /// Finishes the phone's Google login with the address the browser came back
@@ -165,7 +138,7 @@ pub(crate) fn google_connect_android(app: AppHandle, store: State<Store>) -> Cmd
 #[tauri::command(async)]
 pub(crate) fn google_finish(answer: String, store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>) -> CmdResult<()> {
     store.read(|s| modules::require(s, modules::id::GOOGLE_DRIVE))?;
-    google::finish_answer(&answer)?;
+    kit_stores::finish_sign_in("google", &answer)?;
     engine.request_catalogs();
     Ok(())
 }
@@ -292,10 +265,17 @@ mod tests {
     use super::cloud_by_id;
 
     #[test]
+    #[cfg(feature = "sync")]
     fn clouds_are_found_by_id_and_others_refused() {
         assert_eq!(cloud_by_id("dropbox").unwrap().label(), "Dropbox");
         assert_eq!(cloud_by_id("google").unwrap().label(), "Google Drive");
         assert_eq!(cloud_by_id("onedrive").unwrap().label(), "OneDrive");
         assert!(cloud_by_id("../etc").is_err());
+    }
+
+    #[test]
+    #[cfg(not(feature = "sync"))]
+    fn without_synckit_there_is_no_cloud() {
+        assert!(cloud_by_id("dropbox").is_err());
     }
 }

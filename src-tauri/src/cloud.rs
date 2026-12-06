@@ -1,9 +1,9 @@
-//! What the cloud transports (Dropbox, OneDrive, Google Drive) share. Each cloud is a
-//! `CloudStore`: a flat folder of named files behind an access token. On top
-//! of that, written once here: the fingerprint-keyed positions file and its
-//! newest-wins merge, the book manifest and book files, the access token
-//! kept until it expires, and a slot for the last failure each cloud shows
-//! in the settings.
+//! What the cloud transports (Dropbox, OneDrive, Google Drive, a WebDAV
+//! server, a folder) share. Each cloud is a `CloudStore`: a flat folder of
+//! named files, which SyncKit reaches with its own login. On top of that,
+//! written once here: the fingerprint-keyed positions file and its
+//! newest-wins merge, the book manifest and book files, and a slot for the
+//! last failure each cloud shows in the settings.
 
 use crate::kosync;
 use crate::platform::{Active, Platform};
@@ -12,7 +12,6 @@ use crate::sync_error::{Kind, SyncError};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 /// One cloud as the sync code sees it: named files in the app's own folder,
 /// read and written with an access token. Each cloud only knows its HTTP;
@@ -26,8 +25,6 @@ pub trait CloudStore: Sync {
     fn token_id(&self) -> &'static str;
     /// The cloud's name in messages ("Dropbox", "Google Drive").
     fn label(&self) -> &'static str;
-    /// Trades the refresh token for an access token and how many seconds it lives.
-    fn refresh(&self, refresh_token: &str) -> Result<(String, u64), SyncError>;
     /// A file's bytes by name; `None` when the cloud has no such file.
     fn get(&self, access: &str, name: &str) -> Result<Option<Vec<u8>>, SyncError>;
     /// Writes a file by name, creating it or replacing what is there.
@@ -45,52 +42,15 @@ pub trait CloudStore: Sync {
     }
     /// The cloud's last failure, for the settings.
     fn errors(&self) -> &ErrorSlot;
-    /// The access token while it lives, so one sync round asks for it once.
-    fn tokens(&self) -> &TokenCache;
 
     /// Whether a refresh token is kept (a login happened).
     fn connected(&self) -> bool {
         Active::has_password(self.token_id())
     }
 
-    /// An access token: the kept one while it lives, else a fresh one.
-    fn access_token(&self) -> Result<String, SyncError> {
-        if let Some(token) = self.tokens().fresh() {
-            return Ok(token);
-        }
-        let refresh = Active::password(self.token_id())
-            .ok_or_else(|| SyncError::new(Kind::NotConnected, format!("{} is not connected.", self.label())))?;
-        let (token, lives) = self.refresh(&refresh)?;
-        self.tokens().keep(&token, lives);
-        Ok(token)
-    }
-}
+    /// What the file calls take: `NotConnected` when no login is kept.
+    fn access_token(&self) -> Result<String, SyncError>;
 
-/// An access token kept until shortly before it expires.
-pub struct TokenCache(Mutex<Option<(String, Instant)>>);
-
-impl TokenCache {
-    /// An empty cache, for the cloud's static.
-    pub const fn new() -> Self {
-        TokenCache(Mutex::new(None))
-    }
-
-    /// The kept token, unless it is about to expire.
-    fn fresh(&self) -> Option<String> {
-        let kept = self.0.lock().unwrap();
-        kept.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(token, _)| token.clone())
-    }
-
-    /// Keeps a token for `lives` seconds, minus a minute of slack.
-    fn keep(&self, token: &str, lives: u64) {
-        let until = Instant::now() + Duration::from_secs(lives.saturating_sub(60));
-        *self.0.lock().unwrap() = Some((token.into(), until));
-    }
-
-    /// Forgets the token (a new login, or a disconnect).
-    pub fn clear(&self) {
-        *self.0.lock().unwrap() = None;
-    }
 }
 
 /// Each device writes only its own files in a cloud's app folder, so two
@@ -126,44 +86,19 @@ fn files_of(store: &dyn CloudStore, access: &str, prefix: &str, legacy: Option<&
 }
 
 
-/// Every cloud, in merge order: the clouds, then the stores SyncKit gives.
+/// Every cloud, in merge order: the stores SyncKit gives (none in a build
+/// without it).
 pub fn stores() -> Vec<&'static dyn CloudStore> {
-    let clouds: [&'static dyn CloudStore; 3] = [&crate::dropbox::STORE, &crate::onedrive::STORE, &crate::google::STORE];
-    #[cfg(feature = "sync")]
-    let kit: [&'static dyn CloudStore; 2] = [&crate::kit_stores::WEBDAV, &crate::kit_stores::FOLDER];
-    #[cfg(not(feature = "sync"))]
-    let kit: [&'static dyn CloudStore; 0] = [];
-    clouds.into_iter().chain(kit).collect()
-}
-
-/// Forgets a cloud's login: the refresh token, the access token, and the
-/// last failure the settings showed for it.
-pub fn disconnect(store: &dyn CloudStore) {
-    Active::forget_password(store.token_id());
-    store.tokens().clear();
-    let _ = store.errors().track::<(), SyncError>(Ok(()));
-}
-
-/// Keeps the refresh token of a new login, then drops an access token of an
-/// earlier account (in this order, so a sync running meanwhile can't cache
-/// the old account's token after the drop).
-pub fn keep_login(store: &dyn CloudStore, refresh: &str) -> Result<(), String> {
-    Active::save_password(store.token_id(), refresh)?;
-    store.tokens().clear();
-    Ok(())
+    crate::kit_stores::stores()
 }
 
 /// Records a cloud call's outcome for the settings. A cloud without a login
-/// has nothing to report. A rejected login also drops the kept access token,
-/// so the next call logs in again and says what is wrong instead of reusing
-/// a revoked token until it expires.
+/// has nothing to report.
 fn settle<T>(store: &dyn CloudStore, result: Result<T, SyncError>) -> Result<T, SyncError> {
     match &result {
-        Err(e) if e.kind == Kind::NotConnected => return result,
-        Err(e) if e.kind == Kind::Rejected => store.tokens().clear(),
-        _ => {}
+        Err(e) if e.kind == Kind::NotConnected => result,
+        _ => store.errors().track(result),
     }
-    store.errors().track(result)
 }
 
 /// One positions file's records.
@@ -448,8 +383,13 @@ pub fn remote_book_name(fingerprint: &str, name: &str) -> String {
 /// credential store as catalog passwords: no catalog source may use one,
 /// even one hand-written into the config.
 pub fn is_token_id(id: &str) -> bool {
-    !id.is_empty() && (id == crate::google::LOGIN_ID || stores().iter().any(|store| store.token_id() == id))
+    TOKEN_IDS.contains(&id)
 }
+
+/// The ids the stores keep their logins under: Dropbox's, OneDrive's and
+/// Google's refresh tokens, a phone's Google sign-in waiting for the browser,
+/// and the WebDAV password. Reserved in every build, with SyncKit or without.
+const TOKEN_IDS: [&str; 5] = ["dropbox", "onedrive", "google", "google-login", "webdav"];
 
 /// Uploads a book file no device recorded yet, then adds it to this
 /// device's own manifest: the fingerprint means same bytes, so an entry
@@ -476,93 +416,13 @@ pub fn push_book_missing(
     Ok(true)
 }
 
-/// Posts a form to an OAuth token endpoint and returns the answer's body;
-/// a refusal reads "<service> login failed (status): …". A 400 there means
-/// the refresh token was revoked or expired (`invalid_grant`), so it counts
-/// as a rejected login like 401.
-pub fn token_post(url: &str, form: &str, service: &str) -> Result<Vec<u8>, SyncError> {
-    let reply = crate::net::post(url, &[("Content-Type", "application/x-www-form-urlencoded")], form.as_bytes()).map_err(SyncError::offline)?;
-    match reply.status {
-        200 => Ok(reply.body),
-        400 => Err(SyncError { kind: Kind::Rejected, ..SyncError::from_reply(&format!("{service} login"), &reply) }),
-        _ => Err(SyncError::from_reply(&format!("{service} login"), &reply)),
-    }
-}
-
-/// How long a login keeps trading its code while the network is out of
-/// reach. A phone blocks an app's network while the browser is in front, so
-/// the trade goes through once the reader is back in the app; the codes
-/// themselves live about ten minutes. A desktop's network is never blocked
-/// that way, so an unreachable network there fails at once.
-#[cfg(mobile)]
-const CODE_TRADE_WAIT: Duration = Duration::from_secs(300);
-#[cfg(not(mobile))]
-const CODE_TRADE_WAIT: Duration = Duration::ZERO;
-/// How long a login waits between tries of its code trade.
-const CODE_TRADE_PAUSE: Duration = Duration::from_secs(2);
-
-/// Trades a login's code for tokens like `token_post`, trying again while
-/// the network is out of reach (see `CODE_TRADE_WAIT`).
-pub fn code_post(url: &str, form: &str, service: &str) -> Result<Vec<u8>, SyncError> {
-    retry_offline(|| token_post(url, form, service), CODE_TRADE_WAIT, CODE_TRADE_PAUSE)
-}
-
-/// Runs `attempt` until it succeeds, fails for another reason than an
-/// unreachable network, or `wait` has passed.
-fn retry_offline<T>(mut attempt: impl FnMut() -> Result<T, SyncError>, wait: Duration, pause: Duration) -> Result<T, SyncError> {
-    let start = Instant::now();
-    loop {
-        match attempt() {
-            Err(e) if e.kind == Kind::Offline && start.elapsed() < wait => std::thread::sleep(pause),
-            result => return result,
-        }
-    }
-}
-
-/// Parses a token endpoint answer.
-pub fn token_json(body: &[u8]) -> Result<serde_json::Value, String> {
-    serde_json::from_slice(body).map_err(|e| format!("login: {e}"))
-}
-
-/// The access token in a token endpoint answer.
-pub fn access_from(tokens: &serde_json::Value, service: &str) -> Result<String, String> {
-    tokens["access_token"]
-        .as_str()
-        .ok_or_else(|| format!("login: {service} gave no access token"))
-        .map(str::to_string)
-}
-
-/// The access token in a refresh answer and how many seconds it lives
-/// (`expires_in`, or an hour when the answer doesn't say).
-pub fn access_with_life(body: &[u8], service: &str) -> Result<(String, u64), String> {
-    let tokens = token_json(body)?;
-    Ok((access_from(&tokens, service)?, tokens["expires_in"].as_u64().unwrap_or(3600)))
-}
-
-/// A re-authorization may come back without a new refresh token (no consent
-/// screen is shown): keep working with the one already kept instead of
-/// failing the login.
-pub fn pick_refresh(fresh: Option<String>, stored: Option<String>, service: &str) -> Result<String, String> {
-    fresh
-        .or(stored)
-        .ok_or_else(|| format!("login: {service} gave no refresh token (ask for offline access again)"))
-}
-
-/// Both tokens after a code exchange: the access one, and the fresh refresh
-/// one (or the kept one when the answer carries none).
-pub fn tokens(body: &[u8], stored: Option<String>, service: &str) -> Result<(String, String), String> {
-    let tokens = token_json(body)?;
-    let access = access_from(&tokens, service)?;
-    let fresh = tokens["refresh_token"].as_str().map(str::to_string);
-    Ok((access, pick_refresh(fresh, stored, service)?))
-}
-
 /// One transport's last sync failure: a dead transport stays quiet, but the
 /// settings show what went wrong instead of failing silently.
 pub struct ErrorSlot(Mutex<Option<String>>);
 
 impl ErrorSlot {
     /// An empty slot, for the transport's static.
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     pub const fn new() -> Self {
         ErrorSlot(Mutex::new(None))
     }
@@ -591,13 +451,12 @@ pub mod mem {
         down: bool,
         puts: std::sync::atomic::AtomicUsize,
         pub errors: ErrorSlot,
-        tokens: TokenCache,
     }
 
     impl MemCloud {
         /// An empty cloud; one that is `down` fails every call.
         pub fn new(down: bool) -> Self {
-            MemCloud { files: Default::default(), down, puts: Default::default(), errors: ErrorSlot::new(), tokens: TokenCache::new() }
+            MemCloud { files: Default::default(), down, puts: Default::default(), errors: ErrorSlot::new() }
         }
 
         /// How many files were written so far.
@@ -626,9 +485,6 @@ pub mod mem {
         fn label(&self) -> &'static str {
             "Mem"
         }
-        fn refresh(&self, _refresh_token: &str) -> Result<(String, u64), SyncError> {
-            Ok(("token".into(), 3600))
-        }
         fn connected(&self) -> bool {
             true
         }
@@ -652,9 +508,6 @@ pub mod mem {
         }
         fn errors(&self) -> &ErrorSlot {
             &self.errors
-        }
-        fn tokens(&self) -> &TokenCache {
-            &self.tokens
         }
     }
 }
@@ -719,27 +572,10 @@ mod tests {
         assert_eq!(future.positions["fp"].cfi, "a");
     }
 
-    #[test]
-    fn an_access_token_is_kept_until_shortly_before_it_expires() {
-        let cache = TokenCache::new();
-        assert_eq!(cache.fresh(), None);
-        cache.keep("t", 3600);
-        assert_eq!(cache.fresh().as_deref(), Some("t"));
-        cache.keep("short", 30);
-        assert_eq!(cache.fresh(), None, "under a minute left counts as expired");
-        cache.keep("t", 3600);
-        cache.clear();
-        assert_eq!(cache.fresh(), None);
-        // A refresh answer says how long the token lives, or an hour.
-        assert_eq!(access_with_life(br#"{"access_token":"a","expires_in":14400}"#, "X").unwrap(), ("a".into(), 14400));
-        assert_eq!(access_with_life(br#"{"access_token":"a"}"#, "X").unwrap(), ("a".into(), 3600));
-    }
-
     /// A cloud whose every file call fails with `kind`.
     struct Failing {
         kind: Kind,
         errors: ErrorSlot,
-        tokens: TokenCache,
     }
 
     impl CloudStore for Failing {
@@ -754,9 +590,6 @@ mod tests {
         }
         fn label(&self) -> &'static str {
             "Failing"
-        }
-        fn refresh(&self, _refresh_token: &str) -> Result<(String, u64), SyncError> {
-            Ok(("token".into(), 3600))
         }
         fn access_token(&self) -> Result<String, SyncError> {
             if self.kind == Kind::NotConnected {
@@ -779,15 +612,10 @@ mod tests {
         fn errors(&self) -> &ErrorSlot {
             &self.errors
         }
-        fn tokens(&self) -> &TokenCache {
-            &self.tokens
-        }
     }
 
     fn failing(kind: Kind) -> Failing {
-        let store = Failing { kind, errors: ErrorSlot::new(), tokens: TokenCache::new() };
-        store.tokens.keep("kept", 3600);
-        store
+        Failing { kind, errors: ErrorSlot::new() }
     }
 
     #[test]
@@ -796,46 +624,14 @@ mod tests {
         let store = failing(Kind::NotConnected);
         assert_eq!(push(&store, &HashMap::new(), "fp", "a", 0.5, "pc", "pc").unwrap_err().kind, Kind::NotConnected);
         assert_eq!(store.errors.last(), None);
-        // A turned-down login drops the kept token, so the next call logs in again.
+        // A turned-down login shows.
         let store = failing(Kind::Rejected);
         assert!(remote_positions(&store).is_none());
-        assert_eq!(store.tokens.fresh(), None);
         assert_eq!(store.errors.last().as_deref(), Some("nope"));
-        // No network: the token stays, the failure shows.
+        // No network: the failure shows.
         let store = failing(Kind::Offline);
         assert!(download_book(&store, "book").is_err());
-        assert_eq!(store.tokens.fresh().as_deref(), Some("kept"));
         assert_eq!(store.errors.last().as_deref(), Some("nope"));
-    }
-
-    #[test]
-    fn a_code_trade_waits_out_an_unreachable_network_only() {
-        let offline = || SyncError::offline("no network".to_string());
-        let minute = Duration::from_secs(60);
-        // Back in the app: the network returns and the trade goes through.
-        let mut tries = 0;
-        let traded = retry_offline(
-            || {
-                tries += 1;
-                if tries < 3 { Err(offline()) } else { Ok("tokens") }
-            },
-            minute,
-            Duration::ZERO,
-        );
-        assert_eq!((traded.unwrap(), tries), ("tokens", 3));
-        // A refused code is final.
-        let mut tries = 0;
-        let refused = retry_offline::<()>(
-            || {
-                tries += 1;
-                Err(SyncError::new(Kind::Rejected, "invalid_grant"))
-            },
-            minute,
-            Duration::ZERO,
-        );
-        assert_eq!((refused.unwrap_err().kind, tries), (Kind::Rejected, 1));
-        // The network never comes back: the wait ends.
-        assert_eq!(retry_offline::<()>(|| Err(offline()), Duration::ZERO, Duration::ZERO).unwrap_err().kind, Kind::Offline);
     }
 
     #[test]
@@ -850,9 +646,8 @@ mod tests {
 
     #[test]
     fn cloud_secrets_are_recognised_by_their_ids() {
-        assert!(is_token_id("dropbox") && is_token_id("onedrive") && is_token_id("google") && is_token_id("google-login"));
-        #[cfg(feature = "sync")]
-        assert!(is_token_id("webdav"));
+        // In every build, so no catalog takes one over as its password.
+        assert!(is_token_id("dropbox") && is_token_id("onedrive") && is_token_id("google") && is_token_id("google-login") && is_token_id("webdav"));
         assert!(!is_token_id(""), "a store without a password claims no id");
         assert!(!is_token_id("1a2b"));
     }
