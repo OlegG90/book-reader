@@ -20,7 +20,7 @@ const source = (over: Partial<Source> = {}): Source => ({
 
 function page(syncOff = false, cloudReady = false) {
   const host = document.createElement('div')
-  const panel = createSourcesPanel(host, { syncOff: () => syncOff, cloudReady: () => cloudReady })
+  const panel = createSourcesPanel(host, { syncOff: () => syncOff, cloudReady: () => cloudReady, onSources: () => {} })
   return { host, panel }
 }
 
@@ -65,7 +65,7 @@ describe('sources panel sync state', () => {
     invokeMock.mockResolvedValue([source()])
     const host = document.createElement('div')
     let off = true
-    const panel = createSourcesPanel(host, { syncOff: () => off, cloudReady: () => false })
+    const panel = createSourcesPanel(host, { syncOff: () => off, cloudReady: () => false, onSources: () => {} })
     await panel.refresh()
     expect(host.textContent).toContain('Progress sync is turned off.')
     off = false

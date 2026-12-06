@@ -455,6 +455,10 @@ const appearancePanel = createAppearancePanel($('appearance'), settings, changes
 const sourcesPanel = createSourcesPanel(settingsPage.catalogs, {
   syncOff: () => settings.disabledModules.includes(MODULE.progressSync),
   cloudReady,
+  onSources: sources => {
+    settingsPage.setSyncSources(sources.filter(s => s.sync).map(s => s.name))
+    showSyncItem()
+  },
 })
 settingsPage.shortcuts.append($('shortcuts').querySelector('dl')!.cloneNode(true))
 const settingsVersion = el('span')
@@ -651,6 +655,7 @@ function applyCapabilities() {
   settingsPage.setBooksWifiVisible(cloudsOn && isAndroid)
   settingsPage.setUpdatesVisible(!off.has(MODULE.updateCheck))
   showRemovedItem()
+  showSyncItem()
   if (!catalogs && (view === 'catalogs' || view === 'settings:catalogs')) {
     showView(view === 'catalogs' ? 'books' : 'settings:modules')
   }
@@ -694,6 +699,7 @@ async function refreshCloudStatus() {
   connectedClouds = clouds.filter(c => c.connected).map(c => c.id)
   settingsPage.setClouds(clouds)
   showRemovedItem()
+  showSyncItem()
   // Asks the clouds, so only with one connected, and only for the page that shows the list.
   if (view !== 'removed') return
   const removed = connectedClouds.length
@@ -710,6 +716,13 @@ function showRemovedItem() {
   const shown = cloudReady()
   setNavVisible('removed', shown)
   if (!shown && view === 'removed') showView('books')
+}
+
+/** Sync is in the pane while its settings tab is (it hides with nothing left to show); leaving it shows Modules. */
+function showSyncItem() {
+  const shown = settingsPage.isSectionVisible('sync')
+  setNavVisible('settings:sync', shown)
+  if (!shown && view === 'settings:sync') showView('settings:modules')
 }
 
 /** Shows or hides a page's item in the pane. */

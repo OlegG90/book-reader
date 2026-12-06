@@ -266,13 +266,13 @@ describe('settings page', () => {
     expect(actions.close).toHaveBeenCalledOnce()
   })
 
-  it('groups the System rows into Library, History and Sync', () => {
+  it('groups the System rows into Library and History', () => {
     const { host, panel } = page()
     panel.showSection('system')
     const section = host.querySelector('#settings-system')
     if (!section) throw new Error('no system section')
     const groups = [...section.querySelectorAll('.group')]
-    expect(groups.map(g => g.querySelector('h3')?.textContent)).toEqual(['Library', 'History', 'Sync'])
+    expect(groups.map(g => g.querySelector('h3')?.textContent)).toEqual(['Library', 'History'])
     const rowsOf = (title: string) => {
       const found = groups.find(g => g.querySelector('h3')?.textContent === title)
       if (!found) throw new Error(`no group "${title}"`)
@@ -280,10 +280,81 @@ describe('settings page', () => {
     }
     expect(rowsOf('Library')).toEqual(['Library folder', 'Offer to add books opened from elsewhere', 'Close the library to the tray'])
     expect(rowsOf('History')).toEqual(['Continue reading', 'History'])
-    expect(rowsOf('Sync')).toEqual(['Dropbox', 'OneDrive', 'Google Drive', 'Sync books only on Wi-Fi'])
   })
 
-  /** A cloud's row in Settings › System. */
+  it('orders the tabs Reading, Catalogs, Sync, System, Shortcuts, Modules, About', () => {
+    const { host } = page()
+    expect([...host.querySelectorAll('[role="tab"]')].map(t => t.textContent)).toEqual(['Reading', 'Catalogs', 'Sync', 'System', 'Shortcuts', 'Modules', 'About'])
+  })
+
+  it('has its own Sync tab: the clouds, KOSync and the Wi-Fi rule', () => {
+    const { host, panel } = page()
+    panel.setBooksWifiVisible(true)
+    const section = host.querySelector('#settings-sync')
+    if (!section) throw new Error('no sync section')
+    expect([...section.querySelectorAll('.row-label')].map(l => l.textContent)).toEqual(['Dropbox', 'OneDrive', 'Google Drive', 'KOSync', 'Sync books only on Wi-Fi'])
+  })
+
+  /** The Sync tab's status line, without its Modules… button. */
+  const syncStatus = (host: HTMLElement) => host.querySelector('.sync-status span')?.textContent
+  const syncTab = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent === 'Sync')
+
+  it('says what syncs and through what', () => {
+    const { host, panel } = page()
+    expect(syncStatus(host)).toBe('Nothing syncs yet: connect a cloud, or mark a catalog "sync".')
+    expect(cloudRow(host, 'KOSync').hint).toBe('No catalog is marked "sync" in Catalogs.')
+    panel.setSyncSources(['Calibre'])
+    panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }, { id: 'google', connected: true, lastError: null }])
+    expect(syncStatus(host)).toBe('Syncs through Dropbox, Google Drive and Calibre.')
+    expect(cloudRow(host, 'KOSync').hint).toBe('Reading positions sync through Calibre, marked "sync" in Catalogs.')
+    expect(host.querySelector<HTMLElement>('.sync-status button')?.hidden).toBe(true)
+  })
+
+  it('with progress sync off, keeps the list of catalogs syncing and hides KOSync and the Wi-Fi rule', () => {
+    const { host, panel } = page()
+    panel.setBooksWifiVisible(true)
+    panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }])
+    panel.show({ ...initial, disabledModules: ['capability:progress-sync'] })
+    expect(syncStatus(host)).toBe('Progress sync is turned off: reading positions and books stay on this device; the list of catalogs still syncs.')
+    expect(host.querySelector<HTMLElement>('.sync-status button')?.hidden).toBe(false)
+    expect(cloudRow(host, 'Dropbox').hint).toBe('The list of catalogs syncs through it.')
+    expect(cloudRow(host, 'OneDrive').row.hidden).toBe(false)
+    expect(cloudRow(host, 'KOSync').row.hidden).toBe(true)
+    expect(cloudRow(host, 'Sync books only on Wi-Fi').row.hidden).toBe(true)
+  })
+
+  it('with catalogs off, hides KOSync and leaves the list of catalogs out', () => {
+    const { host, panel } = page()
+    panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }])
+    panel.show({ ...initial, disabledModules: ['capability:catalogs'] })
+    expect(cloudRow(host, 'Dropbox').hint).toBe('Reading positions and books sync through it.')
+    expect(cloudRow(host, 'KOSync').row.hidden).toBe(true)
+    expect(syncStatus(host)).toBe('Syncs through Dropbox.')
+  })
+
+  it('with progress sync and catalogs off, keeps only the logins to forget', () => {
+    const { host, panel } = page()
+    panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }])
+    panel.show({ ...initial, disabledModules: ['capability:progress-sync', 'capability:catalogs'] })
+    expect(syncStatus(host)).toBe('Nothing syncs: progress sync and catalogs are turned off.')
+    expect(cloudRow(host, 'Dropbox').hint).toBe('Nothing syncs through it while progress sync and catalogs are turned off.')
+    expect(cloudRow(host, 'Dropbox').button.textContent).toBe('Disconnect')
+    expect(cloudRow(host, 'OneDrive').row.hidden).toBe(true)
+    expect(syncTab(host)?.hidden).toBe(false)
+  })
+
+  it('hides the Sync tab with nothing left to show, moving to Modules if it was open', () => {
+    const { host, panel } = page()
+    panel.showSection('sync')
+    panel.show({ ...initial, disabledModules: ['capability:progress-sync', 'capability:catalogs'] })
+    expect(syncTab(host)?.hidden).toBe(true)
+    expect(panel.isSectionVisible('sync')).toBe(false)
+    expect(host.querySelector<HTMLElement>('#settings-modules')?.hidden).toBe(false)
+    panel.show(initial)
+    expect(panel.isSectionVisible('sync')).toBe(true)
+  })
+
+  /** A row in the settings by its label, such as a cloud's in Settings › Sync. */
   const cloudRow = (host: HTMLElement, label: string) => {
     const found = [...host.querySelectorAll<HTMLElement>('.row')].find(r => r.querySelector('.row-label')?.textContent === label)
     if (!found) throw new Error(`no row "${label}"`)
