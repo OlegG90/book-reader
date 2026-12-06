@@ -13,7 +13,7 @@ use crate::library_cmds::{delete_library_file, library_root, LibraryBooks};
 use crate::cloud::BookRecord;
 use crate::library::Entry;
 use crate::store::{Job, Store};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::sync_error::{Kind, SyncError};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -275,14 +275,18 @@ pub(super) fn reconcile(store: &Store, books: &LibraryBooks, transports: &[&dyn 
         // that couldn't be read, or a book not uploaded yet, keeps its entry.
         s.removed_here.retain(|fingerprint| latest.get(fingerprint).is_none_or(|r| r.removed.is_none()));
     });
-    let mut moved = 0;
+    // As Delete from library does: Continue reading forgets the books too.
+    let mut gone = HashSet::new();
     for entry in moved_out {
         if delete_library_file(&root, &entry.absolute(&root)).is_ok() {
             books.forget(&entry.path);
-            moved += 1;
+            gone.insert(entry.fingerprint);
         }
     }
-    Reconciled { jobs, moved_out: moved, known: Some((in_clouds, space)) }
+    if !gone.is_empty() {
+        let _ = store.update(|s| s.recent.retain(|r| !gone.contains(&r.fingerprint)));
+    }
+    Reconciled { jobs, moved_out: gone.len(), known: Some((in_clouds, space)) }
 }
 
 /// What the last reconcile learned of the clouds: the library books every
