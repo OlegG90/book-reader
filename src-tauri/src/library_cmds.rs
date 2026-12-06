@@ -159,6 +159,17 @@ pub(crate) fn library_root(store: &Store) -> CmdResult<PathBuf> {
     store.read(|s| s.library.clone()).ok_or_else(|| "No library folder is set".into())
 }
 
+/// Deletes a library book's file (to the Recycle Bin on Windows) and then
+/// the folders it leaves empty, such as its author's, so the library keeps
+/// no empty folders behind.
+pub(crate) fn delete_library_file(root: &Path, path: &Path) -> Result<(), String> {
+    Active::delete_book(path)?;
+    if let Some(dir) = path.parent() {
+        naming::remove_empty_dirs(root, dir.to_path_buf());
+    }
+    Ok(())
+}
+
 /// The app's cache folder, next to its settings.
 pub(crate) const CACHE_DIR: &str = "breader-cache";
 
@@ -559,7 +570,8 @@ pub(crate) fn open_library_book(
 
 /// Deletes books from the library: those of Books by their library key, those
 /// of Continue reading by their history entry (`recent`, by fingerprint). Each
-/// file goes to the Recycle Bin (a phone deletes it). Their reading positions
+/// file goes to the Recycle Bin (a phone deletes it), and a folder left empty
+/// goes with it. Their reading positions
 /// and bookmarks stay, so a book picks up where it was if it comes back; the
 /// history forgets them. A history book that lies outside the library only
 /// leaves the history. One file that can't be deleted doesn't stop the others;
@@ -602,7 +614,7 @@ pub(crate) fn delete_library_books(
     let mut kept = HashSet::new();
     for entry in entries {
         let path = entry.absolute(&root);
-        match Active::delete_book(&path) {
+        match delete_library_file(&root, &path) {
             Ok(()) => {
                 books.forget(&entry.path);
                 gone.insert(entry.fingerprint);
