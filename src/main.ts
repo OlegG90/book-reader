@@ -27,7 +27,7 @@ import { closePopup, confirmDialog } from './book-menu'
 import { icon } from './icons'
 import { sidebarResizer } from './sidebar-resize'
 import { createSourcesPanel } from './sources-panel'
-import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type SettingsSection } from './settings-panel'
+import { cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type SettingsSection } from './settings-panel'
 import { createRemovedView, type RemovedBook } from './removed-view'
 import { initBackButton, initBrightness, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, pollOauthAnswer, setNavigationBar, setReading } from './platform'
 import { createReadingView, type AddMode, type Offer } from './reading-view'
@@ -369,6 +369,8 @@ const systemDark = matchMedia('(prefers-color-scheme: dark)')
 let fileTypesRegistered = false
 /** The clouds with a login: every one of them syncs. */
 let connectedClouds: string[] = []
+/** The pane's items (the settings page reports its tabs to them as it is built). */
+const navItems = [...document.querySelectorAll<HTMLElement>('[data-nav]')]
 const settingsPage = createSettingsPage($('settings'), settings, changes => void changeSettings(changes), {
   clearHistory: () => {
     void invoke('clear_recent')
@@ -427,6 +429,7 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
   organizeLibrary: () => void library.organize(),
   // The library's settings are pages of its navigation, which follows the move.
   openSection: section => (library.isSettingsEmbedded() ? showView(`settings:${section}`) : settingsPage.showSection(section)),
+  sectionShown: (section, visible) => setNavVisible(`settings:${section}`, visible),
   close: closePanels,
 })
 const removedView = createRemovedView($('removed-view'), {
@@ -457,10 +460,7 @@ const appearancePanel = createAppearancePanel($('appearance'), settings, changes
 const sourcesPanel = createSourcesPanel(settingsPage.catalogs, {
   syncOff: () => settings.disabledModules.includes(MODULE.progressSync),
   cloudReady,
-  onSources: sources => {
-    settingsPage.setSyncSources(sources.filter(s => s.sync).map(s => s.name))
-    showSyncItem()
-  },
+  onSources: sources => settingsPage.setSyncSources(sources.filter(s => s.sync).map(s => s.name)),
 })
 settingsPage.shortcuts.append($('shortcuts').querySelector('dl')!.cloneNode(true))
 const settingsVersion = el('span')
@@ -486,8 +486,7 @@ const catalogView = createCatalogView({ library: () => library.getBooks(), openS
 
 /** Unset until the library first shows: then the history if there is one, else the books. */
 let view: View | null = null
-/** The pane's items; its group headings (Library, Settings). */
-const navItems = [...document.querySelectorAll<HTMLElement>('[data-nav]')]
+/** The pane's group headings (Library, Settings). */
 const navHeads = [...document.querySelectorAll<HTMLElement>('#sidebar .section-head')]
 /** The last page that isn't a settings section, for S / Ctrl+, to go back to. */
 let lastPage: View = 'books'
@@ -648,19 +647,14 @@ function applyCapabilities() {
   const off = new Set(settings.disabledModules)
   const catalogs = !off.has(MODULE.catalogs)
   setNavVisible('catalogs', catalogs)
-  setNavVisible('settings:catalogs', catalogs)
   settingsPage.setSectionVisible('catalogs', catalogs)
   settingsPage.setOrganizeVisible(!off.has(MODULE.organize))
   settingsPage.setFileTypesVisible(!isAndroid && !off.has(MODULE.fileTypes))
-  const cloudsOn = CLOUD_PROVIDERS.some(p => !off.has(cloudModuleId(p.id)))
-  // The desktop counts every network as unmetered, so the rule means nothing there.
-  settingsPage.setBooksWifiVisible(cloudsOn && isAndroid)
+  // The desktop counts every network as unmetered, so the Wi-Fi rule means nothing there.
+  settingsPage.setOnPhone(isAndroid)
   settingsPage.setUpdatesVisible(!off.has(MODULE.updateCheck))
   showRemovedItem()
-  showSyncItem()
-  if (!catalogs && (view === 'catalogs' || view === 'settings:catalogs')) {
-    showView(view === 'catalogs' ? 'books' : 'settings:modules')
-  }
+  if (!catalogs && view === 'catalogs') showView('books')
   const key = [...off].sort().join(',')
   if (key !== lastCapabilities) {
     lastCapabilities = key
@@ -701,7 +695,6 @@ async function refreshCloudStatus() {
   connectedClouds = clouds.filter(c => c.connected).map(c => c.id)
   settingsPage.setClouds(clouds)
   showRemovedItem()
-  showSyncItem()
   // Asks the clouds, so only with one connected, and only for the page that shows the list.
   if (view !== 'removed') return
   const removed = connectedClouds.length
@@ -718,13 +711,6 @@ function showRemovedItem() {
   const shown = cloudReady()
   setNavVisible('removed', shown)
   if (!shown && view === 'removed') showView('books')
-}
-
-/** Sync is in the pane while its settings tab is (it hides with nothing left to show); leaving it shows Modules. */
-function showSyncItem() {
-  const shown = settingsPage.isSectionVisible('sync')
-  setNavVisible('settings:sync', shown)
-  if (!shown && view === 'settings:sync') showView('settings:modules')
 }
 
 /** Shows or hides a page's item in the pane. */
