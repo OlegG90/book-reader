@@ -980,7 +980,11 @@ void appWindow.listen('sync-positions-updated', () => void library.refreshScreen
 // Books downloaded from a cloud have landed in the library.
 appWindow.listen('sync-books-arrived', () => void library.refreshScreen())
 // The engine learned where books are (an upload, a reconcile): the cards' cloud marks follow.
-appWindow.listen('sync-states-changed', () => library.refreshCloudMarks())
+appWindow.listen('sync-states-changed', () => {
+  library.refreshCloudMarks()
+  // The clouds' books as the engine last learned them.
+  if (view === 'removed') void refreshCloudStatus()
+})
 // Another window changed a setting: apply it here too (it is already saved).
 appWindow.listen<Record<string, unknown>>('settings-changed', ({ payload }) => {
   const valid = readSettings({ ...settings, ...payload })

@@ -286,12 +286,20 @@ pub(super) fn reconcile(store: &Store, books: &LibraryBooks, transports: &[&dyn 
     if !gone.is_empty() {
         let _ = store.update(|s| s.recent.retain(|r| !gone.contains(&r.fingerprint)));
     }
-    Reconciled { jobs, moved_out: gone.len(), known: Some((in_clouds, space)) }
+    Reconciled { jobs, moved_out: gone.len(), known: Some(Known { in_clouds, space, books: Some(latest) }) }
 }
 
-/// What the last reconcile learned of the clouds: the library books every
-/// cloud holds, and each cloud's used and total space by transport id.
-type Known = (BTreeSet<String>, HashMap<String, (u64, u64)>);
+/// What the last reconcile learned of the clouds.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Known {
+    /// The library books every cloud holds.
+    pub(super) in_clouds: BTreeSet<String>,
+    /// Each cloud's used and total space by transport id.
+    pub(super) space: HashMap<String, (u64, u64)>,
+    /// The latest record of every book in the clouds; `None` until a
+    /// reconcile has read them.
+    pub(super) books: Option<HashMap<String, BookRecord>>,
+}
 
 /// The engine as the windows see it: SyncKit's engine once it runs, and what
 /// the last reconcile learned.
@@ -375,12 +383,18 @@ impl SyncEngine {
 
     /// The library books every readable cloud holds, as last learned.
     pub(crate) fn in_clouds(&self) -> BTreeSet<String> {
-        self.known.lock().unwrap().0.clone()
+        self.known.lock().unwrap().in_clouds.clone()
     }
 
     /// A cloud's used and total space, as last learned.
     pub(crate) fn space(&self, cloud: &str) -> Option<(u64, u64)> {
-        self.known.lock().unwrap().1.get(cloud).copied()
+        self.known.lock().unwrap().space.get(cloud).copied()
+    }
+
+    /// The latest record of every book in the clouds, as last learned; `None`
+    /// until a reconcile has read them.
+    pub(crate) fn cloud_books(&self) -> Option<HashMap<String, BookRecord>> {
+        self.known.lock().unwrap().books.clone()
     }
 
     /// Whether the startup pull changed positions.

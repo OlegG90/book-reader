@@ -723,7 +723,9 @@ pub(crate) fn sync_removed_books(store: State<Store>, engine: State<SyncEngine>)
     if removed_here.is_empty() {
         return Vec::new();
     }
-    let latest = latest_books(&store, &transports()).unwrap_or_default();
+    // What the last reconcile read, so the page shows at once; the clouds
+    // are asked only before the first one.
+    let latest = engine.cloud_books().or_else(|| latest_books(&store, &transports())).unwrap_or_default();
     removed_here
         .iter()
         .filter_map(|fingerprint| {
@@ -1323,6 +1325,20 @@ mod tests {
         assert_eq!((missing.len(), missing[0].name.as_str()), (1, "A/Book.epub"));
         assert!(pull_book_from_cloud(&other, &[&via], &fp).unwrap());
         assert_eq!(std::fs::read(other_root.join("Unknown Author/Book.epub")).unwrap(), b"the book");
+    }
+
+    #[test]
+    fn a_reconcile_keeps_what_the_clouds_hold_for_the_removed_page() {
+        let cloud = MemCloud::new(false);
+        let via = CloudTransport(&cloud);
+        let (_dir, store, books, _root) = library_with(&[("A/Book.epub", "the book")]);
+        let fp = books.snapshot(&store, &library_root(&store).unwrap()).into_iter().next().unwrap().fingerprint;
+        assert!(push_book_to_cloud(&store, &books, &[&via], &fp, &mut Default::default()).unwrap());
+        let known = super::engine::reconcile(&store, &books, &[&via]).known.unwrap();
+        assert!(known.in_clouds.contains(&fp));
+        assert_eq!(known.books.unwrap()[&fp].name, "A/Book.epub");
+        // No cloud read: nothing is learned, so what was known stays.
+        assert_eq!(super::engine::reconcile(&store, &books, &[]).known, None);
     }
 
     #[test]
