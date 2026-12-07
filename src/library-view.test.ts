@@ -13,6 +13,7 @@ function setup(view: View | null, catalogsBack = false, seriesBack = false, hasB
     getSettings: () => ({}) as Settings,
     changeSettings: () => {},
     showError: () => {},
+    showOpenError: () => {},
     showView: to => void shown.push(to),
     closePanels: () => {},
     setTitle: () => {},
