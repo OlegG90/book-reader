@@ -27,7 +27,7 @@ import { closePopup, confirmDialog } from './book-menu'
 import { icon } from './icons'
 import { sidebarResizer } from './sidebar-resize'
 import { createSourcesPanel } from './sources-panel'
-import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type SettingsSection } from './settings-panel'
+import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type QuietDevice, type SettingsSection } from './settings-panel'
 import { createRemovedView, type RemovedBook } from './removed-view'
 import { initBackButton, initBrightness, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, pollOauthAnswer, setNavigationBar, setReading } from './platform'
 import { createReadingView, type AddMode, type Offer } from './reading-view'
@@ -443,6 +443,18 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
   checkForUpdate: () => invoke('check_for_update'),
   openLatestRelease: () => void invoke('open_latest_release').catch(console.error),
   organizeLibrary: () => void library.organize(),
+  checkDevices: () => void checkDevices(),
+  forgetDevices: devices => {
+    const n = devices.length
+    const named = devices.map(d => `${d.name ?? 'A device without a name'} (last wrote on ${new Date(d.last).toLocaleDateString()})`)
+    void confirmDialog({
+      title: `Forget ${n === 1 ? 'the device' : `${n} devices`}?`,
+      text: `${named.join('; ')}. Their files leave the clouds; positions, books and catalogs that only they held are kept by this device. A device that comes back later syncs again as before.`,
+      confirm: 'Forget',
+    }).then(ok => {
+      if (ok) void invoke('sync_forget_devices', { ids: devices.map(d => d.id) }).then(checkDevices, e => showError("Can't forget the devices", e))
+    })
+  },
   // The library's settings are pages of its navigation, which follows the move.
   openSection: section => (library.isSettingsEmbedded() ? showView(`settings:${section}`) : settingsPage.showSection(section)),
   sectionShown: (section, visible) => setNavVisible(`settings:${section}`, visible),
@@ -721,6 +733,16 @@ async function refreshCloudStatus() {
       })
     : []
   removedView.show(removed)
+}
+
+/** Asks the clouds which other devices wrote nothing for 180 days, for Settings › Sync. */
+async function checkDevices() {
+  if (!cloudReady()) return
+  const quiet = await invoke<QuietDevice[]>('sync_quiet_devices').catch(e => {
+    console.error(e)
+    return null
+  })
+  settingsPage.setQuietDevices(quiet)
 }
 
 /** Removed is in the pane only while a cloud syncs; leaving it shows the books. */

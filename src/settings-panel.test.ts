@@ -30,6 +30,8 @@ function page(found: Promise<{ latest: string; newer: boolean }> = Promise.resol
     connectWebdav: vi.fn(() => Promise.resolve()),
     changeLibrary: vi.fn(),
     organizeLibrary: vi.fn(),
+    checkDevices: vi.fn(),
+    forgetDevices: vi.fn(),
     openSection: vi.fn(),
     sectionShown: vi.fn(),
     close: vi.fn(),
@@ -269,6 +271,24 @@ describe('settings page', () => {
     expect(actions.close).toHaveBeenCalledOnce()
   })
 
+  it('shows quiet devices in Sync and offers to forget them', () => {
+    const { host, actions, button, panel } = page()
+    const devicesRow = () => [...host.querySelectorAll('.row')].find(r => r.querySelector('.row-label')?.textContent === 'Old devices') as HTMLElement
+    expect(devicesRow().hidden).toBe(true)
+    panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }])
+    expect(devicesRow().hidden).toBe(false)
+    panel.showSection('sync')
+    expect(actions.checkDevices).toHaveBeenCalledOnce()
+    expect(button('Forget…').disabled).toBe(true)
+    const phone = { id: 'phone', name: 'Book Reader on Android', last: 1 }
+    panel.setQuietDevices([phone])
+    expect(devicesRow().textContent).toContain('One device has written nothing')
+    button('Forget…').click()
+    expect(actions.forgetDevices).toHaveBeenCalledWith([phone])
+    panel.setQuietDevices([])
+    expect(button('Forget…').disabled).toBe(true)
+  })
+
   it('groups the System rows into Library and History', () => {
     const { host, panel } = page()
     panel.showSection('system')
@@ -290,12 +310,12 @@ describe('settings page', () => {
     expect([...host.querySelectorAll('[role="tab"]')].map(t => t.textContent)).toEqual(['Reading', 'Catalogs', 'Sync', 'System', 'Shortcuts', 'Modules', 'About'])
   })
 
-  it('has its own Sync tab: the clouds, KOSync and the Wi-Fi rule', () => {
+  it('has its own Sync tab: the clouds, KOSync, the Wi-Fi rule and old devices', () => {
     const { host, panel } = page()
     panel.setOnPhone(true)
     const section = host.querySelector('#settings-sync')
     if (!section) throw new Error('no sync section')
-    expect([...section.querySelectorAll('.row-label')].map(l => l.textContent)).toEqual(['Dropbox', 'OneDrive', 'Google Drive', 'WebDAV', 'Sync folder', 'KOSync', 'Sync books only on Wi-Fi'])
+    expect([...section.querySelectorAll('.row-label')].map(l => l.textContent)).toEqual(['Dropbox', 'OneDrive', 'Google Drive', 'WebDAV', 'Sync folder', 'KOSync', 'Sync books only on Wi-Fi', 'Old devices'])
   })
 
   /** The Sync tab's status line, without its Modules… button. */

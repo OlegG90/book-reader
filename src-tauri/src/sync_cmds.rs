@@ -21,6 +21,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 
+pub(crate) mod devices;
 mod engine;
 pub(crate) use engine::{start as start_engine, SyncEngine};
 
@@ -93,6 +94,12 @@ trait Transport {
         let _ = (store, fingerprint, record, bytes);
         Ok(false)
     }
+    /// Forgets this device's removal records older than `synckit::KEEP_MS`
+    /// in the cloud; true when its manifest changed.
+    fn tidy_removals(&self, store: &Store, now: u64) -> Result<bool, SyncError> {
+        let _ = (store, now);
+        Ok(false)
+    }
 }
 
 /// Progress sync through the catalog server (see kosync.rs).
@@ -145,9 +152,8 @@ impl Transport for CloudTransport<'_> {
     }
 
     fn push(&self, store: &Store, book: &BookKey, cfi: &str, fraction: f64) -> Result<(), SyncError> {
-        let local = store.read(|s| s.positions.clone());
         let device_id = device_id(store)?;
-        cloud::push(self.0, local, book.fingerprint, cfi, fraction, DEVICE_NAME, &device_id)
+        cloud::push(self.0, || store.read(|s| s.positions.clone()), book.fingerprint, cfi, fraction, DEVICE_NAME, &device_id)
     }
 
     fn remote(&self, _store: &Store) -> Option<HashMap<String, RemoteRecord>> {
@@ -176,6 +182,10 @@ impl Transport for CloudTransport<'_> {
 
     fn remove_book(&self, store: &Store, fingerprint: &str, record: &cloud::BookRecord) -> Result<(), SyncError> {
         cloud::remove_book(self.0, &device_id(store)?, fingerprint, record)
+    }
+
+    fn tidy_removals(&self, store: &Store, now: u64) -> Result<bool, SyncError> {
+        cloud::tidy_removals(self.0, &device_id(store)?, now)
     }
 
     fn space(&self) -> Option<(u64, u64)> {
@@ -1240,7 +1250,7 @@ mod tests {
     #[test]
     fn two_devices_keep_their_own_files_and_see_each_others() {
         let cloud = MemCloud::new(false);
-        crate::cloud::push(&cloud, HashMap::new(), "fp", "epubcfi(/6/2)", 0.2, "PC", "pc").unwrap();
+        crate::cloud::push(&cloud, HashMap::new, "fp", "epubcfi(/6/2)", 0.2, "PC", "pc").unwrap();
         assert_eq!(cloud.names(), ["positions-pc.json"], "only its own file");
         // The phone read on later.
         cloud.files.lock().unwrap().insert("positions-phone.json".into(), positions_file(&[("fp", "epubcfi(/6/9)", u64::MAX, "phone")]));
@@ -1398,13 +1408,13 @@ mod tests {
     #[test]
     fn positions_round_trip_through_a_cloud() {
         let cloud = MemCloud::new(false);
-        crate::cloud::push(&cloud, HashMap::new(), "fp", "epubcfi(/6/4)", 0.4, "Phone", "phone-id").unwrap();
+        crate::cloud::push(&cloud, HashMap::new, "fp", "epubcfi(/6/4)", 0.4, "Phone", "phone-id").unwrap();
         let progress = crate::cloud::pull(&cloud, "fp").unwrap();
         assert_eq!((progress.progress.as_str(), progress.device_id.as_str()), ("epubcfi(/6/4)", "phone-id"));
         // The startup pull gives a library book never opened here the cloud's place.
         let (_dir, store, books, _root) = library_with(&[("Book.epub", "bytes")]);
         let fp = books.snapshot(&store, &library_root(&store).unwrap()).into_iter().next().unwrap().fingerprint;
-        crate::cloud::push(&cloud, HashMap::new(), &fp, "epubcfi(/6/8)", 0.7, "Phone", "phone-id").unwrap();
+        crate::cloud::push(&cloud, HashMap::new, &fp, "epubcfi(/6/8)", 0.7, "Phone", "phone-id").unwrap();
         assert_eq!(pull_all_clouds(&store, &books, &[&CloudTransport(&cloud)]).unwrap(), 1);
         assert_eq!(store.read(|s| s.positions[&fp].cfi.clone()), "epubcfi(/6/8)");
     }

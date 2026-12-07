@@ -422,7 +422,7 @@ mod tests {
         assert_eq!(cloud.ready().unwrap_err().kind, Kind::NotConnected);
         cloud.set(Some(folder(dir.path()).unwrap()));
         assert!(cloud.connected());
-        crate::cloud::push(&cloud, Default::default(), "fp", "epubcfi(/6/2)", 0.5, "PC", "pc").unwrap();
+        crate::cloud::push(&cloud, std::collections::HashMap::new, "fp", "epubcfi(/6/2)", 0.5, "PC", "pc").unwrap();
         assert_eq!(cloud.list("positions-").unwrap(), ["positions-pc.json"]);
         assert_eq!(crate::cloud::pull(&cloud, "fp").unwrap().progress, "epubcfi(/6/2)");
         assert_eq!(cloud.get("missing.json").unwrap(), None);

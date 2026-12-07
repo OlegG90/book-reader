@@ -153,6 +153,8 @@ pub fn run() {
             sync_cmds::sync_wake,
             sync_cmds::sync_flush,
             sync_cmds::sync_pulled,
+            sync_cmds::devices::sync_quiet_devices,
+            sync_cmds::devices::sync_forget_devices,
             library_cmds::add_to_library,
             books::decline_library,
             books::get_bookmarks,

@@ -266,9 +266,15 @@ fn apply(store: &Store, others: Catalogs) -> CmdResult<bool> {
 /// None while Catalogs is off. (Progress sync may be off: it is about
 /// reading positions.)
 fn clouds(store: &Store) -> Vec<&'static dyn CloudStore> {
-    let on = |cloud: &&dyn CloudStore| store.read(|s| !modules::is_off(s, modules::id::CATALOGS) && !modules::is_off(s, cloud.module()));
-    cloud::stores().into_iter().filter(on).filter(|cloud| cloud.connected()).collect()
+    cloud::stores().into_iter().filter(|cloud| goes_through(store, *cloud) && cloud.connected()).collect()
 }
+
+/// Whether the list goes through this cloud while it is connected: its
+/// module and Catalogs are on.
+pub fn goes_through(store: &Store, cloud: &dyn CloudStore) -> bool {
+    store.read(|s| !modules::is_off(s, modules::id::CATALOGS) && !modules::is_off(s, cloud.module()))
+}
+
 
 /// Brings this device's catalogs and the clouds' into step; true when the
 /// catalogs here changed.

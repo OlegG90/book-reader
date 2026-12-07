@@ -12,7 +12,7 @@ use crate::store::Position;
 use crate::sync_error::{Kind, SyncError};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use synckit::{Format, Layout, Member, Precondition, Register, Revision, StoreError};
 
 /// One cloud as the sync code sees it: named files in the app's own folder,
@@ -253,22 +253,41 @@ pub fn pull(store: &dyn CloudStore, fingerprint: &str) -> Option<kosync::Progres
     })
 }
 
-/// Writes this device's positions file: every local position, with the open
-/// book's new one, stamped with this device. Only this device writes it, so
-/// nothing needs reading first.
+/// Held while this device writes its own positions file, and while it writes
+/// its own manifest: forgetting devices changes both, and must not cross a
+/// push or an upload that writes them from what it read before.
+static POSITIONS_FILE: Mutex<()> = Mutex::new(());
+static BOOKS_FILE: Mutex<()> = Mutex::new(());
+
+/// Waits for the other writers of a file of this device's, and keeps them out.
+fn hold(file: &'static Mutex<()>) -> MutexGuard<'static, ()> {
+    file.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Writes this device's positions file: every local position (read once the
+/// file is free), with the open book's new one, stamped with this device.
+/// Only this device writes it, so nothing needs reading first.
 pub fn push(
     store: &dyn CloudStore,
-    mut local: HashMap<String, Position>,
+    local: impl FnOnce() -> HashMap<String, Position>,
     fingerprint: &str,
     cfi: &str,
     fraction: f64,
     device: &str,
     device_id: &str,
 ) -> Result<(), SyncError> {
+    let _held = hold(&POSITIONS_FILE);
+    let mut local = local();
+    local.insert(fingerprint.into(), Position { cfi: cfi.into(), fraction, time: crate::clock::now_ms(), by: None });
+    write_positions(store, &local, device, device_id)
+}
+
+/// Writes this device's positions file from the local positions, each under
+/// the device that saved it. The caller holds `POSITIONS_FILE`.
+fn write_positions(store: &dyn CloudStore, local: &HashMap<String, Position>, device: &str, device_id: &str) -> Result<(), SyncError> {
     let pushed = (|| {
         let bound = Bound::of(store)?;
-        local.insert(fingerprint.into(), Position { cfi: cfi.into(), fraction, time: crate::clock::now_ms(), by: None });
-        let mine = own_records(&local, device, device_id)
+        let mine = own_records(local, device, device_id)
             .into_iter()
             .map(|(key, record)| {
                 let (time, device) = (record.time, record.device_id.clone());
@@ -349,6 +368,7 @@ pub fn space(store: &dyn CloudStore) -> Option<(u64, u64)> {
 /// (so every device learns of it, and the book isn't uploaded again), then
 /// the file is deleted.
 pub fn remove_book(store: &dyn CloudStore, device_id: &str, fingerprint: &str, record: &BookRecord) -> Result<(), SyncError> {
+    let _held = hold(&BOOKS_FILE);
     let removed = Bound::of(store).and_then(|bound| {
         let gone = BookRecord { removed: Some(crate::clock::now_ms()), ..record.clone() };
         synckit::record_member(&bound, &books_layout(), device_id, &BooksFile, member(fingerprint, &gone)?)?;
@@ -361,6 +381,7 @@ pub fn remove_book(store: &dyn CloudStore, device_id: &str, fingerprint: &str, r
 /// manifest; true when the cloud gained the book.
 pub fn push_book(store: &dyn CloudStore, device_id: &str, fingerprint: &str, record: &BookRecord, bytes: &[u8]) -> Result<bool, SyncError> {
     let layout = books_layout();
+    let _held = hold(&BOOKS_FILE);
     let pushed = Bound::of(store).and_then(|bound| {
         push_book_missing(
             fingerprint,
@@ -381,6 +402,88 @@ pub fn push_book(store: &dyn CloudStore, device_id: &str, fingerprint: &str, rec
         )
     });
     settle(store, pushed)
+}
+
+/// Forgets, in this device's manifest, the books removed from the clouds more
+/// than `synckit::KEEP_MS` ago (see Devices gone quiet in the spec); true when
+/// the manifest changed.
+pub fn tidy_removals(store: &dyn CloudStore, device_id: &str, now: u64) -> Result<bool, SyncError> {
+    let _held = hold(&BOOKS_FILE);
+    let tidied = Bound::of(store).and_then(|bound| Ok(synckit::tidy_removals(&bound, &books_layout(), device_id, &BooksFile, now)?));
+    settle(store, tidied)
+}
+
+/// When each other device last wrote its positions and books to the cloud
+/// (ms): the newest time in its files, which stays put once the device is gone.
+pub fn device_writes(store: &dyn CloudStore, device_id: &str) -> Result<HashMap<String, u64>, SyncError> {
+    let read = Bound::of(store).and_then(|bound| {
+        let mut last = synckit::last_written(&bound, &positions_layout(), device_id, &PositionsFile)?;
+        keep_newest(&mut last, synckit::last_written(&bound, &books_layout(), device_id, &BooksFile)?);
+        Ok(last)
+    });
+    settle(store, read)
+}
+
+/// Adds times by device id to `last`, keeping the newest of each.
+pub fn keep_newest(last: &mut HashMap<String, u64>, found: impl IntoIterator<Item = (String, u64)>) {
+    for (id, time) in found {
+        let newest = last.entry(id).or_default();
+        *newest = time.max(*newest);
+    }
+}
+
+/// How another device names itself, as its own positions file says; `None`
+/// when the file names no position it saved.
+pub fn device_name(store: &dyn CloudStore, id: &str) -> Option<String> {
+    store.ready().ok()?;
+    let bytes = store.get(&positions_layout().own(id)).ok()??;
+    let registers = PositionsFile.parse(&bytes).ok()?;
+    registers.iter().filter(|r| r.device == id).find_map(|r| remote_record(r).ok()).map(|r| r.device)
+}
+
+/// Forgets devices' positions and books in the cloud (see Devices gone quiet
+/// in the spec): what only they held and still counts moves into this
+/// device's files, then theirs go. This device writes its positions file whole
+/// from its local positions, so `keep` adds the positions that moved (by book)
+/// to them and returns them all, and the file is written from those. No push
+/// of positions comes between, nor a change to this device's manifest.
+pub fn forget_devices(
+    store: &dyn CloudStore,
+    device: &str,
+    device_id: &str,
+    gone: &[String],
+    keep: impl FnOnce(&HashMap<String, RemoteRecord>) -> Result<HashMap<String, Position>, SyncError>,
+) -> Result<(), SyncError> {
+    let forgot = Bound::of(store).and_then(|bound| {
+        {
+            let _held = hold(&POSITIONS_FILE);
+            let moved = synckit::forget_registers(&bound, &positions_layout(), device_id, &PositionsFile, gone)?;
+            let moved: HashMap<String, RemoteRecord> = moved.into_iter().map(|r| Ok((r.key.clone(), remote_record(&r).map_err(SyncError::data)?))).collect::<Result<_, SyncError>>()?;
+            if !moved.is_empty() {
+                write_positions(store, &keep(&moved)?, device, device_id)?;
+            }
+        }
+        let _held = hold(&BOOKS_FILE);
+        Ok(synckit::forget_members(&bound, &books_layout(), device_id, &BooksFile, gone)?)
+    });
+    settle(store, forgot)
+}
+
+/// Deletes devices' lists of catalogs from the cloud, once this device's own
+/// list is there: written after merging theirs, it keeps what they held. A
+/// cloud without it keeps theirs too.
+pub fn forget_catalogs(store: &dyn CloudStore, device_id: &str, gone: &[String]) -> Result<(), SyncError> {
+    let forgot = store.ready().and_then(|()| {
+        let listed = store.list(&catalogs_layout().prefix)?;
+        if !listed.contains(&catalogs_file(device_id)) {
+            return Ok(());
+        }
+        for name in gone.iter().map(|id| catalogs_file(id)).filter(|name| listed.contains(name)) {
+            store.delete(&name)?;
+        }
+        Ok(())
+    });
+    settle(store, forgot)
 }
 
 /// A book record as a member of the set of books.
@@ -689,7 +792,7 @@ mod tests {
         let cloud = mem::MemCloud::new(false);
         let mut local = HashMap::new();
         local.insert("old".into(), position("a", 100));
-        push(&cloud, local, "fp", "b", 0.5, "PC", "pc").unwrap();
+        push(&cloud, || local, "fp", "b", 0.5, "PC", "pc").unwrap();
         let file: SyncFile = serde_json::from_slice(&cloud.get("positions-pc.json").unwrap().unwrap()).unwrap();
         assert_eq!((file.version, file.positions.len(), file.positions["fp"].device_id.as_str()), (1, 2, "pc"));
         // A released version's file of another device, and the legacy shared one, merge in.
@@ -706,6 +809,39 @@ mod tests {
         assert!(mine["fp"].removed.is_some(), "the removal is in this device's manifest");
         assert!(book_events(&cloud).unwrap().unwrap()["fp"].removed.is_some());
         assert_eq!(manifest(&cloud).unwrap(), Some(HashMap::new()));
+    }
+
+    #[test]
+    fn a_forgotten_device_s_files_go_and_what_only_it_held_stays() {
+        let cloud = mem::MemCloud::new(false);
+        let theirs = |positions: Vec<(&str, RemoteRecord)>| {
+            serde_json::to_vec(&SyncFile { version: 1, positions: positions.into_iter().map(|(k, r)| (k.to_string(), r)).collect() }).unwrap()
+        };
+        cloud.put("positions-phone.json", &theirs(vec![("only", record("a", 300)), ("both", record("old", 100))])).unwrap();
+        cloud.put("catalogs-phone.json", b"{}").unwrap();
+        let mut local = HashMap::new();
+        local.insert("both".to_string(), position("new", 200));
+        write_positions(&cloud, &local, "PC", "pc").unwrap();
+        push_book(&cloud, "phone", "fp", &book_record("Book.epub"), b"bytes").unwrap();
+
+        let last = device_writes(&cloud, "pc").unwrap();
+        assert_eq!(last.keys().collect::<Vec<_>>(), ["phone"], "this device is never offered");
+        assert_eq!(device_name(&cloud, "phone").as_deref(), Some("phone"));
+
+        cloud.put("catalogs-pc.json", b"{}").unwrap();
+        let mut moved = Vec::new();
+        forget_devices(&cloud, "PC", "pc", &["phone".to_string()], |m| {
+            moved = m.keys().cloned().collect();
+            Ok(local.clone())
+        })
+        .unwrap();
+        forget_catalogs(&cloud, "pc", &["phone".to_string()]).unwrap();
+        assert_eq!(moved, ["only"], "only the position no one else holds newer moves");
+        assert!(cloud.names().iter().all(|name| !name.contains("phone")), "{:?}", cloud.names());
+        // The positions file is written from what this device keeps, so the
+        // caller must add what moved: here it doesn't, and the position goes.
+        assert!(!remote_positions(&cloud).unwrap().contains_key("only"));
+        assert!(manifest(&cloud).unwrap().unwrap().contains_key("fp"), "its book stays in the clouds");
     }
 
     /// A cloud whose every file call fails with `kind`.
@@ -758,7 +894,7 @@ mod tests {
     fn each_kind_of_failure_is_handled_its_own_way() {
         // No login: nothing to report, nothing to retry.
         let store = failing(Kind::NotConnected);
-        assert_eq!(push(&store, HashMap::new(), "fp", "a", 0.5, "pc", "pc").unwrap_err().kind, Kind::NotConnected);
+        assert_eq!(push(&store, HashMap::new, "fp", "a", 0.5, "pc", "pc").unwrap_err().kind, Kind::NotConnected);
         assert_eq!(store.errors.last(), None);
         // A turned-down login shows.
         let store = failing(Kind::Rejected);
