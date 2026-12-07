@@ -80,7 +80,7 @@ const reading = createReadingView({
   getSettings: () => settings,
   settingsReady,
   currentBookStyle,
-  showLibraryScreen: () => library.showScreen(),
+  showLibraryScreen: () => library.showScreen(true),
   showError,
   onKey,
   onPointer,
@@ -829,11 +829,11 @@ appWindow.onFocusChanged(({ payload: focused }) => {
   if (focused) wakeSync()
   if (!focused || !libraryVisible() || Date.now() - lastFocusRescan < FOCUS_RESCAN_MS) return
   lastFocusRescan = Date.now()
-  void library.refreshScreen()
+  void library.refreshScreen(true)
 })
 // Books were added or renamed (by this or another window).
 appWindow.listen('library-updated', () => {
-  if (libraryVisible()) void library.refreshScreen()
+  if (libraryVisible()) void library.refreshScreen(true)
 })
 $('offer-move').addEventListener('click', () => void addToLibrary('move'))
 $('offer-copy').addEventListener('click', () => void addToLibrary('copy'))
@@ -863,7 +863,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) return void reading.sync.push()
   wakeSync()
   // The phone can't watch its library folder: books copied in meanwhile show up now.
-  if (isAndroid && libraryVisible()) void library.refreshScreen()
+  if (isAndroid && libraryVisible()) void library.refreshScreen(true)
 })
 // ...and every so often while the library shows (Windows watches the folder instead).
 if (isAndroid) setInterval(() => !document.hidden && libraryVisible() && void library.refreshScreen(true), PHONE_RESCAN_MS)
@@ -976,13 +976,13 @@ void drainOauthAnswer()
 // The sync engine's startup pull brought newer positions: Continue reading
 // shows the fresh percent, and opening such a book goes straight to it. The
 // pull may have finished before this window listened, so it asks too.
-void appWindow.listen('sync-positions-updated', () => void library.refreshScreen()).then(() =>
+void appWindow.listen('sync-positions-updated', () => void library.refreshScreen(true)).then(() =>
   invoke<boolean>('sync_pulled').then(pulled => {
-    if (pulled) void library.refreshScreen()
+    if (pulled) void library.refreshScreen(true)
   }),
 )
 // Books downloaded from a cloud have landed in the library.
-appWindow.listen('sync-books-arrived', () => void library.refreshScreen())
+appWindow.listen('sync-books-arrived', () => void library.refreshScreen(true))
 // The engine learned where books are (an upload, a reconcile): the cards' cloud marks follow.
 appWindow.listen('sync-states-changed', () => {
   library.refreshCloudMarks()

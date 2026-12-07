@@ -101,8 +101,10 @@ export interface LibraryView {
   showBookDetails(fingerprint: string, title: string): void
   /** The organize preview is open. */
   isOrganizeOpen(): boolean
-  showScreen(): Promise<void>
-  /** Rescans the library and the history; a `quiet` look (the phone's every 30 s) redraws only what changed. */
+  /** Shows the library; `quiet` when the app came back to it by itself (a book closed), see `refreshScreen`. */
+  showScreen(quiet?: boolean): Promise<void>
+  /** Rescans the library and the history. A `quiet` look (one the reader didn't ask for) redraws only what
+  changed, and has the clouds compared only when books came or went. */
   refreshScreen(quiet?: boolean): Promise<void>
   /** Redraws the cards' cloud marks from what the sync engine last learned. */
   refreshCloudMarks(): void
@@ -221,7 +223,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
   }
 
   /** The window without a book: the library, or the first-run folder choice. */
-  async function showScreen() {
+  async function showScreen(quiet = false) {
     deps.setTitle('Book Reader')
     document.body.classList.add('library-mode')
     embedSettings(true)
@@ -234,7 +236,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
       $('setup-default').focus()
       return
     }
-    await refreshScreen()
+    await refreshScreen(quiet)
     // The library keeps the page it showed; at first, the history if there is one.
     deps.showView(deps.getView() ?? homeView())
   }
