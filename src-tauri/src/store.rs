@@ -15,8 +15,11 @@ pub struct State {
     /// Reading positions keyed by book fingerprint.
     pub positions: HashMap<String, Position>,
     pub window: Option<WindowGeometry>,
-    /// Recently opened books, newest first.
+    /// Recently read books, newest first (see `State::in_reading_order`).
     pub recent: Vec<RecentBook>,
+    /// When the history was last cleared (ms): positions from other devices
+    /// older than that bring no book back to it.
+    pub recent_cleared: u64,
     /// The library folder; `None` until the first-run choice is made.
     pub library: Option<PathBuf>,
     /// Fingerprints of books the reader never wants offered for the library.
@@ -111,7 +114,11 @@ pub struct Pending {
 }
 
 /// How many books the start screen lists.
-const RECENT_LIMIT: usize = 10;
+pub const RECENT_LIMIT: usize = 10;
+
+/// A book read this far counts as finished (books often end in notes); the
+/// frontend's `FINISHED_AT` is the same.
+pub const FINISHED_AT: f64 = 0.98;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecentBook {
@@ -120,9 +127,27 @@ pub struct RecentBook {
     pub author: String,
     /// Links the entry to its saved position (for "% read").
     pub fingerprint: String,
+    /// When it was opened here (ms); 0 for a book that joined from another
+    /// device, and for entries older than this field.
+    #[serde(default)]
+    pub opened: u64,
 }
 
 impl State {
+    /// When a history book was last read: its newest position, wherever it
+    /// was saved, or its opening here if that came later.
+    pub fn read_at(&self, book: &RecentBook) -> u64 {
+        self.positions.get(&book.fingerprint).map_or(0, |p| p.time).max(book.opened)
+    }
+
+    /// History books in reading order, newest first, so every device lists
+    /// the same books the same way; as many as the history keeps.
+    pub fn in_reading_order(&self, mut books: Vec<RecentBook>) -> Vec<RecentBook> {
+        books.sort_by_key(|book| std::cmp::Reverse(self.read_at(book)));
+        books.truncate(RECENT_LIMIT);
+        books
+    }
+
     /// Puts a book at the top of the recent list, once (by fingerprint, like
     /// positions), keeping the list short.
     pub fn remember(&mut self, book: RecentBook) {
@@ -251,6 +276,7 @@ mod tests {
             title: path.into(),
             author: String::new(),
             fingerprint: path.into(),
+            opened: 0,
         };
         let mut state = State::default();
         for i in 0..12 {
@@ -261,6 +287,23 @@ mod tests {
         assert_eq!(paths.len(), RECENT_LIMIT);
         assert_eq!(&paths[..3], ["5.epub", "11.epub", "10.epub"]);
         assert_eq!(paths.iter().filter(|p| *p == "5.epub").count(), 1);
+    }
+
+    #[test]
+    fn the_history_follows_the_newest_position_wherever_it_was_saved() {
+        let book = |name: &str, opened: u64| RecentBook {
+            path: PathBuf::from(name),
+            title: name.into(),
+            author: String::new(),
+            fingerprint: name.into(),
+            opened,
+        };
+        let at = |time: u64| Position { cfi: String::new(), fraction: 0.5, time, by: None };
+        let mut state = State { recent: vec![book("opened-here", 3_000), book("read-elsewhere", 1_000), book("old", 500)], ..State::default() };
+        state.positions.insert("read-elsewhere".into(), at(5_000));
+        state.positions.insert("opened-here".into(), at(2_000));
+        let order: Vec<_> = state.in_reading_order(state.recent.clone()).into_iter().map(|r| r.fingerprint).collect();
+        assert_eq!(order, ["read-elsewhere", "opened-here", "old"]);
     }
 
     #[test]
