@@ -52,12 +52,30 @@ export interface ModuleInfo {
   enabled: boolean
 }
 
-/** The clouds sync can run through; every connected one is used at once. */
+/** The clouds sync can run through; every connected one is used at once.
+The last two are SyncKit's stores, shown only when the backend reports them. */
 export const CLOUD_PROVIDERS = [
-  { id: 'dropbox', label: 'Dropbox' },
-  { id: 'onedrive', label: 'OneDrive' },
-  { id: 'google', label: 'Google Drive' },
+  { id: 'dropbox', label: 'Dropbox', setup: 'login' },
+  { id: 'onedrive', label: 'OneDrive', setup: 'login' },
+  { id: 'google', label: 'Google Drive', setup: 'login' },
+  { id: 'webdav', label: 'WebDAV', setup: 'form' },
+  { id: 'folder', label: 'Sync folder', setup: 'folder' },
 ] as const
+
+/** What a store's row says while it is not connected, by how it is set up:
+a login in the browser, an address in a form, or a folder picked. */
+const SETUP_TEXT = {
+  login: { idle: 'Not connected', connect: 'Connect', waiting: 'Waiting for the browser…' },
+  form: { idle: 'Not set up: a server such as a NAS at home.', connect: 'Set up…', waiting: '' },
+  folder: { idle: 'Not set up: a folder, such as a share on a NAS.', connect: 'Choose…', waiting: 'Choosing a folder…' },
+}
+
+/** A WebDAV server's setup, as the form collects it. */
+export interface WebDavSetup {
+  address: string
+  user: string
+  password: string
+}
 /** A cloud by its id. */
 export type CloudProviderId = (typeof CLOUD_PROVIDERS)[number]['id']
 
@@ -69,6 +87,8 @@ export interface CloudConnection {
   lastError: string | null
   /** Used and total space in bytes, when the cloud says. */
   space?: [number, number] | null
+  /** Where a WebDAV server or a folder is (its address, its path). */
+  detail?: string | null
 }
 
 /** "3.1 GB of 15 GB used", for a cloud's row. */
@@ -91,6 +111,8 @@ export interface PanelActions {
   connectCloud(provider: CloudProviderId): void
   /** Forgets a cloud's login; connecting again starts over. */
   disconnectCloud(provider: CloudProviderId): void
+  /** Sets up a WebDAV server to sync through; fails with a sentence. */
+  connectWebdav(setup: WebDavSetup): Promise<void>
   /** Forgets the recent books list (reading positions are kept). */
   clearHistory(): void
   /** Registers or unregisters the app for its book file types. */
@@ -219,6 +241,54 @@ function rowParts(label: string | Node, hint: string | HTMLElement, controls: HT
   return [el('div', { className: 'row-text' }, el('span', { className: 'row-label' }, label), hintEl), el('div', { className: 'row-controls' }, ...controls)]
 }
 
+/**
+ * The form that sets up a WebDAV server, under its row: the address, the user
+ * name and the password, which goes straight to the backend and never comes
+ * back. `connect` fails with the sentence the form shows; `changed` redraws the
+ * rows when the form opens or closes.
+ */
+function createWebdavForm(connect: (setup: WebDavSetup) => Promise<void>, changed: () => void) {
+  const field = (label: string, props: object) => {
+    const input = el('input', props) as HTMLInputElement
+    return { input, label: el('label', { className: 'stacked' }, label, input) }
+  }
+  const address = field('Address', { type: 'url', placeholder: 'http://nas:5000/Sync/Books', required: true, spellcheck: false })
+  const user = field('User name', { type: 'text', autocomplete: 'username', spellcheck: false })
+  const password = field('Password', { type: 'password', autocomplete: 'current-password' })
+  const error = el('p', { className: 'error', hidden: true })
+  const submit = el('button', { type: 'submit', textContent: 'Connect' }) as HTMLButtonElement
+  const cancel = el('button', { type: 'button', textContent: 'Cancel', onclick: () => close() })
+  const form = el('form', { className: 'source-form webdav-form', hidden: true }, address.label, user.label, password.label, error, el('p', { className: 'buttons' }, submit, cancel)) as HTMLFormElement
+  const state = {
+    form,
+    open: false,
+    /** Opens the form: the panel shows it first, so the address can take the focus. */
+    show() {
+      state.open = true
+      error.hidden = true
+      changed()
+      address.input.focus()
+    },
+  }
+  const close = () => {
+    state.open = false
+    password.input.value = ''
+    changed()
+  }
+  form.onsubmit = event => {
+    event.preventDefault()
+    submit.disabled = true
+    error.hidden = true
+    void connect({ address: address.input.value.trim(), user: user.input.value.trim(), password: password.input.value })
+      .then(close, (e: unknown) => {
+        error.textContent = String(e)
+        error.hidden = false
+      })
+      .finally(() => (submit.disabled = false))
+  }
+  return state
+}
+
 /** A settings row: what it is and a hint on the left, its controls on the right. */
 export function row(label: string | Node, hint: string | HTMLElement, ...controls: HTMLElement[]) {
   return el('div', { className: 'row' }, ...rowParts(label, hint, controls))
@@ -301,6 +371,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     const button = el('button', { type: 'button' }) as HTMLButtonElement
     return { provider, hint, button, row: row(provider.label, hint, button) }
   })
+  const webdavForm = createWebdavForm(setup => actions.connectWebdav(setup), () => refreshSync())
   let cloudStates: CloudConnection[] = []
   // Clouds whose login is open in the browser, until their state comes back.
   const waiting = new Set<string>()
@@ -332,26 +403,39 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     for (const { provider, hint, button, row } of cloudRows) {
       const state = cloudStates.find(c => c.id === provider.id)
       const off = modulesOff.includes(cloudModuleId(provider.id))
-      cloudsOn ||= !off
-      row.hidden = (off || !carries) && !state?.connected
+      const text = SETUP_TEXT[provider.setup]
+      // The stores set up without a login come from SyncKit, and exist only
+      // in builds that report them.
+      const built = provider.setup === 'login' || !!state
+      cloudsOn ||= built && !off
+      row.hidden = ((off || !carries) && !state?.connected) || !built
       cloudShown ||= !row.hidden
       hint.title = state?.lastError ?? ''
+      if (provider.setup === 'form') webdavForm.form.hidden = row.hidden || !!state?.connected || !webdavForm.open
       if (state?.connected && !off && carries) through.push(provider.label)
       if (state?.connected) {
         const space = state.space ? ` ${spaceText(state.space)}.` : ''
+        const where = state.detail ? `${state.detail}. ` : ''
         if (off) hint.textContent = 'Turned off in Modules; disconnect to forget the login.'
         else if (!carries) hint.textContent = 'Nothing syncs through it while progress sync and catalogs are turned off.'
-        else hint.textContent = state.lastError ?? `${carried} through it.${space}`
+        else hint.textContent = state.lastError ?? `${where}${carried} through it.${space}`
         button.textContent = 'Disconnect'
         button.disabled = false
         button.onclick = () => actions.disconnectCloud(provider.id)
       } else if (waiting.has(provider.id)) {
-        hint.textContent = 'Waiting for the browser…'
+        hint.textContent = text.waiting
         button.textContent = 'Connect'
         button.disabled = true
+      } else if (provider.setup === 'form') {
+        hint.textContent = off ? `Turn on ${provider.label} in Modules to set it up.` : text.idle
+        button.textContent = text.connect
+        button.disabled = off || webdavForm.open
+        button.onclick = () => {
+          webdavForm.show()
+        }
       } else {
-        hint.textContent = off ? `Turn on ${provider.label} in Modules to connect.` : 'Not connected'
-        button.textContent = 'Connect'
+        hint.textContent = off ? `Turn on ${provider.label} in Modules to connect.` : text.idle
+        button.textContent = text.connect
         button.disabled = off
         button.onclick = () => {
           waiting.add(provider.id)
@@ -467,7 +551,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       el('p', { className: 'muted', textContent: "Turn off what this install doesn't need. A disabled module hides from the interface." }),
       modules,
     ],
-    sync: [syncStatus, group('Clouds', ...cloudRows.map(c => c.row)), kosyncRow, booksWifiRow],
+    sync: [syncStatus, group('Clouds', ...cloudRows.flatMap(c => (c.provider.setup === 'form' ? [c.row, webdavForm.form] : [c.row]))), kosyncRow, booksWifiRow],
     system: [
       group('Library', libraryRow, offerRow, trayRow),
       group('History', continueRow, clearRow),

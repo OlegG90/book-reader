@@ -48,6 +48,8 @@ pub mod id {
     pub const DROPBOX: &str = "capability:dropbox";
     pub const ONEDRIVE: &str = "capability:onedrive";
     pub const GOOGLE_DRIVE: &str = "capability:googledrive";
+    pub const WEBDAV: &str = "capability:webdav";
+    pub const FOLDER: &str = "capability:folder";
 }
 
 /// One layer-1 module and everything about it that never changes at runtime.
@@ -158,6 +160,26 @@ fn definitions() -> Vec<Def> {
             needs_network: true,
             optional: true,
         },
+        #[cfg(feature = "sync")]
+        Def {
+            id: id::WEBDAV,
+            kind: ModuleKind::Capability,
+            label: "WebDAV",
+            hint: "Sync reading positions, books and catalogs through a WebDAV server, such as a NAS at home.",
+            extensions: &[],
+            needs_network: true,
+            optional: true,
+        },
+        #[cfg(feature = "sync")]
+        Def {
+            id: id::FOLDER,
+            kind: ModuleKind::Capability,
+            label: "Sync folder",
+            hint: "Sync reading positions, books and catalogs through a folder, such as a share on a NAS.",
+            extensions: &[],
+            needs_network: false,
+            optional: true,
+        },
     ]
 }
 
@@ -245,10 +267,13 @@ mod tests {
         Map::from_iter([("disabledModules".into(), json!(names))])
     }
 
+    /// How many modules this build has: the sync stores come with SyncKit.
+    const MODULES: usize = if cfg!(feature = "sync") { 12 } else { 10 };
+
     #[test]
     fn list_reflects_settings() {
         let all = list(&state_with(Map::new()));
-        assert_eq!(all.len(), 10);
+        assert_eq!(all.len(), MODULES);
         assert!(all.iter().all(|m| m.enabled));
         let some = list(&state_with(disabled(&[id::FB2])));
         assert!(!some.iter().find(|m| m.id == id::FB2).unwrap().enabled);
@@ -263,7 +288,7 @@ mod tests {
         // Unknown ids change nothing; corrupt shapes mean nothing is off.
         let state = state_with(disabled(&[id::FB2, "wizardry:fireball"]));
         assert!(is_off(&state, id::FB2));
-        assert_eq!(list(&state).len(), 10);
+        assert_eq!(list(&state).len(), MODULES);
         let state = state_with(Map::from_iter([("disabledModules".into(), json!("fb2"))]));
         assert!(!is_off(&state, id::FB2));
         let state = state_with(Map::from_iter([("disabledModules".into(), json!([42]))]));

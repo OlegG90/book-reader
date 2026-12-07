@@ -10,4 +10,6 @@ export const MODULE = {
   dropbox: 'capability:dropbox',
   oneDrive: 'capability:onedrive',
   googleDrive: 'capability:googledrive',
+  webdav: 'capability:webdav',
+  folder: 'capability:folder',
 } as const

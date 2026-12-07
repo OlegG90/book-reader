@@ -12,18 +12,16 @@ mod console;
 #[cfg_attr(mobile, allow(dead_code))]
 mod data_dir;
 mod discover;
-mod dropbox;
 mod fingerprint;
 mod formats;
-mod google;
+#[cfg_attr(not(feature = "sync"), path = "kit_stores_off.rs")]
+mod kit_stores;
 mod kosync;
 mod library;
 mod metadata;
 mod modules;
 mod naming;
 mod net;
-mod oauth;
-mod onedrive;
 mod opds;
 mod opds2;
 mod paths;
@@ -111,6 +109,8 @@ pub fn run() {
             system_cmds::cloud_connections,
             system_cmds::cloud_connect,
             system_cmds::cloud_disconnect,
+            system_cmds::webdav_connect,
+            system_cmds::folder_connect,
             system_cmds::google_connect_android,
             system_cmds::google_finish,
             system_cmds::google_take_answer,
@@ -193,6 +193,7 @@ pub fn run() {
             #[cfg(mobile)]
             let data_dir = Some(app.path().app_data_dir()?);
             app.manage(Store::load(data_dir::resolve_state_file(data_dir.as_deref())));
+            kit_stores::restore(app.handle());
             sync_cmds::start_engine(app.handle());
             #[cfg(windows)]
             watch::start(app.handle());

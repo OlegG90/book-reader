@@ -17,6 +17,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 name = "breader"
 path = "src/main.rs"
 
+[features]
+default = ["sync"]
+# The stores SyncKit gives: the clouds, a WebDAV server, a folder. Without
+# them the app syncs through KOSync alone, on SyncKit's engine.
+sync = ["synckit/webdav", "synckit/folder", "synckit/dropbox", "synckit/gdrive", "synckit/onedrive"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 serde_json = "1"
@@ -36,6 +42,8 @@ base64 = "0.23.1"
 url = "2.5.9"
 md-5 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+# The sync engine; its stores come with the `sync` feature.
+synckit = { git = "https://github.com/OlegG90/synckit", tag = "v0.1.0", default-features = false }
 
 # Windows only: file associations and the console for --help / --version.
 [target.'cfg(windows)'.dependencies]

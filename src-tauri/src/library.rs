@@ -220,7 +220,7 @@ fn cache_cover(cache: &Cache, fingerprint: &str, cover: Option<metadata::Cover>)
 }
 
 /// "Some Book.fb2.zip" -> "Some Book".
-fn title_from_file_name(path: &Path) -> String {
+pub(crate) fn title_from_file_name(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     formats::split(&name).map_or(&*name, |(stem, _)| stem).to_string()
 }

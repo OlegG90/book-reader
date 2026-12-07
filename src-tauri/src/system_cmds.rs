@@ -2,12 +2,9 @@
 
 use crate::cli::Launch;
 use crate::cloud::CloudStore;
-use crate::dropbox;
-use crate::onedrive;
-use crate::google;
 use crate::formats;
+use crate::kit_stores;
 use crate::modules;
-use crate::oauth::PendingLogin;
 use crate::platform::{Active, Platform};
 use crate::store::Store;
 use crate::register;
@@ -52,21 +49,56 @@ pub(crate) struct CloudConnection {
     last_error: Option<String>,
     /// Used and total space in bytes, as the sync engine last learned it.
     space: Option<(u64, u64)>,
+    /// Where a store SyncKit gives is: a WebDAV address, a folder's path.
+    detail: Option<String>,
 }
 
 /// Every cloud's connection, for the settings' rows; every connected cloud
 /// syncs at once.
 #[tauri::command(async)]
-pub(crate) fn cloud_connections(engine: State<crate::sync_cmds::SyncEngine>) -> Vec<CloudConnection> {
+pub(crate) fn cloud_connections(store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>) -> Vec<CloudConnection> {
     crate::cloud::stores()
         .iter()
         .map(|cloud| CloudConnection {
             id: cloud.id(),
             connected: cloud.connected(),
-            last_error: cloud.errors().last(),
+            // A turned-down login stays shown until the store is connected again.
+            last_error: engine.blocked(cloud.id()).or_else(|| cloud.errors().last()),
             space: engine.space(cloud.id()),
+            detail: crate::kit_stores::detail(&store, cloud.id()),
         })
         .collect()
+}
+
+/// Sets up a WebDAV server to sync through (positions, books, catalogs),
+/// beside the clouds. The catalogs of the devices already there come at once.
+#[tauri::command(async)]
+pub(crate) fn webdav_connect(
+    store: State<Store>,
+    engine: State<crate::sync_cmds::SyncEngine>,
+    address: String,
+    user: String,
+    password: String,
+) -> CmdResult<()> {
+    store.read(|s| modules::require(s, modules::id::WEBDAV))?;
+    crate::kit_stores::connect_webdav(&store, &address, &user, &password)?;
+    engine.unblock("webdav");
+    engine.request_catalogs();
+    engine.request_reconcile();
+    Ok(())
+}
+
+/// Sets up a folder the reader picks to sync through, beside the clouds;
+/// false when the pick was cancelled.
+#[tauri::command(async)]
+pub(crate) fn folder_connect(window: Window, store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>) -> CmdResult<bool> {
+    store.read(|s| modules::require(s, modules::id::FOLDER))?;
+    let Some(path) = Active::chosen_library(&window, true)? else { return Ok(false) };
+    crate::kit_stores::connect_folder(&store, &path)?;
+    engine.unblock("folder");
+    engine.request_catalogs();
+    engine.request_reconcile();
+    Ok(true)
 }
 
 /// The cloud the settings name by its id.
@@ -74,28 +106,17 @@ fn cloud_by_id(id: &str) -> CmdResult<&'static dyn CloudStore> {
     crate::cloud::stores().into_iter().find(|cloud| cloud.id() == id).ok_or_else(|| format!("Unknown cloud: {id}."))
 }
 
-/// A cloud's way to finish a login the browser came back from.
-type LoginFinish = fn(PendingLogin) -> CmdResult<()>;
-
 /// Connects a cloud on the desktop: opens its login in the browser, waits
 /// for the answer and keeps the refresh token like a catalog password. (A
 /// phone's Google login comes back on the app's scheme instead, see
 /// `google_connect_android`.) The catalogs of the devices already there come
 /// at once.
 #[tauri::command(async)]
-pub(crate) fn cloud_connect(app: AppHandle, store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>, id: String) -> CmdResult<()> {
+pub(crate) fn cloud_connect(store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>, id: String) -> CmdResult<()> {
     let cloud = cloud_by_id(&id)?;
     store.read(|s| modules::require(s, cloud.module()))?;
-    // Each cloud has its own login; a cloud without one here can't connect.
-    let (begin, finish): (fn() -> CmdResult<PendingLogin>, LoginFinish) = match cloud.id() {
-        id if id == dropbox::STORE.id() => (dropbox::begin, dropbox::finish),
-        id if id == onedrive::STORE.id() => (onedrive::begin, onedrive::finish),
-        id if id == google::STORE.id() => (google::begin, google::finish),
-        id => return Err(format!("{id} has no login yet.")),
-    };
-    let pending = begin()?;
-    app.opener().open_url(&pending.url, None::<&str>).map_err(|e| e.to_string())?;
-    finish(pending)?;
+    kit_stores::sign_in(cloud.id())?;
+    engine.unblock(cloud.id());
     engine.request_catalogs();
     Ok(())
 }
@@ -103,26 +124,17 @@ pub(crate) fn cloud_connect(app: AppHandle, store: State<Store>, engine: State<c
 /// Forgets a cloud's login; connecting again starts over. Works with the
 /// module off too, so a switched-off cloud never keeps its token.
 #[tauri::command(async)]
-pub(crate) fn cloud_disconnect(id: String) -> CmdResult<()> {
-    let cloud = cloud_by_id(&id)?;
-    // Google also forgets a phone login still waiting for the browser.
-    if cloud.id() == google::STORE.id() {
-        google::disconnect();
-    } else {
-        crate::cloud::disconnect(cloud);
-    }
-    Ok(())
+pub(crate) fn cloud_disconnect(store: State<Store>, id: String) -> CmdResult<()> {
+    kit_stores::disconnect(&store, cloud_by_id(&id)?.id())
 }
 
 /// Starts the phone's Google login: opens its page in the browser, and the
 /// answer comes back through the app's intent filter (`google_finish`).
 /// The desktop waits on a loopback address instead (`cloud_connect`).
 #[tauri::command(async)]
-pub(crate) fn google_connect_android(app: AppHandle, store: State<Store>) -> CmdResult<String> {
+pub(crate) fn google_connect_android(store: State<Store>) -> CmdResult<String> {
     store.read(|s| modules::require(s, modules::id::GOOGLE_DRIVE))?;
-    let url = google::begin_android()?;
-    app.opener().open_url(&url, None::<&str>).map_err(|e| e.to_string())?;
-    Ok(url)
+    kit_stores::begin_sign_in("google")
 }
 
 /// Finishes the phone's Google login with the address the browser came back
@@ -130,7 +142,8 @@ pub(crate) fn google_connect_android(app: AppHandle, store: State<Store>) -> Cmd
 #[tauri::command(async)]
 pub(crate) fn google_finish(answer: String, store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>) -> CmdResult<()> {
     store.read(|s| modules::require(s, modules::id::GOOGLE_DRIVE))?;
-    google::finish_answer(&answer)?;
+    kit_stores::finish_sign_in("google", &answer)?;
+    engine.unblock("google");
     engine.request_catalogs();
     Ok(())
 }
@@ -257,10 +270,17 @@ mod tests {
     use super::cloud_by_id;
 
     #[test]
+    #[cfg(feature = "sync")]
     fn clouds_are_found_by_id_and_others_refused() {
         assert_eq!(cloud_by_id("dropbox").unwrap().label(), "Dropbox");
         assert_eq!(cloud_by_id("google").unwrap().label(), "Google Drive");
         assert_eq!(cloud_by_id("onedrive").unwrap().label(), "OneDrive");
         assert!(cloud_by_id("../etc").is_err());
+    }
+
+    #[test]
+    #[cfg(not(feature = "sync"))]
+    fn without_synckit_there_is_no_cloud() {
+        assert!(cloud_by_id("dropbox").is_err());
     }
 }

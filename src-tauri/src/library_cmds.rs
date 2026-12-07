@@ -114,6 +114,30 @@ impl LibraryBooks {
         self.cached(store, &root).into_iter().find(|b| b.fingerprint == fingerprint)
     }
 
+    /// The library's fingerprints: from the scan, or from the disk cache
+    /// before the first scan in the run.
+    pub(crate) fn fingerprints(&self, store: &Store, root: &Path) -> HashSet<String> {
+        let scan = self.0.lock().unwrap();
+        if !scan.entries.is_empty() {
+            return scan.by_fingerprint.keys().cloned().collect();
+        }
+        drop(scan);
+        self.cached(store, root).into_iter().map(|e| e.fingerprint).collect()
+    }
+
+    /// The entries of these fingerprints (those the library has), copying
+    /// only them: from the scan, or from the disk cache before the first
+    /// scan in the run.
+    pub(crate) fn entries_of(&self, store: &Store, root: &Path, fingerprints: impl Iterator<Item = String>) -> Vec<library::Entry> {
+        let scan = self.0.lock().unwrap();
+        if !scan.entries.is_empty() {
+            return fingerprints.filter_map(|f| scan.by_fingerprint.get(&f).and_then(|&index| scan.entries.get(index)).cloned()).collect();
+        }
+        drop(scan);
+        let wanted: HashSet<String> = fingerprints.collect();
+        self.cached(store, root).into_iter().filter(|e| wanted.contains(&e.fingerprint)).collect()
+    }
+
     /// The last scan's books from the disk cache, for the pre-scan run.
     pub(crate) fn cached(&self, store: &Store, root: &Path) -> Vec<library::Entry> {
         library_cache(store).load(root)
@@ -463,7 +487,7 @@ mod tests {
         let store = Store::load(dir.path().join("breader.json"));
         store
             .update(|s| {
-                s.settings.insert("disabledModules".into(), serde_json::json!(crate::cloud::stores().map(|cloud| cloud.module())));
+                s.settings.insert("disabledModules".into(), serde_json::json!(crate::cloud::stores().into_iter().map(|cloud| cloud.module()).collect::<Vec<_>>()));
             })
             .unwrap();
         let books = LibraryBooks::default();

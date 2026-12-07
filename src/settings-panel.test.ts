@@ -27,6 +27,7 @@ function page(found: Promise<{ latest: string; newer: boolean }> = Promise.resol
     toggleFileTypes: vi.fn(),
     connectCloud: vi.fn(),
     disconnectCloud: vi.fn(),
+    connectWebdav: vi.fn(() => Promise.resolve()),
     changeLibrary: vi.fn(),
     organizeLibrary: vi.fn(),
     openSection: vi.fn(),
@@ -294,7 +295,7 @@ describe('settings page', () => {
     panel.setOnPhone(true)
     const section = host.querySelector('#settings-sync')
     if (!section) throw new Error('no sync section')
-    expect([...section.querySelectorAll('.row-label')].map(l => l.textContent)).toEqual(['Dropbox', 'OneDrive', 'Google Drive', 'KOSync', 'Sync books only on Wi-Fi'])
+    expect([...section.querySelectorAll('.row-label')].map(l => l.textContent)).toEqual(['Dropbox', 'OneDrive', 'Google Drive', 'WebDAV', 'Sync folder', 'KOSync', 'Sync books only on Wi-Fi'])
   })
 
   /** The Sync tab's status line, without its Modules… button. */
@@ -400,6 +401,51 @@ describe('settings page', () => {
     panel.setClouds([{ id: 'google', connected: true, lastError: null }])
     expect(rowByLabel(host, 'Google Drive').button.textContent).toBe('Disconnect')
     expect(rowByLabel(host, 'Google Drive').button.disabled).toBe(false)
+  })
+
+  it('shows WebDAV and the sync folder only when the backend reports them', () => {
+    const { host, panel } = page()
+    expect(rowByLabel(host, 'WebDAV').row.hidden).toBe(true)
+    expect(rowByLabel(host, 'Sync folder').row.hidden).toBe(true)
+    panel.setClouds([
+      { id: 'webdav', connected: true, lastError: null, detail: 'http://nas:5000/Sync (me)', space: [1024 ** 3, 4 * 1024 ** 4] },
+      { id: 'folder', connected: false, lastError: null },
+    ])
+    expect(rowByLabel(host, 'WebDAV').hint).toBe('http://nas:5000/Sync (me). Reading positions, books and the list of catalogs sync through it. 1 GB of 4 TB used.')
+    expect(rowByLabel(host, 'Sync folder').button.textContent).toBe('Choose…')
+  })
+
+  it('picks a sync folder through the connect action', () => {
+    const { host, panel, actions } = page()
+    panel.setClouds([{ id: 'folder', connected: false, lastError: null }])
+    rowByLabel(host, 'Sync folder').button.click()
+    expect(actions.connectCloud).toHaveBeenCalledWith('folder')
+    expect(rowByLabel(host, 'Sync folder').hint).toBe('Choosing a folder…')
+  })
+
+  it('sets WebDAV up through its form, and shows why it failed', async () => {
+    const { host, panel, actions } = page()
+    panel.setClouds([{ id: 'webdav', connected: false, lastError: null }])
+    const form = host.querySelector<HTMLFormElement>('.webdav-form')
+    if (!form) throw new Error('no WebDAV form')
+    expect(form.hidden).toBe(true)
+    rowByLabel(host, 'WebDAV').button.click()
+    expect(form.hidden).toBe(false)
+    const [address, user, password] = [...form.querySelectorAll('input')]
+    address.value = ' http://nas:5000/Sync '
+    user.value = 'me'
+    password.value = 'secret'
+    vi.mocked(actions.connectWebdav).mockRejectedValueOnce('WebDAV list failed: 401')
+    form.dispatchEvent(new Event('submit'))
+    expect(actions.connectWebdav).toHaveBeenCalledWith({ address: 'http://nas:5000/Sync', user: 'me', password: 'secret' })
+    await new Promise(resolve => setTimeout(resolve))
+    expect(form.querySelector('.error')?.textContent).toBe('WebDAV list failed: 401')
+    expect(form.hidden).toBe(false)
+    form.dispatchEvent(new Event('submit'))
+    await new Promise(resolve => setTimeout(resolve))
+    expect(form.hidden).toBe(true)
+    // The password is not kept in the page.
+    expect(password.value).toBe('')
   })
 
   it('shows the library folder', () => {

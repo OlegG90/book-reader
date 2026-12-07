@@ -1,86 +1,112 @@
-//! The sync engine: one worker thread, the only thing that talks to the
-//! transports in the background. Windows report what happened (a position
-//! moved, a book closed, a download was asked for) by queueing jobs in the
-//! outbox; the worker runs them, retries failures per job with a growing
-//! wait, holds book files on metered networks, and keeps the outbox in the
-//! store so nothing is lost on a restart. It also runs the startup pull, once
-//! per start of the app.
+//! The sync engine is SyncKit's (see its spec, §5): one worker thread that
+//! keeps the sync work as jobs in `synckit.json`, retries each failure with a
+//! growing wait, holds book files on metered networks, and runs the startup
+//! pull once per start. This module is Book Reader's side of it: its datasets,
+//! what each job does, what the library and the catalogs are compared with,
+//! and what the windows hear. Windows report what happened (a position moved,
+//! a book closed, a download was asked for) by queueing jobs.
 
 use super::{book_stores, book_transfer_allowed, cloud_books, enabled, latest_of, pull_all_clouds, pull_book_from_cloud, push_book_to_cloud, transports, BookKey, Transport};
 use crate::catalog_cmds::catalogs_changed;
 use crate::catalog_sync;
-use crate::clock::now_ms;
 use crate::library_cmds::{delete_library_file, library_root, LibraryBooks};
 use crate::cloud::BookRecord;
 use crate::library::Entry;
-use crate::store::{Job, Pending, Store};
-use std::collections::{BTreeSet, HashMap};
-use crate::sync_error::Kind;
-use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex};
+use crate::store::{Job, Store};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use crate::sync_error::{Kind, SyncError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use synckit::{Action, Dataset, StoreError};
 use tauri::{AppHandle, Emitter, Manager};
 
-/// How long the worker sleeps with nothing due: it also looks again whether
-/// an unmetered network is back for held book files.
-const IDLE_MS: u64 = 60_000;
-/// The first retry's wait; each failure doubles it, up to `BACKOFF_MAX_MS`.
-const BACKOFF_FIRST_MS: u64 = 30_000;
-const BACKOFF_MAX_MS: u64 = 30 * 60_000;
-/// A server that asks to slow down waits at least this long.
-const RATE_LIMIT_MS: u64 = 5 * 60_000;
 /// How often the library and the catalogs are compared with the clouds with
 /// nothing asking: another device may have changed them meanwhile.
-const RECONCILE_MS: u64 = 10 * 60_000;
+const RECONCILE: Duration = Duration::from_secs(10 * 60);
 /// Up to this much the engine downloads new cloud books by itself; more
 /// waits for the reader's yes (the library's download offer).
 const AUTO_BOOKS: usize = 10;
 const AUTO_BYTES: u64 = 100 * 1024 * 1024;
+/// The app coming back reads the clouds at most this often: every cloud's
+/// positions and catalogs are read whole each time.
+const COME_BACK_MS: u64 = 60_000;
 
-/// A job that failed this often is dropped: what still fails after hours of
-/// tries (a broken file, a library gone, a wrong password) won't heal by
-/// itself. Queueing the same work again starts over.
-const MAX_ATTEMPTS: u32 = 12;
+/// Book Reader's datasets: a position per transport; book files (held on
+/// metered networks); the books' removals from the clouds, with the library
+/// compared on a timer; the list of catalogs, compared on a timer.
+const POSITIONS: &str = "positions";
+const BOOK_FILES: &str = "book-files";
+const BOOKS: &str = "books";
+const CATALOGS: &str = "catalogs";
 
-/// Adds a job to the outbox; the same work already waiting is replaced, so
-/// only a book's newest position per transport is kept, and the new job is
-/// due at once.
-pub(crate) fn queue(outbox: &mut Vec<Pending>, job: Job) {
-    outbox.retain(|p| !p.job.same_work(&job));
-    outbox.push(Pending { job, attempts: 0, not_before: 0, no_room: false });
+/// The datasets as SyncKit's engine knows them. Positions go at once: a
+/// window already sends them only when the reader stops turning pages.
+fn datasets() -> Vec<Dataset> {
+    vec![
+        Dataset { name: POSITIONS, settle: Duration::ZERO, wifi_only: false, reconcile_every: None },
+        Dataset { name: BOOK_FILES, settle: Duration::ZERO, wifi_only: true, reconcile_every: None },
+        Dataset { name: BOOKS, settle: Duration::ZERO, wifi_only: false, reconcile_every: Some(RECONCILE) },
+        Dataset { name: CATALOGS, settle: Duration::ZERO, wifi_only: false, reconcile_every: Some(RECONCILE) },
+    ]
 }
 
-/// Adds a job unless the same work is already waiting: the reconcile finds
-/// the same work every round, and must not wipe its wait after failures.
-fn queue_once(outbox: &mut Vec<Pending>, job: Job) {
-    if !outbox.iter().any(|p| p.job.same_work(&job)) {
-        outbox.push(Pending { job, attempts: 0, not_before: 0, no_room: false });
+/// A job as SyncKit's engine keeps it. Positions are per transport; book
+/// work goes across the clouds, as before.
+pub(crate) fn to_kit(job: &Job) -> synckit::Job {
+    match job {
+        Job::Position { transport, fingerprint, document, cfi, fraction } => synckit::Job::new(POSITIONS, Action::Push)
+            .key(fingerprint.as_str())
+            .store(transport.as_str())
+            .payload(serde_json::json!({ "document": document, "cfi": cfi, "fraction": fraction })),
+        Job::Upload { fingerprint } => synckit::Job::new(BOOK_FILES, Action::Upload).key(fingerprint.as_str()),
+        Job::Download { fingerprint } => synckit::Job::new(BOOK_FILES, Action::Download).key(fingerprint.as_str()),
+        Job::Remove { fingerprint } => synckit::Job::new(BOOKS, Action::Remove).key(fingerprint.as_str()),
     }
+}
+
+/// Keeps a job in the config's outbox for the next start; the same work
+/// already waiting is replaced, as in the engine's own queue.
+fn keep_in_outbox(outbox: &mut Vec<crate::store::Pending>, job: Job) {
+    let kit = to_kit(&job);
+    outbox.retain(|p| !to_kit(&p.job).same_work(&kit));
+    outbox.push(crate::store::Pending { job, attempts: 0, not_before: 0, no_room: false });
+}
+
+/// The job a kept SyncKit job is, if Book Reader knows it.
+pub(crate) fn from_kit(job: &synckit::Job) -> Option<Job> {
+    let fingerprint = job.key.clone()?;
+    Some(match (job.dataset.as_str(), job.action) {
+        (POSITIONS, Action::Push) => Job::Position {
+            transport: job.store.clone()?,
+            fingerprint,
+            document: job.payload["document"].as_str()?.to_string(),
+            cfi: job.payload["cfi"].as_str()?.to_string(),
+            fraction: job.payload["fraction"].as_f64()?,
+        },
+        (BOOK_FILES, Action::Upload) => Job::Upload { fingerprint },
+        (BOOK_FILES, Action::Download) => Job::Download { fingerprint },
+        (BOOKS, Action::Remove) => Job::Remove { fingerprint },
+        _ => return None,
+    })
 }
 
 /// What one try of a job came to.
 #[derive(Debug, PartialEq)]
-enum Verdict {
+pub(super) enum Verdict {
     /// Done, or nothing left to do (the transport is off or has no login).
     Done,
     /// Failed; tried again later, the wait set by the failure's kind.
-    Retry(Kind),
+    Retry(SyncError),
 }
 
-/// How long a job waits after its `attempts`-th failure.
-fn backoff(attempts: u32, kind: Kind) -> u64 {
-    let wait = BACKOFF_FIRST_MS.saturating_mul(1 << attempts.clamp(1, 10).saturating_sub(1)).min(BACKOFF_MAX_MS);
-    if kind == Kind::RateLimited {
-        wait.max(RATE_LIMIT_MS)
-    } else {
-        wait
+/// A try's verdict in SyncKit's terms, which set the retry: a turned-down
+/// login waits for the reader, a full cloud waits without giving up.
+fn kit_result(verdict: Verdict) -> Result<(), StoreError> {
+    match verdict {
+        Verdict::Done => Ok(()),
+        Verdict::Retry(e) => Err(e.into()),
     }
-}
-
-/// Whether a job moves a book file (held on metered networks).
-fn moves_a_file(job: &Job) -> bool {
-    matches!(job, Job::Upload { .. } | Job::Download { .. })
 }
 
 /// Removes a book from every cloud that holds it; done when none does. A
@@ -91,12 +117,12 @@ fn remove_everywhere(store: &Store, transports: &[&dyn Transport], fingerprint: 
     let mut failed = None;
     for t in book_stores(store, transports) {
         let Some(books) = t.books() else {
-            failed = Some(Kind::Offline);
+            failed = Some(SyncError::offline(format!("{} could not be read.", t.id())));
             continue;
         };
         let Some(record) = books.get(fingerprint).filter(|r| r.removed.is_none()) else { continue };
         if let Err(e) = t.remove_book(store, fingerprint, record) {
-            failed = Some(e.kind);
+            failed = Some(e);
         }
     }
     if failed.is_none() {
@@ -107,29 +133,30 @@ fn remove_everywhere(store: &Store, transports: &[&dyn Transport], fingerprint: 
     failed.map_or(Verdict::Done, Verdict::Retry)
 }
 
-/// Whether a job may run at `now`: it is due, and a book file only when the
-/// network allows book files. A held file waits without a write or a retry.
-fn runnable(pending: &Pending, now: u64, files_allowed: bool) -> bool {
-    pending.not_before <= now && (files_allowed || !moves_a_file(&pending.job))
-}
-
-/// Whether book files may move now; the network is asked (a bridge call on
-/// the phone) only when a file job among those `pick` chooses is waiting.
-/// The engine owns this gate: the transfers themselves don't check it.
-fn files_allowed(store: &Store, pick: impl Fn(&Job) -> bool) -> bool {
-    store.read(|s| s.outbox.iter().any(|p| moves_a_file(&p.job) && pick(&p.job))) && book_transfer_allowed(store)
-}
-
-/// What a run of the outbox brought: books that arrived from a cloud, and
-/// whether any book went up (the clouds then hold more than the engine knew).
+/// What a round knows of the clouds and what it brought: books that arrived
+/// from a cloud, and whether any book went up (the clouds then hold more than
+/// the engine knew).
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Outcome {
     pub(super) arrived: Vec<String>,
     pub(super) uploaded: bool,
+    /// Clouds found full this round: its other uploads don't send them books
+    /// only to be refused, and wait for space instead.
+    pub(super) full: BTreeSet<String>,
+    /// Clouds whose login was turned down: book files skip them until they are
+    /// connected again, when a reconcile queues what they lack.
+    pub(super) blocked: BTreeSet<String>,
+}
+
+impl Outcome {
+    /// The transports a book file may go to or come from now.
+    fn open<'a>(&self, transports: &[&'a dyn Transport], uploading: bool) -> Vec<&'a dyn Transport> {
+        transports.iter().copied().filter(|t| !self.blocked.contains(t.id()) && !(uploading && self.full.contains(t.id()))).collect()
+    }
 }
 
 /// Tries one job, noting in `outcome` what it brought.
-fn work(store: &Store, books: &LibraryBooks, transports: &[&dyn Transport], job: &Job, outcome: &mut Outcome) -> Verdict {
+pub(super) fn work(store: &Store, books: &LibraryBooks, transports: &[&dyn Transport], job: &Job, outcome: &mut Outcome) -> Verdict {
     match job {
         Job::Position { transport, fingerprint, document, cfi, fraction } => {
             let Some(t) = transports.iter().find(|t| t.id() == transport) else { return Verdict::Done };
@@ -139,24 +166,34 @@ fn work(store: &Store, books: &LibraryBooks, transports: &[&dyn Transport], job:
             match t.push(store, &BookKey { document, fingerprint }, cfi, *fraction) {
                 Ok(()) => Verdict::Done,
                 Err(e) if e.kind == Kind::NotConnected => Verdict::Done,
-                Err(e) => Verdict::Retry(e.kind),
+                Err(e) => Verdict::Retry(e),
             }
         }
-        Job::Upload { fingerprint } => match push_book_to_cloud(store, books, transports, fingerprint) {
-            Ok(_) => {
-                outcome.uploaded = true;
-                Verdict::Done
+        Job::Upload { fingerprint } => {
+            // A cloud already found full this round may lack the book: the
+            // upload waits for space with it.
+            let held_full = book_stores(store, transports).iter().any(|t| outcome.full.contains(t.id()));
+            let open = outcome.open(transports, true);
+            match push_book_to_cloud(store, books, &open, fingerprint, &mut outcome.full) {
+                Ok(pushed) => {
+                    outcome.uploaded |= pushed;
+                    if held_full {
+                        Verdict::Retry(SyncError::new(Kind::NoSpace, "A cloud is full."))
+                    } else {
+                        Verdict::Done
+                    }
+                }
+                Err(e) => Verdict::Retry(e),
             }
-            Err(e) => Verdict::Retry(e.kind),
-        },
-        Job::Download { fingerprint } => match pull_book_from_cloud(store, transports, fingerprint) {
+        }
+        Job::Download { fingerprint } => match pull_book_from_cloud(store, &outcome.open(transports, false), fingerprint) {
             Ok(landed) => {
                 if landed {
                     outcome.arrived.push(fingerprint.clone());
                 }
                 Verdict::Done
             }
-            Err(_) => Verdict::Retry(Kind::Other),
+            Err(message) => Verdict::Retry(SyncError::new(Kind::Other, message)),
         },
         Job::Remove { fingerprint } => remove_everywhere(store, transports, fingerprint),
     }
@@ -165,6 +202,8 @@ fn work(store: &Store, books: &LibraryBooks, transports: &[&dyn Transport], job:
 /// What a reconcile changed in the library, and learned of the clouds.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Reconciled {
+    /// The work found: uploads and downloads, queued unless already waiting.
+    pub(super) jobs: Vec<Job>,
     /// Library books removed from the clouds on another device, moved out here.
     pub(super) moved_out: usize,
     /// What it learned of the clouds; `None` when no cloud could be read
@@ -220,7 +259,7 @@ pub(super) fn reconcile(store: &Store, books: &LibraryBooks, transports: &[&dyn 
     // Books being read go up first, then the newest added.
     let positions = store.read(|s| s.positions.clone());
     let added: HashMap<&str, u64> = library.iter().map(|e| (e.fingerprint.as_str(), e.added)).collect();
-    let reading = |f: &String| positions.get(f).is_some_and(|p| p.fraction > 0.0 && p.fraction < 0.98);
+    let reading = |f: &String| positions.get(f).is_some_and(|p| p.fraction > 0.0 && !p.finished());
     uploads.sort_by_key(|f| (!reading(f), std::cmp::Reverse(added.get(f.as_str()).copied().unwrap_or(0))));
     let mut jobs: Vec<Job> = uploads.into_iter().map(|fingerprint| Job::Upload { fingerprint }).collect();
     let in_clouds: BTreeSet<String> = library
@@ -235,292 +274,329 @@ pub(super) fn reconcile(store: &Store, books: &LibraryBooks, transports: &[&dyn 
         jobs.extend(missing.into_iter().map(|m| Job::Download { fingerprint: m.fingerprint }));
     }
     let _ = store.update(|s| {
-        for job in jobs {
-            queue_once(&mut s.outbox, job);
-        }
         // Removed books forgets only books removed from the clouds: a cloud
         // that couldn't be read, or a book not uploaded yet, keeps its entry.
         s.removed_here.retain(|fingerprint| latest.get(fingerprint).is_none_or(|r| r.removed.is_none()));
     });
-    let mut moved = 0;
+    // As Delete from library does: Continue reading forgets the books too.
+    let mut gone = HashSet::new();
     for entry in moved_out {
         if delete_library_file(&root, &entry.absolute(&root)).is_ok() {
             books.forget(&entry.path);
-            moved += 1;
+            gone.insert(entry.fingerprint);
         }
     }
-    Reconciled { moved_out: moved, known: Some((in_clouds, space)) }
-}
-
-/// Records how a try went. Only the job as it was tried is touched: a newer
-/// one queued meanwhile for the same work stays as it was queued.
-fn settle(outbox: &mut Vec<Pending>, tried: &Pending, verdict: Verdict, now: u64) {
-    let Some(i) = outbox.iter().position(|p| p.job == tried.job) else { return };
-    match verdict {
-        Verdict::Done => {
-            outbox.remove(i);
-        }
-        // A full cloud is no fault of the book: it waits the longest wait,
-        // without counting towards giving up, until space frees.
-        Verdict::Retry(Kind::NoSpace) => {
-            outbox[i].no_room = true;
-            outbox[i].not_before = now + BACKOFF_MAX_MS;
-        }
-        Verdict::Retry(kind) => {
-            outbox[i].no_room = false;
-            outbox[i].attempts += 1;
-            if outbox[i].attempts >= MAX_ATTEMPTS {
-                outbox.remove(i);
-            } else {
-                outbox[i].not_before = now + backoff(outbox[i].attempts, kind);
-            }
-        }
+    if !gone.is_empty() {
+        let _ = store.update(|s| s.recent.retain(|r| !gone.contains(&r.fingerprint)));
     }
+    Reconciled { jobs, moved_out: gone.len(), known: Some(Known { in_clouds, space, books: Some(latest) }) }
 }
 
-/// Runs every job that may run at `now` and that `pick` chooses, once, and
-/// records the outcomes in one write; says what the run brought. A job that
-/// panics counts as failed, so one bad job never stops the engine.
-fn run(store: &Store, books: &LibraryBooks, transports: &[&dyn Transport], now: u64, pick: impl Fn(&Job) -> bool) -> Outcome {
-    let files_allowed = files_allowed(store, &pick);
-    let due: Vec<Pending> =
-        store.read(|s| s.outbox.iter().filter(|p| runnable(p, now, files_allowed) && pick(&p.job)).cloned().collect());
-    if due.is_empty() {
-        return Outcome::default();
-    }
-    let mut outcome = Outcome::default();
-    let mut verdicts = Vec::new();
-    let mut full = false;
-    for tried in due {
-        // Once a cloud says it is full, the round's other uploads wait with
-        // it instead of each sending its whole file to be refused.
-        let verdict = if full && matches!(tried.job, Job::Upload { .. }) {
-            Verdict::Retry(Kind::NoSpace)
-        } else {
-            catch_unwind(AssertUnwindSafe(|| work(store, books, transports, &tried.job, &mut outcome))).unwrap_or(Verdict::Retry(Kind::Other))
-        };
-        full |= verdict == Verdict::Retry(Kind::NoSpace);
-        verdicts.push((tried, verdict));
-    }
-    let _ = store.update(|s| {
-        for (tried, verdict) in verdicts {
-            settle(&mut s.outbox, &tried, verdict, now);
-        }
-    });
-    outcome
+/// What the last reconcile learned of the clouds.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Known {
+    /// The library books every cloud holds.
+    pub(super) in_clouds: BTreeSet<String>,
+    /// Each cloud's used and total space by transport id.
+    pub(super) space: HashMap<String, (u64, u64)>,
+    /// The latest record of every book in the clouds; `None` until a
+    /// reconcile has read them.
+    pub(super) books: Option<HashMap<String, BookRecord>>,
 }
 
-/// Runs every job that may run at `now`; says what it brought.
-pub(super) fn run_due(store: &Store, books: &LibraryBooks, transports: &[&dyn Transport], now: u64) -> Outcome {
-    run(store, books, transports, now, |_| true)
-}
-
-/// Sends the positions that are due now, in the caller's thread: a closing
-/// window waits for them, as the worker dies with the app.
-pub(super) fn run_positions(store: &Store, books: &LibraryBooks, transports: &[&dyn Transport], now: u64) {
-    run(store, books, transports, now, |job| matches!(job, Job::Position { .. }));
-}
-
-/// How long the worker may sleep: until the next job that can run is due,
-/// at most `IDLE_MS`.
-fn sleep_for(store: &Store, now: u64) -> u64 {
-    let files_allowed = files_allowed(store, |_| true);
-    let next = store.read(|s| s.outbox.iter().filter(|p| files_allowed || !moves_a_file(&p.job)).map(|p| p.not_before).min());
-    next.map_or(IDLE_MS, |due| due.saturating_sub(now)).clamp(1_000, IDLE_MS)
-}
-
-/// What the last reconcile learned of the clouds: the library books every
-/// cloud holds, and each cloud's used and total space by transport id.
-type Known = (BTreeSet<String>, HashMap<String, (u64, u64)>);
-
-/// The worker's doorbell, and what the windows ask it.
+/// The engine as the windows see it: SyncKit's engine once it runs, and what
+/// the last reconcile learned.
 #[derive(Default)]
 pub(crate) struct SyncEngine {
-    woken: Mutex<bool>,
-    bell: Condvar,
-    /// The library changed (a scan, a delete): compare it with the clouds
-    /// on the next round.
-    reconcile: AtomicBool,
-    /// The catalogs changed here, or a cloud to share them through came:
-    /// compare them with the clouds on the next round.
-    catalogs: AtomicBool,
+    kit: OnceLock<synckit::Engine>,
     /// What the last reconcile learned.
     known: Mutex<Known>,
     /// The startup pull changed positions (for a window that started
     /// listening after it said so).
     pulled: AtomicBool,
+    /// When the app coming back last read the clouds (ms).
+    came_back: AtomicU64,
 }
 
 impl SyncEngine {
-    /// Tells the worker to look at the outbox now.
+    /// Tells the worker to look at its jobs now.
     pub(crate) fn wake(&self) {
-        *self.woken.lock().unwrap() = true;
-        self.bell.notify_one();
+        if let Some(kit) = self.kit.get() {
+            kit.wake();
+        }
+    }
+
+    /// Queues jobs (the same work waiting is replaced, so only a book's newest
+    /// position per transport is kept) and wakes the worker. When the engine
+    /// isn't running, or its file could not be written, the jobs wait in the
+    /// config's outbox instead, and the next start moves them over.
+    pub(crate) fn queue(&self, store: &Store, jobs: impl IntoIterator<Item = Job>) {
+        let jobs: Vec<Job> = jobs.into_iter().collect();
+        let queued = self.kit.get().is_some_and(|kit| kit.queue(jobs.iter().map(to_kit)).is_ok());
+        if !queued {
+            let _ = store.update(|s| jobs.into_iter().for_each(|job| keep_in_outbox(&mut s.outbox, job)));
+        }
+    }
+
+    /// The jobs waiting, and whether each last found a cloud full.
+    pub(crate) fn pending(&self) -> Vec<(Job, bool)> {
+        let Some(kit) = self.kit.get() else { return Vec::new() };
+        kit.outbox().iter().filter_map(|p| Some((from_kit(&p.job)?, p.full))).collect()
     }
 
     /// Asks for the library to be compared with the clouds, and wakes the worker.
     pub(crate) fn request_reconcile(&self) {
-        self.reconcile.store(true, Ordering::SeqCst);
-        self.wake();
+        if let Some(kit) = self.kit.get() {
+            kit.request_reconcile(BOOKS);
+        }
     }
 
     /// Asks for the list of catalogs to be compared with the clouds, and wakes
     /// the worker.
     pub(crate) fn request_catalogs(&self) {
-        self.catalogs.store(true, Ordering::SeqCst);
-        self.wake();
+        if let Some(kit) = self.kit.get() {
+            kit.request_reconcile(CATALOGS);
+        }
+    }
+
+    /// The app came back to the front: whether it's time to read the clouds
+    /// again, so a change made on another device meanwhile shows without
+    /// waiting for the 10-minute round. True at most once a minute.
+    pub(crate) fn come_back(&self, now: u64) -> bool {
+        let last = self.came_back.load(Ordering::SeqCst);
+        now.saturating_sub(last) >= COME_BACK_MS && self.came_back.compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+    }
+
+    /// A store was signed in to or set up again (for KOSync: its catalog was
+    /// saved): its jobs, stopped by a turned-down login, may go again, and
+    /// the books it missed meanwhile are looked for.
+    pub(crate) fn unblock(&self, store: &str) {
+        if let Some(kit) = self.kit.get() {
+            kit.unblock(store);
+            kit.request_reconcile(BOOKS);
+        }
+    }
+
+    /// What a store whose login was turned down said, while it waits to be
+    /// connected again.
+    pub(crate) fn blocked(&self, store: &str) -> Option<String> {
+        match self.kit.get()?.store_state(store) {
+            synckit::StoreState::SignIn { message } | synckit::StoreState::Certificate { message } => Some(message),
+            _ => None,
+        }
+    }
+
+    /// Sends the positions still owed, in the caller's thread: a closing
+    /// window waits for them, as the worker dies with the app.
+    pub(crate) fn run_positions(&self) {
+        if let Some(kit) = self.kit.get() {
+            kit.run_now(|job| job.dataset == POSITIONS);
+        }
     }
 
     /// The library books every readable cloud holds, as last learned.
     pub(crate) fn in_clouds(&self) -> BTreeSet<String> {
-        self.known.lock().unwrap().0.clone()
+        self.known.lock().unwrap().in_clouds.clone()
     }
 
     /// A cloud's used and total space, as last learned.
     pub(crate) fn space(&self, cloud: &str) -> Option<(u64, u64)> {
-        self.known.lock().unwrap().1.get(cloud).copied()
+        self.known.lock().unwrap().space.get(cloud).copied()
+    }
+
+    /// The clouds' latest records of these books, as the last reconcile
+    /// learned them; `None` until a reconcile has read the clouds.
+    pub(crate) fn known_cloud_books(&self, fingerprints: &BTreeSet<String>) -> Option<HashMap<String, BookRecord>> {
+        let known = self.known.lock().unwrap();
+        let books = known.books.as_ref()?;
+        Some(fingerprints.iter().filter_map(|f| Some((f.clone(), books.get(f)?.clone()))).collect())
     }
 
     /// Whether the startup pull changed positions.
     pub(crate) fn pulled(&self) -> bool {
         self.pulled.load(Ordering::SeqCst)
     }
+}
 
-    /// Sleeps up to `ms`, or until woken.
-    fn sleep(&self, ms: u64) {
-        let woken = self.woken.lock().unwrap();
-        let (mut woken, _) = self.bell.wait_timeout_while(woken, Duration::from_millis(ms), |w| !*w).unwrap();
-        *woken = false;
+/// Book Reader's side of SyncKit's engine.
+struct Work {
+    app: AppHandle,
+    /// What the current round brought, for the windows.
+    outcome: Mutex<Outcome>,
+}
+
+impl synckit::Handler for Work {
+    /// Does one job. The round's shared outcome is locked only to read what
+    /// it knows and to add what the job brought, so a closing window's
+    /// positions never wait for a book still downloading.
+    fn run(&self, job: &synckit::Job) -> Result<(), StoreError> {
+        // A job this version doesn't know has nothing to do.
+        let Some(job) = from_kit(job) else { return Ok(()) };
+        let store = self.app.state::<Store>();
+        let books = self.app.state::<LibraryBooks>();
+        let engine = self.app.state::<SyncEngine>();
+        let transports = transports();
+        let mut outcome = Outcome {
+            full: self.outcome.lock().unwrap().full.clone(),
+            blocked: transports.iter().map(|t| t.id()).filter(|id| engine.blocked(id).is_some()).map(String::from).collect(),
+            ..Outcome::default()
+        };
+        let verdict = work(&store, &books, &transports, &job, &mut outcome);
+        let mut shared = self.outcome.lock().unwrap();
+        shared.arrived.extend(outcome.arrived);
+        shared.uploaded |= outcome.uploaded;
+        shared.full.extend(outcome.full);
+        kit_result(verdict)
+    }
+
+    /// Book Reader queues each position for its transports itself.
+    fn stores(&self, _dataset: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The library against the clouds, and the list of catalogs; quiet like
+    /// the rest: a failure is in the settings, and the next time tries again.
+    fn reconcile(&self, dataset: &str) -> Vec<synckit::Job> {
+        let store = self.app.state::<Store>();
+        match dataset {
+            BOOKS => {
+                let found = reconcile(&store, &self.app.state::<LibraryBooks>(), &transports());
+                if found.moved_out > 0 {
+                    let _ = self.app.emit("library-updated", ());
+                }
+                if let Some(known) = found.known {
+                    *self.app.state::<SyncEngine>().known.lock().unwrap() = known;
+                    let _ = self.app.emit("sync-states-changed", ());
+                }
+                found.jobs.iter().map(to_kit).collect()
+            }
+            CATALOGS => {
+                if catalog_sync::sync(&store).unwrap_or(false) {
+                    catalogs_changed(&self.app);
+                }
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Every cloud's positions, once per start; silent when offline, the
+    /// normal no-network case.
+    fn start(&self) {
+        let (store, books) = (self.app.state::<Store>(), self.app.state::<LibraryBooks>());
+        if pull_all_clouds(&store, &books, &transports()).is_ok_and(|updated| updated > 0) {
+            self.app.state::<SyncEngine>().pulled.store(true, Ordering::SeqCst);
+            let _ = self.app.emit("sync-positions-updated", ());
+        }
+    }
+
+    /// Whether book files may move on this network now.
+    fn files_allowed(&self) -> bool {
+        book_transfer_allowed(&self.app.state::<Store>())
+    }
+
+    /// A store's state changed: the settings' rows show a turned-down login
+    /// until it is connected again.
+    fn event(&self, _event: synckit::Event) {
+        let _ = self.app.emit("sync-states-changed", ());
+    }
+
+    /// Books that landed are announced; books that went up have the next
+    /// round learn which clouds hold them now.
+    fn ran(&self, _results: &[(synckit::Job, Result<(), StoreError>)]) {
+        let outcome = std::mem::take(&mut *self.outcome.lock().unwrap());
+        if !outcome.arrived.is_empty() {
+            let _ = self.app.emit("sync-books-arrived", ());
+        }
+        if outcome.uploaded {
+            self.app.state::<SyncEngine>().request_reconcile();
+            let _ = self.app.emit("sync-states-changed", ());
+        }
     }
 }
 
-/// Starts the worker; the store must be managed already. The windows hear
-/// `sync-positions-updated` after the startup pull changed positions,
-/// `catalogs-changed` when another device changed the catalogs, and
-/// `sync-books-arrived` when downloaded books land in the library.
+/// Starts the engine; the store and the library must be managed already. Its
+/// state file sits next to the app's config, and the device id stays the one
+/// the clouds already know. Work an earlier version left in the config's
+/// outbox moves into the engine's. The windows hear `sync-positions-updated`
+/// after the startup pull changed positions, `catalogs-changed` when another
+/// device changed the catalogs, and `sync-books-arrived` when downloaded
+/// books land in the library.
 pub(crate) fn start(app: &AppHandle) {
     app.manage(SyncEngine::default());
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let store = app.state::<Store>();
-        let books = app.state::<LibraryBooks>();
-        let engine = app.state::<SyncEngine>();
-        // Silent when offline: a failed start is the normal no-network case.
-        if pull_all_clouds(&store, &books, &transports()).is_ok_and(|updated| updated > 0) {
-            engine.pulled.store(true, Ordering::SeqCst);
-            let _ = app.emit("sync-positions-updated", ());
-        }
-        let mut reconciled_at = 0;
-        loop {
-            let now = now_ms();
-            let due = now.saturating_sub(reconciled_at) >= RECONCILE_MS;
-            // Quiet like the rest: a failure is in the settings, and the next time tries again.
-            if (engine.catalogs.swap(false, Ordering::SeqCst) || due) && catalog_sync::sync(&store).unwrap_or(false) {
-                catalogs_changed(&app);
-            }
-            if engine.reconcile.swap(false, Ordering::SeqCst) || due {
-                reconciled_at = now;
-                let found = reconcile(&store, &books, &transports());
-                if found.moved_out > 0 {
-                    let _ = app.emit("library-updated", ());
-                }
-                if let Some(known) = found.known {
-                    *engine.known.lock().unwrap() = known;
-                    let _ = app.emit("sync-states-changed", ());
-                }
-            }
-            let ran = run_due(&store, &books, &transports(), now_ms());
-            if !ran.arrived.is_empty() {
-                let _ = app.emit("sync-books-arrived", ());
-            }
-            // Books went up: the next round learns which clouds hold them now.
-            if ran.uploaded {
-                engine.reconcile.store(true, Ordering::SeqCst);
-                let _ = app.emit("sync-states-changed", ());
-            }
-            engine.sleep(sleep_for(&store, now_ms()));
-        }
-    });
+    let store = app.state::<Store>();
+    let Ok(device_id) = super::device_id(&store) else { return };
+    let work = Arc::new(Work { app: app.clone(), outcome: Mutex::default() });
+    let kit = match synckit::Engine::start(&store.dir(), Some(&device_id), datasets(), work) {
+        Ok(kit) => kit,
+        Err(e) => return eprintln!("The sync engine could not start: {e}"),
+    };
+    let owed = store.read(|s| s.outbox.iter().map(|p| to_kit(&p.job)).collect::<Vec<_>>());
+    // The config keeps them until the engine's file holds them.
+    if !owed.is_empty() && kit.queue(owed).is_ok() {
+        let _ = store.update(|s| s.outbox.clear());
+    }
+    let _ = app.state::<SyncEngine>().kit.set(kit);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn position(transport: &str, cfi: &str) -> Job {
-        Job::Position { transport: transport.into(), fingerprint: "fp".into(), document: "doc".into(), cfi: cfi.into(), fraction: 0.5 }
+    #[test]
+    fn coming_back_reads_the_clouds_at_most_once_a_minute() {
+        let engine = SyncEngine::default();
+        assert!(engine.come_back(100_000));
+        assert!(!engine.come_back(130_000), "half a minute later");
+        assert!(engine.come_back(160_000));
     }
 
     #[test]
-    fn a_newer_position_replaces_the_waiting_one_per_transport() {
-        let mut outbox = Vec::new();
-        queue(&mut outbox, position("kosync", "a"));
-        queue(&mut outbox, position("dropbox", "a"));
-        outbox[0].attempts = 3;
-        queue(&mut outbox, position("kosync", "b"));
-        assert_eq!(outbox.len(), 2);
-        let kosync = outbox.iter().find(|p| matches!(&p.job, Job::Position { transport, .. } if transport == "kosync")).unwrap();
-        assert_eq!((kosync.job.clone(), kosync.attempts, kosync.not_before), (position("kosync", "b"), 0, 0));
-        queue(&mut outbox, Job::Upload { fingerprint: "fp".into() });
-        queue(&mut outbox, Job::Upload { fingerprint: "fp".into() });
-        assert_eq!(outbox.len(), 3, "one upload per book");
-    }
-
-    #[test]
-    fn failures_wait_longer_each_time_and_rate_limits_longer_still() {
-        assert_eq!(backoff(1, Kind::Offline), 30_000);
-        assert_eq!(backoff(2, Kind::Offline), 60_000);
-        assert_eq!(backoff(3, Kind::Http), 120_000);
-        assert_eq!(backoff(40, Kind::Offline), BACKOFF_MAX_MS);
-        assert_eq!(backoff(1, Kind::RateLimited), RATE_LIMIT_MS);
-    }
-
-    #[test]
-    fn a_try_settles_only_the_job_it_tried() {
-        let mut outbox = Vec::new();
-        queue(&mut outbox, position("kosync", "a"));
-        let tried = outbox[0].clone();
-        // A newer position came in while the old one was on its way.
-        queue(&mut outbox, position("kosync", "b"));
-        settle(&mut outbox, &tried, Verdict::Done, 1_000);
-        assert_eq!(outbox.len(), 1, "the newer one still goes");
-        let tried = outbox[0].clone();
-        settle(&mut outbox, &tried, Verdict::Retry(Kind::Offline), 1_000);
-        assert_eq!((outbox[0].attempts, outbox[0].not_before), (1, 31_000));
-    }
-
-    #[test]
-    fn a_full_cloud_keeps_the_book_waiting_without_giving_up() {
-        let mut outbox = Vec::new();
-        queue(&mut outbox, Job::Upload { fingerprint: "fp".into() });
-        for _ in 0..MAX_ATTEMPTS + 2 {
-            let tried = outbox[0].clone();
-            settle(&mut outbox, &tried, Verdict::Retry(Kind::NoSpace), 0);
+    fn every_job_survives_the_engines_keeping() {
+        let jobs = [
+            Job::Position { transport: "kosync".into(), fingerprint: "fp".into(), document: "doc".into(), cfi: "epubcfi(/6/2)".into(), fraction: 0.5 },
+            Job::Upload { fingerprint: "fp".into() },
+            Job::Download { fingerprint: "fp".into() },
+            Job::Remove { fingerprint: "fp".into() },
+        ];
+        for job in jobs {
+            let kept: synckit::Job = serde_json::from_value(serde_json::to_value(to_kit(&job)).unwrap()).unwrap();
+            assert_eq!(from_kit(&kept), Some(job));
         }
-        assert_eq!((outbox.len(), outbox[0].no_room, outbox[0].not_before), (1, true, BACKOFF_MAX_MS));
-        let tried = outbox[0].clone();
-        settle(&mut outbox, &tried, Verdict::Retry(Kind::Offline), 0);
-        assert!(!outbox[0].no_room, "another failure isn't a full cloud");
+        assert_eq!(from_kit(&synckit::Job::new("bookmarks", Action::Push).key("x")), None, "a later version's job is passed over");
     }
 
     #[test]
-    fn a_job_that_keeps_failing_is_dropped() {
+    fn positions_are_per_transport_and_book_files_wait_for_wi_fi() {
+        let a = to_kit(&Job::Position { transport: "kosync".into(), fingerprint: "fp".into(), document: "d".into(), cfi: "a".into(), fraction: 0.1 });
+        let b = to_kit(&Job::Position { transport: "dropbox".into(), fingerprint: "fp".into(), document: "d".into(), cfi: "a".into(), fraction: 0.1 });
+        assert!(!a.same_work(&b));
+        let files: Vec<_> = datasets().into_iter().filter(|d| d.wifi_only).map(|d| d.name).collect();
+        assert_eq!(files, [BOOK_FILES]);
+        assert_eq!(to_kit(&Job::Upload { fingerprint: "fp".into() }).dataset, BOOK_FILES);
+        assert_eq!(to_kit(&Job::Remove { fingerprint: "fp".into() }).dataset, BOOKS, "a removal moves no file");
+    }
+
+    #[test]
+    fn the_config_keeps_only_the_newest_of_the_same_work() {
+        let at = |cfi: &str| Job::Position { transport: "kosync".into(), fingerprint: "fp".into(), document: "d".into(), cfi: cfi.into(), fraction: 0.1 };
         let mut outbox = Vec::new();
-        queue(&mut outbox, Job::Download { fingerprint: "fp".into() });
-        for _ in 0..MAX_ATTEMPTS {
-            let tried = outbox[0].clone();
-            settle(&mut outbox, &tried, Verdict::Retry(Kind::Other), 0);
-        }
-        assert!(outbox.is_empty());
+        keep_in_outbox(&mut outbox, at("a"));
+        keep_in_outbox(&mut outbox, Job::Upload { fingerprint: "fp".into() });
+        keep_in_outbox(&mut outbox, at("b"));
+        let jobs: Vec<_> = outbox.into_iter().map(|p| p.job).collect();
+        assert_eq!(jobs, [Job::Upload { fingerprint: "fp".into() }, at("b")]);
     }
 
     #[test]
-    fn book_files_wait_for_an_allowed_network_without_counting_a_failure() {
-        let upload = Pending { job: Job::Upload { fingerprint: "fp".into() }, attempts: 0, not_before: 0, no_room: false };
-        let push = Pending { job: position("kosync", "a"), attempts: 0, not_before: 0, no_room: false };
-        assert!(!runnable(&upload, 10, false));
-        assert!(runnable(&push, 10, false), "positions always go");
-        assert!(runnable(&upload, 10, true));
-        assert!(!runnable(&Pending { not_before: 20, ..push }, 10, true), "not due yet");
+    fn a_verdict_keeps_its_meaning_for_the_retries() {
+        let retry = |kind| Verdict::Retry(SyncError::new(kind, "said"));
+        assert!(kit_result(Verdict::Done).is_ok());
+        assert_eq!(kit_result(retry(Kind::NoSpace)).unwrap_err().kind, synckit::Kind::Full);
+        let refused = kit_result(retry(Kind::Rejected)).unwrap_err();
+        assert_eq!((refused.kind, refused.message.as_str()), (synckit::Kind::SignIn, "said"), "the store's own words reach the settings");
+        assert_eq!(kit_result(retry(Kind::NotConnected)).unwrap_err().kind, synckit::Kind::NotConnected);
+        let slow = SyncError { retry_after: Some(std::time::Duration::from_secs(600)), ..SyncError::new(Kind::RateLimited, "slow") };
+        assert_eq!(kit_result(Verdict::Retry(slow)).unwrap_err().kind, synckit::Kind::RateLimited { after: Some(std::time::Duration::from_secs(600)) });
     }
 }

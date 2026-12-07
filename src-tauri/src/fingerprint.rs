@@ -20,6 +20,12 @@ pub fn fingerprint(path: &Path) -> io::Result<String> {
     Ok(format!("{size:x}-{hex}"))
 }
 
+/// Whether an id from elsewhere (a cloud) is made only of a fingerprint's
+/// characters, so it is safe in a file name.
+pub fn looks_like_one(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
 /// The SHA-256 of bytes already in memory.
 pub fn sha256_bytes(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))

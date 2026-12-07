@@ -1568,6 +1568,11 @@ body:has(#topbar.shown) #brightness-level {
   margin-left: var(--space-4);
 }
 
+/* The WebDAV setup opens under its row, at the row's indent */
+#settings .section .group .webdav-form {
+  margin: 0 0 var(--space-3) var(--space-4);
+}
+
 /* Removed: one book a line, its actions at the end */
 .removed-books {
   max-width: 760px;

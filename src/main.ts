@@ -392,7 +392,8 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
       stopOauthPoll?.()
       stopOauthPoll = pollOauthAnswer(takeOauthAnswer, finishOauthAnswer)
     }
-    void (phoneGoogle ? invoke('google_connect_android') : invoke('cloud_connect', { id: provider })).then(
+    const command = phoneGoogle ? 'google_connect_android' : provider === 'folder' ? 'folder_connect' : 'cloud_connect'
+    void invoke(command, phoneGoogle || provider === 'folder' ? {} : { id: provider }).then(
       () => {
         void refreshCloudStatus()
         void sourcesPanel.refresh()
@@ -421,6 +422,11 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
       e => showError(undefined, e),
     )
   },
+  connectWebdav: setup =>
+    invoke('webdav_connect', { ...setup }).then(() => {
+      void refreshCloudStatus()
+      void sourcesPanel.refresh()
+    }),
   changeLibrary: () => void library.chooseLibrary(true),
   toggleModule: (id, off) => void toggleModule(id, off),
   openRepository: () => void invoke('open_repository').catch(console.error),
@@ -816,8 +822,11 @@ const FOCUS_RESCAN_MS = 15_000
 /** How often the phone looks for new books while the library shows. */
 const PHONE_RESCAN_MS = 30_000
 let lastFocusRescan = 0
+/** The app came back: what another device read or changed meanwhile shows too (the clouds are read at most once a minute). */
+const wakeSync = () => void invoke('sync_wake').catch(console.error)
 // Books may have been added, or read in another window, meanwhile.
 appWindow.onFocusChanged(({ payload: focused }) => {
+  if (focused) wakeSync()
   if (!focused || !libraryVisible() || Date.now() - lastFocusRescan < FOCUS_RESCAN_MS) return
   lastFocusRescan = Date.now()
   void library.refreshScreen()
@@ -852,7 +861,7 @@ setInterval(() => void reading.sync.push(), SYNC_EVERY_MS)
 // position to the sync engine; coming back has the engine look at what it owes.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return void reading.sync.push()
-  void invoke('sync_wake').catch(console.error)
+  wakeSync()
   // The phone can't watch its library folder: books copied in meanwhile show up now.
   if (isAndroid && libraryVisible()) void library.refreshScreen()
 })
@@ -975,7 +984,11 @@ void appWindow.listen('sync-positions-updated', () => void library.refreshScreen
 // Books downloaded from a cloud have landed in the library.
 appWindow.listen('sync-books-arrived', () => void library.refreshScreen())
 // The engine learned where books are (an upload, a reconcile): the cards' cloud marks follow.
-appWindow.listen('sync-states-changed', () => library.refreshCloudMarks())
+appWindow.listen('sync-states-changed', () => {
+  library.refreshCloudMarks()
+  // The clouds' books as the engine last learned them.
+  if (view === 'removed') void refreshCloudStatus()
+})
 // Another window changed a setting: apply it here too (it is already saved).
 appWindow.listen<Record<string, unknown>>('settings-changed', ({ payload }) => {
   const valid = readSettings({ ...settings, ...payload })

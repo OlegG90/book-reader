@@ -15,8 +15,11 @@ pub struct State {
     /// Reading positions keyed by book fingerprint.
     pub positions: HashMap<String, Position>,
     pub window: Option<WindowGeometry>,
-    /// Recently opened books, newest first.
+    /// Recently read books, newest first (see `State::in_reading_order`).
     pub recent: Vec<RecentBook>,
+    /// When the history was last cleared (ms): positions from other devices
+    /// older than that bring no book back to it.
+    pub recent_cleared: u64,
     /// The library folder; `None` until the first-run choice is made.
     pub library: Option<PathBuf>,
     /// Fingerprints of books the reader never wants offered for the library.
@@ -51,6 +54,25 @@ pub struct State {
     /// The library folder and when this device first scanned it (ms): books
     /// found then count as arriving then, whatever their file dates say.
     pub library_since: Option<(PathBuf, u64)>,
+    /// The sync stores set up on this device besides the clouds: a WebDAV
+    /// server and a folder (the WebDAV password is in the OS credential store).
+    pub sync_stores: SyncStores,
+}
+
+/// The WebDAV server and the folder sync runs through, when set up.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SyncStores {
+    pub webdav: Option<WebDavSetup>,
+    pub folder: Option<PathBuf>,
+}
+
+/// A WebDAV server's address and user name.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WebDavSetup {
+    pub address: String,
+    pub user: String,
 }
 
 /// Reads the outbox, skipping entries this build doesn't know (a job kind
@@ -75,21 +97,6 @@ pub enum Job {
     Remove { fingerprint: String },
 }
 
-impl Job {
-    /// Two jobs with the same key are the same work: a newer one replaces
-    /// the older (a book's newest position per transport, one upload or
-    /// download per book).
-    pub fn same_work(&self, other: &Job) -> bool {
-        match (self, other) {
-            (Job::Position { transport: a, fingerprint: f, .. }, Job::Position { transport: b, fingerprint: g, .. }) => a == b && f == g,
-            (Job::Upload { fingerprint: f }, Job::Upload { fingerprint: g }) => f == g,
-            (Job::Download { fingerprint: f }, Job::Download { fingerprint: g }) => f == g,
-            (Job::Remove { fingerprint: f }, Job::Remove { fingerprint: g }) => f == g,
-            _ => false,
-        }
-    }
-}
-
 /// A job in the outbox with its retry state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,7 +114,11 @@ pub struct Pending {
 }
 
 /// How many books the start screen lists.
-const RECENT_LIMIT: usize = 10;
+pub const RECENT_LIMIT: usize = 10;
+
+/// A book read this far counts as finished (books often end in notes); the
+/// frontend's `FINISHED_AT` is the same.
+pub const FINISHED_AT: f64 = 0.98;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecentBook {
@@ -116,9 +127,30 @@ pub struct RecentBook {
     pub author: String,
     /// Links the entry to its saved position (for "% read").
     pub fingerprint: String,
+    /// When it was opened here (ms); 0 for a book that joined from another
+    /// device, and for entries older than this field.
+    #[serde(default)]
+    pub opened: u64,
 }
 
 impl State {
+    /// When a history book was last read, or opened here if that came later:
+    /// a library book by its newest position, wherever it was saved; a book
+    /// from outside the library by this device's own reading only.
+    pub fn read_at(&self, book: &RecentBook, in_library: bool) -> u64 {
+        let position = self.positions.get(&book.fingerprint).filter(|p| in_library || p.by.is_none());
+        position.map_or(0, |p| p.time).max(book.opened)
+    }
+
+    /// History books in reading order, newest first, so every device lists
+    /// the same books the same way; as many as the history keeps.
+    /// `in_library` tells the library's books by fingerprint.
+    pub fn in_reading_order(&self, mut books: Vec<RecentBook>, in_library: impl Fn(&str) -> bool) -> Vec<RecentBook> {
+        books.sort_by_cached_key(|book| std::cmp::Reverse(self.read_at(book, in_library(&book.fingerprint))));
+        books.truncate(RECENT_LIMIT);
+        books
+    }
+
     /// Puts a book at the top of the recent list, once (by fingerprint, like
     /// positions), keeping the list short.
     pub fn remember(&mut self, book: RecentBook) {
@@ -130,6 +162,11 @@ impl State {
     /// The file the history knows for a book, by fingerprint.
     pub fn recent_path(&self, fingerprint: &str) -> Option<PathBuf> {
         self.recent.iter().find(|r| r.fingerprint == fingerprint).map(|r| r.path.clone())
+    }
+
+    /// Whether the history holds a book, by fingerprint.
+    pub fn in_history(&self, fingerprint: &str) -> bool {
+        self.recent.iter().any(|r| r.fingerprint == fingerprint)
     }
 }
 
@@ -145,6 +182,13 @@ pub struct Position {
     /// cloud; `None` when this device saved it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<Writer>,
+}
+
+impl Position {
+    /// Whether the book was read to the end (see `FINISHED_AT`).
+    pub fn finished(&self) -> bool {
+        self.fraction >= FINISHED_AT
+    }
 }
 
 /// Another device that saved a position, so this one passes it on under
@@ -196,8 +240,19 @@ impl Store {
 
     /// Applies a change and writes the whole state to disk.
     pub fn update(&self, f: impl FnOnce(&mut State)) -> io::Result<()> {
+        self.update_if(|state| {
+            f(state);
+            true
+        })
+    }
+
+    /// Applies a change that may turn out to change nothing, and writes the
+    /// state to disk only when it says it did.
+    pub fn update_if(&self, f: impl FnOnce(&mut State) -> bool) -> io::Result<()> {
         let mut state = self.state.lock().unwrap();
-        f(&mut state);
+        if !f(&mut state) {
+            return Ok(());
+        }
         write_atomically(&self.path, &serde_json::to_vec_pretty(&*state)?)
     }
 }
@@ -247,6 +302,7 @@ mod tests {
             title: path.into(),
             author: String::new(),
             fingerprint: path.into(),
+            opened: 0,
         };
         let mut state = State::default();
         for i in 0..12 {
@@ -257,6 +313,27 @@ mod tests {
         assert_eq!(paths.len(), RECENT_LIMIT);
         assert_eq!(&paths[..3], ["5.epub", "11.epub", "10.epub"]);
         assert_eq!(paths.iter().filter(|p| *p == "5.epub").count(), 1);
+    }
+
+    #[test]
+    fn the_history_follows_the_newest_position_wherever_it_was_saved() {
+        let book = |name: &str, opened: u64| RecentBook {
+            path: PathBuf::from(name),
+            title: name.into(),
+            author: String::new(),
+            fingerprint: name.into(),
+            opened,
+        };
+        let at = |time: u64| Position { cfi: String::new(), fraction: 0.5, time, by: None };
+        let mut state = State { recent: vec![book("opened-here", 3_000), book("read-elsewhere", 1_000), book("old", 500)], ..State::default() };
+        state.positions.insert("read-elsewhere".into(), at(5_000));
+        state.positions.insert("opened-here".into(), at(2_000));
+        let order: Vec<_> = state.in_reading_order(state.recent.clone(), |_| true).into_iter().map(|r| r.fingerprint).collect();
+        assert_eq!(order, ["read-elsewhere", "opened-here", "old"]);
+        // A book from outside the library goes by this device's own time.
+        state.positions.get_mut("read-elsewhere").unwrap().by = Some(Writer { device: "phone".into(), device_id: "p".into() });
+        let order: Vec<_> = state.in_reading_order(state.recent.clone(), |f| f != "read-elsewhere").into_iter().map(|r| r.fingerprint).collect();
+        assert_eq!(order, ["opened-here", "read-elsewhere", "old"]);
     }
 
     #[test]

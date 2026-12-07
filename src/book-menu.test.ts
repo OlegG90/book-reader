@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closePopup, onLongPress, showMenu } from './book-menu'
 
 describe('showMenu', () => {
@@ -36,6 +36,9 @@ describe('onLongPress', () => {
       clientY: { value: y },
     })
 
+  /** A click as the browser sends it: `detail` 1 for a tap, 0 for a key. */
+  const click = (detail = 1) => new MouseEvent('click', { bubbles: true, cancelable: true, detail })
+
   /** A button with a long press and a click handler, counting both. */
   function pressable() {
     const button = document.createElement('button')
@@ -46,36 +49,37 @@ describe('onLongPress', () => {
     return { button, seen }
   }
 
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
   afterEach(() => {
     vi.useRealTimers()
     document.body.innerHTML = ''
   })
 
   it('acts once on a held finger, even when the WebView cancels the pointer and still clicks', () => {
-    vi.useFakeTimers()
     const { button, seen } = pressable()
     button.dispatchEvent(touch('pointerdown'))
     vi.advanceTimersByTime(500)
     button.dispatchEvent(touch('contextmenu'))
     button.dispatchEvent(touch('pointercancel'))
-    button.click()
+    button.dispatchEvent(click())
     expect(seen).toEqual({ pressed: 1, clicked: 0 })
   })
 
   it('acts once when the context menu comes before the timer', () => {
-    vi.useFakeTimers()
     const { button, seen } = pressable()
     button.dispatchEvent(touch('pointerdown'))
     vi.advanceTimersByTime(400)
     button.dispatchEvent(touch('contextmenu'))
     button.dispatchEvent(touch('pointercancel'))
     vi.advanceTimersByTime(200)
-    button.click()
+    button.dispatchEvent(click())
     expect(seen).toEqual({ pressed: 1, clicked: 0 })
   })
 
   it('leaves the next tap a plain click', () => {
-    vi.useFakeTimers()
     const { button, seen } = pressable()
     button.dispatchEvent(touch('pointerdown'))
     vi.advanceTimersByTime(500)
@@ -84,12 +88,21 @@ describe('onLongPress', () => {
     button.dispatchEvent(touch('pointerdown'))
     vi.advanceTimersByTime(100)
     button.dispatchEvent(touch('pointerup'))
-    button.click()
+    button.dispatchEvent(click())
+    expect(seen).toEqual({ pressed: 1, clicked: 1 })
+  })
+
+  it('lets a key click through after a press that got no click', () => {
+    const { button, seen } = pressable()
+    button.dispatchEvent(touch('pointerdown'))
+    vi.advanceTimersByTime(500)
+    button.dispatchEvent(touch('pointercancel'))
+    // Enter on the focused card: a click with no pointer (detail 0).
+    button.dispatchEvent(click(0))
     expect(seen).toEqual({ pressed: 1, clicked: 1 })
   })
 
   it('never fires for a finger that moves away or lifts early', () => {
-    vi.useFakeTimers()
     const { button, seen } = pressable()
     button.dispatchEvent(touch('pointerdown'))
     button.dispatchEvent(touch('pointermove', 40, 10))
@@ -98,7 +111,7 @@ describe('onLongPress', () => {
     vi.advanceTimersByTime(200)
     button.dispatchEvent(touch('pointerup'))
     vi.advanceTimersByTime(600)
-    button.click()
+    button.dispatchEvent(click())
     expect(seen).toEqual({ pressed: 0, clicked: 1 })
   })
 })
