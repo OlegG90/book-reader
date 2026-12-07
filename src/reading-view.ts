@@ -240,9 +240,10 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     $('progress-fill').style.width = `${fraction * 100}%`
     showTrackAt(fraction)
     $('progress-chapter').textContent = tocItem?.label?.trim() ?? ''
-    // Pages count within the chapter (the book-wide position is the percentage).
-    const at = book?.chapterPage
-    $('progress-where').textContent = at ? `p. ${at.page} of ${at.of} · ${percent}%` : `${percent}%`
+    // Only the book-wide position: pages exist only within the chapter on
+    // screen, and a chapter's page beside the book's percentage reads as a
+    // page of the book.
+    $('progress-where').textContent = `${percent}%`
     highlightToc(tocItem?.href)
     updateBookmarkButton()
     if (restoring) return

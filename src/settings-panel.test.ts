@@ -30,6 +30,8 @@ function page(found: Promise<{ latest: string; newer: boolean }> = Promise.resol
     connectWebdav: vi.fn(() => Promise.resolve()),
     changeLibrary: vi.fn(),
     organizeLibrary: vi.fn(),
+    openSection: vi.fn(),
+    sectionShown: vi.fn(),
     close: vi.fn(),
     openRepository: vi.fn(),
     checkForUpdate: vi.fn(() => found),
@@ -267,13 +269,13 @@ describe('settings page', () => {
     expect(actions.close).toHaveBeenCalledOnce()
   })
 
-  it('groups the System rows into Library, History and Sync', () => {
+  it('groups the System rows into Library and History', () => {
     const { host, panel } = page()
     panel.showSection('system')
     const section = host.querySelector('#settings-system')
     if (!section) throw new Error('no system section')
     const groups = [...section.querySelectorAll('.group')]
-    expect(groups.map(g => g.querySelector('h3')?.textContent)).toEqual(['Library', 'History', 'Sync'])
+    expect(groups.map(g => g.querySelector('h3')?.textContent)).toEqual(['Library', 'History'])
     const rowsOf = (title: string) => {
       const found = groups.find(g => g.querySelector('h3')?.textContent === title)
       if (!found) throw new Error(`no group "${title}"`)
@@ -281,11 +283,102 @@ describe('settings page', () => {
     }
     expect(rowsOf('Library')).toEqual(['Library folder', 'Offer to add books opened from elsewhere', 'Close the library to the tray'])
     expect(rowsOf('History')).toEqual(['Continue reading', 'History'])
-    expect(rowsOf('Sync')).toEqual(['Dropbox', 'OneDrive', 'Google Drive', 'WebDAV', 'Sync folder', 'Sync books only on Wi-Fi'])
   })
 
-  /** A cloud's row in Settings › System. */
-  const cloudRow = (host: HTMLElement, label: string) => {
+  it('orders the tabs Reading, Catalogs, Sync, System, Shortcuts, Modules, About', () => {
+    const { host } = page()
+    expect([...host.querySelectorAll('[role="tab"]')].map(t => t.textContent)).toEqual(['Reading', 'Catalogs', 'Sync', 'System', 'Shortcuts', 'Modules', 'About'])
+  })
+
+  it('has its own Sync tab: the clouds, KOSync and the Wi-Fi rule', () => {
+    const { host, panel } = page()
+    panel.setOnPhone(true)
+    const section = host.querySelector('#settings-sync')
+    if (!section) throw new Error('no sync section')
+    expect([...section.querySelectorAll('.row-label')].map(l => l.textContent)).toEqual(['Dropbox', 'OneDrive', 'Google Drive', 'WebDAV', 'Sync folder', 'KOSync', 'Sync books only on Wi-Fi'])
+  })
+
+  /** The Sync tab's status line, without its Modules… button. */
+  const syncStatus = (host: HTMLElement) => host.querySelector('.sync-status span')?.textContent
+  const syncTab = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent === 'Sync')
+
+  it('says what syncs and through what', () => {
+    const { host, panel } = page()
+    expect(syncStatus(host)).toBe('Nothing syncs yet: connect a cloud, or mark a catalog "sync".')
+    expect(rowByLabel(host, 'KOSync').hint).toBe('No catalog is marked "sync" in Catalogs.')
+    panel.setSyncSources(['Calibre'])
+    panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }, { id: 'google', connected: true, lastError: null }])
+    expect(syncStatus(host)).toBe('Syncs through Dropbox, Google Drive and Calibre.')
+    expect(rowByLabel(host, 'KOSync').hint).toBe('Reading positions sync through Calibre, marked "sync" in Catalogs.')
+    expect(host.querySelector<HTMLElement>('.sync-status button')?.hidden).toBe(true)
+  })
+
+  it('sends Catalogs… and Modules… through the navigation', () => {
+    const { panel, actions, button } = page()
+    button('Catalogs…').click()
+    expect(actions.openSection).toHaveBeenCalledWith('catalogs')
+    panel.show({ ...initial, disabledModules: ['capability:progress-sync'] })
+    button('Modules…').click()
+    expect(actions.openSection).toHaveBeenCalledWith('modules')
+  })
+
+  it('with every cloud turned off, points to Modules', () => {
+    const { host, panel } = page()
+    panel.show({ ...initial, disabledModules: ['capability:dropbox', 'capability:onedrive', 'capability:googledrive'] })
+    expect(syncStatus(host)).toBe('Nothing syncs yet: mark a catalog "sync", or turn a cloud on.')
+    expect(host.querySelector<HTMLElement>('.sync-status button')?.hidden).toBe(false)
+    panel.setSyncSources(['Calibre'])
+    expect(syncStatus(host)).toBe('Syncs through Calibre.')
+    expect(host.querySelector<HTMLElement>('.sync-status button')?.hidden).toBe(true)
+  })
+
+  it('with progress sync off, keeps the list of catalogs syncing and hides KOSync and the Wi-Fi rule', () => {
+    const { host, panel } = page()
+    panel.setOnPhone(true)
+    panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }])
+    panel.show({ ...initial, disabledModules: ['capability:progress-sync'] })
+    expect(syncStatus(host)).toBe('Progress sync is turned off: reading positions and books stay on this device; the list of catalogs still syncs.')
+    expect(host.querySelector<HTMLElement>('.sync-status button')?.hidden).toBe(false)
+    expect(rowByLabel(host, 'Dropbox').hint).toBe('The list of catalogs syncs through it.')
+    expect(rowByLabel(host, 'OneDrive').row.hidden).toBe(false)
+    expect(rowByLabel(host, 'KOSync').row.hidden).toBe(true)
+    expect(rowByLabel(host, 'Sync books only on Wi-Fi').row.hidden).toBe(true)
+  })
+
+  it('with catalogs off, hides KOSync and leaves the list of catalogs out', () => {
+    const { host, panel } = page()
+    panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }])
+    panel.show({ ...initial, disabledModules: ['capability:catalogs'] })
+    expect(rowByLabel(host, 'Dropbox').hint).toBe('Reading positions and books sync through it.')
+    expect(rowByLabel(host, 'KOSync').row.hidden).toBe(true)
+    expect(syncStatus(host)).toBe('Syncs through Dropbox.')
+  })
+
+  it('with progress sync and catalogs off, keeps only the logins to forget', () => {
+    const { host, panel } = page()
+    panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }])
+    panel.show({ ...initial, disabledModules: ['capability:progress-sync', 'capability:catalogs'] })
+    expect(syncStatus(host)).toBe('Nothing syncs: progress sync and catalogs are turned off.')
+    expect(rowByLabel(host, 'Dropbox').hint).toBe('Nothing syncs through it while progress sync and catalogs are turned off.')
+    expect(rowByLabel(host, 'Dropbox').button.textContent).toBe('Disconnect')
+    expect(rowByLabel(host, 'OneDrive').row.hidden).toBe(true)
+    expect(syncTab(host)?.hidden).toBe(false)
+  })
+
+  it('hides the Sync tab with nothing left to show, moving to Modules if it was open', () => {
+    const { host, panel, actions } = page()
+    panel.showSection('sync')
+    panel.show({ ...initial, disabledModules: ['capability:progress-sync', 'capability:catalogs'] })
+    expect(syncTab(host)?.hidden).toBe(true)
+    expect(actions.sectionShown).toHaveBeenCalledWith('sync', false)
+    expect(actions.openSection).toHaveBeenCalledWith('modules')
+    panel.show(initial)
+    expect(syncTab(host)?.hidden).toBe(false)
+    expect(actions.sectionShown).toHaveBeenLastCalledWith('sync', true)
+  })
+
+  /** A row in the settings by its label, such as a cloud's in Settings › Sync. */
+  const rowByLabel = (host: HTMLElement, label: string) => {
     const found = [...host.querySelectorAll<HTMLElement>('.row')].find(r => r.querySelector('.row-label')?.textContent === label)
     if (!found) throw new Error(`no row "${label}"`)
     return { row: found, button: found.querySelector('button') as HTMLButtonElement, hint: found.querySelector('.hint')?.textContent }
@@ -294,7 +387,7 @@ describe('settings page', () => {
   it('connects any cloud, beside the ones already connected', () => {
     const { host, panel, actions } = page()
     panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }])
-    const google = cloudRow(host, 'Google Drive')
+    const google = rowByLabel(host, 'Google Drive')
     expect(google.button.disabled).toBe(false)
     google.button.click()
     expect(actions.connectCloud).toHaveBeenCalledWith('google')
@@ -303,31 +396,31 @@ describe('settings page', () => {
   it('locks a cloud whose module is off, but still lets it disconnect', () => {
     const { host, panel } = page()
     panel.show({ ...initial, disabledModules: ['capability:googledrive'] })
-    expect(cloudRow(host, 'Google Drive').button.disabled).toBe(true)
-    expect(cloudRow(host, 'Google Drive').hint).toBe('Turn on Google Drive in Modules to connect.')
+    expect(rowByLabel(host, 'Google Drive').button.disabled).toBe(true)
+    expect(rowByLabel(host, 'Google Drive').hint).toBe('Turn on Google Drive in Modules to connect.')
     panel.setClouds([{ id: 'google', connected: true, lastError: null }])
-    expect(cloudRow(host, 'Google Drive').button.textContent).toBe('Disconnect')
-    expect(cloudRow(host, 'Google Drive').button.disabled).toBe(false)
+    expect(rowByLabel(host, 'Google Drive').button.textContent).toBe('Disconnect')
+    expect(rowByLabel(host, 'Google Drive').button.disabled).toBe(false)
   })
 
   it('shows WebDAV and the sync folder only when the backend reports them', () => {
     const { host, panel } = page()
-    expect(cloudRow(host, 'WebDAV').row.hidden).toBe(true)
-    expect(cloudRow(host, 'Sync folder').row.hidden).toBe(true)
+    expect(rowByLabel(host, 'WebDAV').row.hidden).toBe(true)
+    expect(rowByLabel(host, 'Sync folder').row.hidden).toBe(true)
     panel.setClouds([
       { id: 'webdav', connected: true, lastError: null, detail: 'http://nas:5000/Sync (me)', space: [1024 ** 3, 4 * 1024 ** 4] },
       { id: 'folder', connected: false, lastError: null },
     ])
-    expect(cloudRow(host, 'WebDAV').hint).toBe('http://nas:5000/Sync (me). Reading positions, books and the list of catalogs sync through it. 1 GB of 4 TB used.')
-    expect(cloudRow(host, 'Sync folder').button.textContent).toBe('Choose…')
+    expect(rowByLabel(host, 'WebDAV').hint).toBe('http://nas:5000/Sync (me). Reading positions, books and the list of catalogs sync through it. 1 GB of 4 TB used.')
+    expect(rowByLabel(host, 'Sync folder').button.textContent).toBe('Choose…')
   })
 
   it('picks a sync folder through the connect action', () => {
     const { host, panel, actions } = page()
     panel.setClouds([{ id: 'folder', connected: false, lastError: null }])
-    cloudRow(host, 'Sync folder').button.click()
+    rowByLabel(host, 'Sync folder').button.click()
     expect(actions.connectCloud).toHaveBeenCalledWith('folder')
-    expect(cloudRow(host, 'Sync folder').hint).toBe('Choosing a folder…')
+    expect(rowByLabel(host, 'Sync folder').hint).toBe('Choosing a folder…')
   })
 
   it('sets WebDAV up through its form, and shows why it failed', async () => {
@@ -336,7 +429,7 @@ describe('settings page', () => {
     const form = host.querySelector<HTMLFormElement>('.webdav-form')
     if (!form) throw new Error('no WebDAV form')
     expect(form.hidden).toBe(true)
-    cloudRow(host, 'WebDAV').button.click()
+    rowByLabel(host, 'WebDAV').button.click()
     expect(form.hidden).toBe(false)
     const [address, user, password] = [...form.querySelectorAll('input')]
     address.value = ' http://nas:5000/Sync '
@@ -364,34 +457,34 @@ describe('settings page', () => {
 
   it('shows each cloud\'s connection and last failure', () => {
     const { host, panel } = page()
-    expect(cloudRow(host, 'Dropbox').hint).toBe('Not connected')
+    expect(rowByLabel(host, 'Dropbox').hint).toBe('Not connected')
     panel.setClouds([
       { id: 'dropbox', connected: true, lastError: 'Dropbox upload failed (401)' },
       { id: 'google', connected: true, lastError: null, space: [3.2 * 1024 ** 3, 15 * 1024 ** 3] },
     ])
-    expect(cloudRow(host, 'Dropbox').hint).toBe('Dropbox upload failed (401)')
-    expect(cloudRow(host, 'Google Drive').hint).toBe('Reading positions, books and the list of catalogs sync through it. 3.2 GB of 15 GB used.')
-    expect(cloudRow(host, 'OneDrive').hint).toBe('Not connected')
-    expect(cloudRow(host, 'OneDrive').button.disabled).toBe(false)
+    expect(rowByLabel(host, 'Dropbox').hint).toBe('Dropbox upload failed (401)')
+    expect(rowByLabel(host, 'Google Drive').hint).toBe('Reading positions, books and the list of catalogs sync through it. 3.2 GB of 15 GB used.')
+    expect(rowByLabel(host, 'OneDrive').hint).toBe('Not connected')
+    expect(rowByLabel(host, 'OneDrive').button.disabled).toBe(false)
   })
 
   it('hides a cloud turned off in Modules unless it still has a login to forget', () => {
     const { host, panel } = page()
     panel.show({ ...initial, disabledModules: ['capability:dropbox'] })
-    expect(cloudRow(host, 'Dropbox').row.hidden).toBe(true)
+    expect(rowByLabel(host, 'Dropbox').row.hidden).toBe(true)
     panel.setClouds([{ id: 'dropbox', connected: true, lastError: 'Dropbox upload failed (401)' }])
-    expect(cloudRow(host, 'Dropbox').row.hidden).toBe(false)
-    expect(cloudRow(host, 'Dropbox').hint).toBe('Turned off in Modules; disconnect to forget the login.')
+    expect(rowByLabel(host, 'Dropbox').row.hidden).toBe(false)
+    expect(rowByLabel(host, 'Dropbox').hint).toBe('Turned off in Modules; disconnect to forget the login.')
   })
 
   it('waits for the browser after Connect, until the state comes back', () => {
     const { host, panel, actions } = page()
-    cloudRow(host, 'Dropbox').button.click()
+    rowByLabel(host, 'Dropbox').button.click()
     expect(actions.connectCloud).toHaveBeenCalledWith('dropbox')
-    expect(cloudRow(host, 'Dropbox').hint).toBe('Waiting for the browser…')
-    expect(cloudRow(host, 'Dropbox').button.disabled).toBe(true)
+    expect(rowByLabel(host, 'Dropbox').hint).toBe('Waiting for the browser…')
+    expect(rowByLabel(host, 'Dropbox').button.disabled).toBe(true)
     panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }])
-    expect(cloudRow(host, 'Dropbox').button.textContent).toBe('Disconnect')
+    expect(rowByLabel(host, 'Dropbox').button.textContent).toBe('Disconnect')
   })
 
   it('shows the file-type registration state', () => {
