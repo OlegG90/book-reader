@@ -2,8 +2,10 @@
 //! `Active` is the one running now (`Desktop` on Windows, `Android` on a phone),
 //! so adding a method here fails to compile until both sides implement it.
 
+use crate::store::Store;
 use crate::system_cmds::Outside;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Builder, Window, Wry};
 
 pub(crate) trait Platform {
@@ -77,6 +79,38 @@ pub(crate) trait Platform {
     /// Book files wait for an unmetered network; on the desktop every
     /// network counts as one.
     fn network_metered() -> bool;
+
+    /// Whether the app may reach the home network. Android 17 keeps it off
+    /// until the reader allows it (Nearby devices), so the reader is asked the
+    /// first time; waits for the answer, so never on the main thread. Always
+    /// on the desktop.
+    fn local_network() -> Result<bool, String>;
+}
+
+/// Lets the app reach the server at `url`. Without the home network allowed,
+/// Android drops the connections to a server there, which reads as one that
+/// doesn't answer; so before reaching one (see `net::on_home_network`) the
+/// reader is asked, and a refusal says what to turn on. Waits for the answer.
+pub(crate) fn reach(url: &str) -> Result<(), String> {
+    if crate::net::on_home_network(url) && !Active::local_network()? {
+        return Err("Book Reader may not reach your home network: allow Nearby devices for it in Android's settings.".into());
+    }
+    Ok(())
+}
+
+/// Asks for the home network once a run, in the background, when a catalog or
+/// the WebDAV server is there, so that syncing reaches them: a setup made
+/// before Android 17 asked has never been allowed.
+pub(crate) fn ask_for_home_servers(store: &Store) {
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    let at_home = store.read(|s| {
+        s.sources.iter().map(|source| source.url.as_str()).chain(s.sync_stores.webdav.iter().map(|w| w.address.as_str())).any(crate::net::on_home_network)
+    });
+    if at_home && !ASKED.swap(true, Ordering::Relaxed) {
+        std::thread::spawn(|| {
+            let _ = Active::local_network();
+        });
+    }
 }
 
 #[cfg(desktop)]

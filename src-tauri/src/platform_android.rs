@@ -7,7 +7,9 @@
 //! - books from outside the library ("Open with", "Share", the book picker),
 //!   copied into the app's own storage and opened from there;
 //! - catalog passwords, encrypted with a key in the Android Keystore;
-//! - reading: screen on, status bar hidden, volume keys, brightness.
+//! - reading: screen on, status bar hidden, volume keys, brightness;
+//! - the home network, which Android 17 opens to the app only once the reader
+//!   allows it.
 
 use super::Platform;
 use crate::system_cmds::Outside;
@@ -179,6 +181,14 @@ impl Platform for Android {
         }
         // Unknown counts as metered: book files wait rather than use mobile data.
         run::<Metered>("networkMetered", ()).map(|m| m.metered).unwrap_or(true)
+    }
+
+    fn local_network() -> Result<bool, String> {
+        #[derive(Deserialize)]
+        struct Granted {
+            granted: bool,
+        }
+        run::<Granted>("localNetwork", ()).map(|g| g.granted)
     }
 }
 

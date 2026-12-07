@@ -105,6 +105,10 @@ impl Platform for Desktop {
     fn network_metered() -> bool {
         false
     }
+
+    fn local_network() -> Result<bool, String> {
+        Ok(true)
+    }
 }
 
 /// A file dialog, modal to `window`.

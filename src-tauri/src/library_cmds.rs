@@ -268,6 +268,7 @@ pub(crate) fn scan_library(
 ) -> CmdResult<Vec<LibraryBook>> {
     let root = library_root(&store)?;
     Active::check_library_access(&app)?;
+    crate::platform::ask_for_home_servers(&store);
     let before: HashSet<String> = books.snapshot(&store, &root).into_iter().map(|b| b.fingerprint).collect();
     if store.read(|s| s.library_since.as_ref().is_none_or(|(at, _)| *at != root)) {
         store.update(|s| s.library_since = Some((root.clone(), crate::clock::now_ms()))).map_err(|e| e.to_string())?;

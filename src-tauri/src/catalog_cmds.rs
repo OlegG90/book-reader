@@ -127,6 +127,7 @@ pub(crate) fn save_catalog_source(
     let found = if input.unchecked {
         None
     } else {
+        crate::platform::reach(url.as_str())?;
         match discover::find(&url, chosen.as_deref(), catalog::login_with(&wanted, password.as_deref()).as_ref()) {
             Ok(found) if chosen.is_none() && found.len() > 1 => return Ok(SaveOutcome::Choose { options: found }),
             Ok(found) => Some(found),
@@ -224,7 +225,9 @@ fn source_by_id(store: &Store, id: &str) -> CmdResult<catalog::Source> {
 #[tauri::command(async)]
 pub(crate) fn catalog_feed(store: State<Store>, id: String, url: Option<String>) -> CmdResult<opds::Feed> {
     store.read(|s| modules::require(s, modules::id::CATALOGS))?;
-    catalog::feed(&source_by_id(&store, &id)?, url.as_deref())
+    let source = source_by_id(&store, &id)?;
+    crate::platform::reach(&source.url)?;
+    catalog::feed(&source, url.as_deref())
 }
 
 #[tauri::command(async)]
