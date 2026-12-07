@@ -544,15 +544,15 @@ pub(crate) fn start(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn coming_back_reads_the_clouds_at_most_once_a_minute() {
-        let engine = super::SyncEngine::default();
+        let engine = SyncEngine::default();
         assert!(engine.come_back(100_000));
         assert!(!engine.come_back(130_000), "half a minute later");
         assert!(engine.come_back(160_000));
     }
-
-    use super::*;
 
     #[test]
     fn every_job_survives_the_engines_keeping() {

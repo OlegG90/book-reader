@@ -449,8 +449,13 @@ fn land_book(root: &Path, name: &str, fingerprint: &str, bytes: &[u8]) -> CmdRes
     safe_relative(name)?;
     let (_, reader) = formats::split(name).ok_or("The cloud name is not a book file.")?;
     let extension = reader.extension_for(name).unwrap_or("epub");
+    // One staging file per book, so two landings never meet; the name comes
+    // from the cloud, so only a fingerprint's characters may make it.
+    if fingerprint.is_empty() || !fingerprint.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return Err("The cloud's book id is not one the app makes.".into());
+    }
     let incoming = root.join(INCOMING);
-    let staged = incoming.join(format!("download.{extension}"));
+    let staged = incoming.join(format!("{fingerprint}.{extension}"));
     // A copy an interrupted download left behind.
     let _ = std::fs::remove_file(&staged);
     naming::write_new(&staged, bytes).map_err(|e| e.to_string())?;
@@ -1072,7 +1077,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         // Unreadable metadata: titled after the cloud name, not under its folder.
-        assert!(land_book(root, "Other Device/Book.epub", "fp", b"one").unwrap());
+        assert!(land_book(root, "Other Device/Book.epub", "f0", b"one").unwrap());
         let dest = root.join("Unknown Author/Book.epub");
         assert_eq!(std::fs::read(&dest).unwrap(), b"one");
         assert!(!root.join("Other Device").exists());
@@ -1081,7 +1086,7 @@ mod tests {
         let fp = crate::fingerprint::fingerprint(&dest).unwrap();
         assert!(!land_book(root, "Other Device/Book.epub", &fp, b"one").unwrap());
         // Another book under the same name: " (2)", like Organize.
-        assert!(land_book(root, "Book.epub", "other", b"two").unwrap());
+        assert!(land_book(root, "Book.epub", "0a", b"two").unwrap());
         assert_eq!(std::fs::read(root.join("Unknown Author/Book (2).epub")).unwrap(), b"two");
     }
 
@@ -1091,7 +1096,7 @@ mod tests {
         let bytes = std::fs::read(&sample).unwrap();
         let wanted = crate::naming::template_path(&crate::formats::read(&sample).unwrap().book, "epub");
         let dir = tempfile::tempdir().unwrap();
-        assert!(land_book(dir.path(), "Somewhere/else.epub", "fp", &bytes).unwrap());
+        assert!(land_book(dir.path(), "Somewhere/else.epub", "f0", &bytes).unwrap());
         assert_eq!(std::fs::read(crate::library::join(dir.path(), &wanted)).unwrap(), bytes);
     }
 
@@ -1110,9 +1115,10 @@ mod tests {
         assert!(land_book(root, "Author/run.exe", "fp", b"x").is_err(), "not a book file");
         assert!(land_book(root, "Author/link.lnk", "fp", b"x").is_err());
         assert!(land_book(root, "../B.epub", "fp", b"x").is_err(), "not a library path");
+        assert!(land_book(root, "B.epub", "../x", b"x").is_err(), "not a fingerprint");
         // A double ending keeps both parts after the counter.
-        assert!(land_book(root, "A/B.fb2.zip", "fp", b"one").unwrap());
-        assert!(land_book(root, "A/B.fb2.zip", "other", b"two").unwrap());
+        assert!(land_book(root, "A/B.fb2.zip", "f0", b"one").unwrap());
+        assert!(land_book(root, "A/B.fb2.zip", "0a", b"two").unwrap());
         assert_eq!(std::fs::read(root.join("Unknown Author/B (2).fb2.zip")).unwrap(), b"two");
         // A file that appears between choosing the name and writing is kept.
         std::fs::create_dir_all(root.join("A")).unwrap();

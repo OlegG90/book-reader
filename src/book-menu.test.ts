@@ -58,7 +58,7 @@ describe('onLongPress', () => {
     vi.advanceTimersByTime(500)
     button.dispatchEvent(touch('contextmenu'))
     button.dispatchEvent(touch('pointercancel'))
-    button.click()
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
     expect(seen).toEqual({ pressed: 1, clicked: 0 })
   })
 
@@ -70,7 +70,7 @@ describe('onLongPress', () => {
     button.dispatchEvent(touch('contextmenu'))
     button.dispatchEvent(touch('pointercancel'))
     vi.advanceTimersByTime(200)
-    button.click()
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
     expect(seen).toEqual({ pressed: 1, clicked: 0 })
   })
 
@@ -84,7 +84,18 @@ describe('onLongPress', () => {
     button.dispatchEvent(touch('pointerdown'))
     vi.advanceTimersByTime(100)
     button.dispatchEvent(touch('pointerup'))
-    button.click()
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+    expect(seen).toEqual({ pressed: 1, clicked: 1 })
+  })
+
+  it('lets a key click through after a press that got no click', () => {
+    vi.useFakeTimers()
+    const { button, seen } = pressable()
+    button.dispatchEvent(touch('pointerdown'))
+    vi.advanceTimersByTime(500)
+    button.dispatchEvent(touch('pointercancel'))
+    // Enter on the focused card: a click with no pointer (detail 0).
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }))
     expect(seen).toEqual({ pressed: 1, clicked: 1 })
   })
 
@@ -98,7 +109,7 @@ describe('onLongPress', () => {
     vi.advanceTimersByTime(200)
     button.dispatchEvent(touch('pointerup'))
     vi.advanceTimersByTime(600)
-    button.click()
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
     expect(seen).toEqual({ pressed: 0, clicked: 1 })
   })
 })

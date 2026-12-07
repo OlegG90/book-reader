@@ -160,6 +160,8 @@ export function onLongPress(target: HTMLElement, action: (at: { x: number; y: nu
     e => {
       if (!fired) return
       fired = false
+      // A key's click (Enter, Space) is never the one a finger lifted.
+      if (e.detail === 0) return
       e.preventDefault()
       e.stopImmediatePropagation()
     },

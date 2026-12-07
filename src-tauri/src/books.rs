@@ -7,6 +7,7 @@ use crate::formats;
 use crate::library_cmds::{library_root, LibraryBooks};
 use crate::modules;
 use crate::paths;
+use crate::library::Entry;
 use crate::metadata::Author;
 use crate::store::{Position, RecentBook, Store, FINISHED_AT, RECENT_LIMIT};
 use crate::sync_cmds::SyncEngine;
@@ -14,6 +15,8 @@ use crate::windows::{show_book, ReaderWindows};
 use crate::CmdResult;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use tauri::{Emitter, Manager, State, Window, ipc::Response};
 
 #[derive(Serialize)]
@@ -182,49 +185,57 @@ pub(crate) fn recent_books(store: State<Store>, library: State<LibraryBooks>) ->
 
 /// Continue reading follows the reader across devices: library books whose
 /// newest position came from another device join this device's history at
-/// that position's time, and the history goes in reading order (a position
-/// saved here since counts too). A book read to the end, or read there before
-/// the history was last cleared here, doesn't join; a book this library
-/// lacks waits for its file.
+/// that position's time, books read to the end there leave it, and the
+/// history goes in reading order (a position saved here since counts too).
+/// A book read elsewhere before the history was last cleared here doesn't
+/// join, and neither does one this library lacks (deleted here, or still to
+/// arrive).
 fn follow_reading(store: &Store, library: &LibraryBooks) -> CmdResult<()> {
-    let root = library_root(store).ok();
-    let mut elsewhere: Vec<(String, u64)> = store.read(|s| {
+    // The library as scanned now, not the disk cache of an earlier scan.
+    let (root, shelf): (Option<PathBuf>, HashMap<String, Entry>) = match library_root(store) {
+        Ok(root) => {
+            let shelf = library.snapshot(store, &root).into_iter().map(|e| (e.fingerprint.clone(), e)).collect();
+            (Some(root), shelf)
+        }
+        Err(_) => (None, HashMap::new()),
+    };
+    let mut elsewhere: Vec<(&Entry, u64)> = store.read(|s| {
         s.positions
             .iter()
             .filter(|(fingerprint, p)| {
-                p.by.is_some() && p.fraction < FINISHED_AT && p.time > s.recent_cleared && s.recent.iter().all(|r| &r.fingerprint != *fingerprint)
+                p.by.is_some() && p.fraction < FINISHED_AT && p.time > s.recent_cleared && !s.removed_here.contains(*fingerprint) && s.recent_path(fingerprint).is_none()
             })
-            .map(|(fingerprint, p)| (fingerprint.clone(), p.time))
+            .filter_map(|(fingerprint, p)| Some((shelf.get(fingerprint)?, p.time)))
             .collect()
     });
     // Only the newest can make the list.
     elsewhere.sort_by_key(|(_, time)| std::cmp::Reverse(*time));
-    let joining: Vec<RecentBook> = root
-        .map(|root| {
-            elsewhere
-                .into_iter()
-                .filter_map(|(fingerprint, _)| library.find_by_fingerprint(store, &fingerprint))
-                .take(RECENT_LIMIT)
-                .map(|entry| RecentBook {
-                    path: entry.absolute(&root),
-                    title: entry.book.title.clone(),
-                    author: entry.book.authors.iter().map(Author::display).collect::<Vec<_>>().join(", "),
-                    fingerprint: entry.fingerprint,
-                    opened: 0,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let joining: Vec<RecentBook> = match &root {
+        Some(root) => elsewhere.into_iter().take(RECENT_LIMIT).map(|(entry, _)| history_entry(entry, root)).collect(),
+        None => Vec::new(),
+    };
     // Computed under the store's lock: another window may remember a book meanwhile.
     let merged = |s: &crate::store::State| {
-        let mut all = s.recent.clone();
-        all.extend(joining.iter().filter(|b| s.recent.iter().all(|r| r.fingerprint != b.fingerprint)).cloned());
-        s.in_reading_order(all)
+        let finished_elsewhere = |r: &RecentBook| s.positions.get(&r.fingerprint).is_some_and(|p| p.by.is_some() && p.fraction >= FINISHED_AT);
+        let mut all: Vec<RecentBook> = s.recent.iter().filter(|r| !finished_elsewhere(r)).cloned().collect();
+        all.extend(joining.iter().filter(|b| s.recent_path(&b.fingerprint).is_none()).cloned());
+        s.in_reading_order(all, |fingerprint| shelf.contains_key(fingerprint))
     };
     if store.read(|s| merged(s) == s.recent) {
         return Ok(());
     }
     store.update(|s| s.recent = merged(s)).map_err(|e| e.to_string())
+}
+
+/// A library book as the history keeps it, when it joins from another device.
+fn history_entry(entry: &Entry, root: &Path) -> RecentBook {
+    RecentBook {
+        path: entry.absolute(root),
+        title: entry.book.title.clone(),
+        author: entry.book.authors.iter().map(Author::display).collect::<Vec<_>>().join(", "),
+        fingerprint: entry.fingerprint.clone(),
+        opened: 0,
+    }
 }
 
 /// Opens a recent book in this window. Books are picked by their key, so the
@@ -318,6 +329,7 @@ mod tests {
         (dir, store, books)
     }
 
+    /// A position at `fraction`, saved at `time`, here or on another device.
     fn read(fraction: f64, time: u64, elsewhere: bool) -> Position {
         let by = elsewhere.then(|| Writer { device: "phone".into(), device_id: "p".into() });
         Position { cfi: String::new(), fraction, time, by }
@@ -349,5 +361,26 @@ mod tests {
             .unwrap();
         follow_reading(&store, &books).unwrap();
         assert_eq!(store.read(|s| s.recent.iter().map(|r| r.fingerprint.clone()).collect::<Vec<_>>()), ["there"]);
+        // Finished on the other device: it leaves the history here too.
+        store.update(|s| { s.positions.insert("there".into(), read(1.0, 8_000, true)); }).unwrap();
+        follow_reading(&store, &books).unwrap();
+        assert!(store.read(|s| s.recent.is_empty()));
+    }
+
+    #[test]
+    fn a_book_deleted_here_never_rejoins_from_another_device() {
+        let (_dir, store, books) = library(&["kept", "deleted", "gone"]);
+        store
+            .update(|s| {
+                s.positions.insert("kept".into(), read(0.4, 5_000, true));
+                s.positions.insert("deleted".into(), read(0.4, 6_000, true));
+                s.positions.insert("gone".into(), read(0.4, 7_000, true));
+                s.removed_here.insert("deleted".into());
+            })
+            .unwrap();
+        // Its file went since the scan: the scan forgets it, the disk cache doesn't.
+        books.forget("gone.epub");
+        follow_reading(&store, &books).unwrap();
+        assert_eq!(store.read(|s| s.recent.iter().map(|r| r.fingerprint.clone()).collect::<Vec<_>>()), ["kept"]);
     }
 }

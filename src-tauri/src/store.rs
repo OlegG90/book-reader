@@ -134,16 +134,19 @@ pub struct RecentBook {
 }
 
 impl State {
-    /// When a history book was last read: its newest position, wherever it
-    /// was saved, or its opening here if that came later.
-    pub fn read_at(&self, book: &RecentBook) -> u64 {
-        self.positions.get(&book.fingerprint).map_or(0, |p| p.time).max(book.opened)
+    /// When a history book was last read, or opened here if that came later:
+    /// a library book by its newest position, wherever it was saved; a book
+    /// from outside the library by this device's own reading only.
+    pub fn read_at(&self, book: &RecentBook, in_library: bool) -> u64 {
+        let position = self.positions.get(&book.fingerprint).filter(|p| in_library || p.by.is_none());
+        position.map_or(0, |p| p.time).max(book.opened)
     }
 
     /// History books in reading order, newest first, so every device lists
     /// the same books the same way; as many as the history keeps.
-    pub fn in_reading_order(&self, mut books: Vec<RecentBook>) -> Vec<RecentBook> {
-        books.sort_by_key(|book| std::cmp::Reverse(self.read_at(book)));
+    /// `in_library` tells the library's books by fingerprint.
+    pub fn in_reading_order(&self, mut books: Vec<RecentBook>, in_library: impl Fn(&str) -> bool) -> Vec<RecentBook> {
+        books.sort_by_key(|book| std::cmp::Reverse(self.read_at(book, in_library(&book.fingerprint))));
         books.truncate(RECENT_LIMIT);
         books
     }
@@ -302,8 +305,12 @@ mod tests {
         let mut state = State { recent: vec![book("opened-here", 3_000), book("read-elsewhere", 1_000), book("old", 500)], ..State::default() };
         state.positions.insert("read-elsewhere".into(), at(5_000));
         state.positions.insert("opened-here".into(), at(2_000));
-        let order: Vec<_> = state.in_reading_order(state.recent.clone()).into_iter().map(|r| r.fingerprint).collect();
+        let order: Vec<_> = state.in_reading_order(state.recent.clone(), |_| true).into_iter().map(|r| r.fingerprint).collect();
         assert_eq!(order, ["read-elsewhere", "opened-here", "old"]);
+        // A book from outside the library goes by this device's own time.
+        state.positions.get_mut("read-elsewhere").unwrap().by = Some(Writer { device: "phone".into(), device_id: "p".into() });
+        let order: Vec<_> = state.in_reading_order(state.recent.clone(), |f| f != "read-elsewhere").into_iter().map(|r| r.fingerprint).collect();
+        assert_eq!(order, ["opened-here", "read-elsewhere", "old"]);
     }
 
     #[test]
