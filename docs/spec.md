@@ -18,6 +18,8 @@ Guiding principles: **no installation step on the desktop, small size, fast star
 | Audience | Personal tool |
 | License | MIT |
 
+When something the reader asked for fails, a box says what failed (`Can't open “Title”`, `Can't connect Dropbox`, `Can't remove the books from the clouds`) and why. A book that fails to open with no reason given is called damaged or in an unsupported format; other failures without one say so. Sync failures in the background never show a box (see *Offline* in [Progress sync](#progress-sync)).
+
 ### Supported formats
 
 - `.fb2`, `.fb2.zip` and `.fbz` — encoding taken from the XML declaration (UTF-8, windows-1251 and others). A chapter longer than about 80k characters is laid out in parts (reader-core 0.4), so a book that is one long chapter opens as fast as any other; each part starts on a new page, and the page within the chapter counts within the part.

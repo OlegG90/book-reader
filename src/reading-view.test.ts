@@ -37,7 +37,7 @@ function setup() {
     settingsReady: Promise.resolve(),
     currentBookStyle: () => ({}) as never,
     showLibraryScreen: library,
-    showError: vi.fn(),
+    showOpenError: vi.fn(),
     onKey: vi.fn(),
     onPointer: vi.fn(),
     toggleTopbar: vi.fn(),

@@ -37,7 +37,7 @@ export interface ReadingDeps {
   settingsReady: Promise<unknown>
   currentBookStyle(): BookStyle
   showLibraryScreen(): Promise<void>
-  showError(fileName: string | undefined, error: unknown): void
+  showOpenError(fileName: string | undefined, error: unknown): void
   onKey(e: KeyboardEvent): void
   onPointer(y: number): void
   toggleTopbar(): void
@@ -160,7 +160,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
       )
     } catch (e) {
       if (turn !== opens) return
-      deps.showError(info?.fileName, e)
+      deps.showOpenError(info?.fileName, e)
       // The library, Ctrl+O and the recent books stay one step away.
       return deps.showLibraryScreen()
     } finally {
