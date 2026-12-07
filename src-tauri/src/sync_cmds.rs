@@ -779,10 +779,12 @@ pub(crate) fn sync_book_states(engine: State<SyncEngine>) -> HashMap<String, &'s
     states
 }
 
-/// Has the engine look at its outbox now (the app came back to the front).
+/// The app came back to the front: the engine looks at its outbox now, and
+/// compares the catalogs with the clouds' (at most once a minute).
 #[tauri::command]
 pub(crate) fn sync_wake(engine: State<SyncEngine>) {
     engine.wake();
+    engine.wake_catalogs(now_ms());
 }
 
 /// Sends the positions still owed, before the last window closes: the engine's
