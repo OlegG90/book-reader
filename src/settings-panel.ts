@@ -108,7 +108,7 @@ export interface QuietDevice {
   id: string
   /** How it names itself, when its positions say. */
   name: string | null
-  /** When it last wrote (ms); 0 when its files carry no time. */
+  /** When it last wrote (ms). */
   last: number
 }
 

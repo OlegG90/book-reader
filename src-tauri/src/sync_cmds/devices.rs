@@ -60,8 +60,9 @@ fn last_writes(clouds: &[Cloud], own: &str) -> HashMap<String, u64> {
 }
 
 /// The devices quiet for `synckit::KEEP_MS` by `now`, the longest quiet first.
+/// A device whose files carry no time can't be told quiet, so it never is.
 fn quiet(last: HashMap<String, u64>, now: u64) -> Vec<(String, u64)> {
-    let mut quiet: Vec<(String, u64)> = last.into_iter().filter(|(_, last)| last.saturating_add(synckit::KEEP_MS) < now).collect();
+    let mut quiet: Vec<(String, u64)> = last.into_iter().filter(|(_, last)| *last > 0 && last + synckit::KEEP_MS < now).collect();
     quiet.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
     quiet
 }
@@ -73,7 +74,7 @@ pub(crate) struct QuietDevice {
     id: String,
     /// How it names itself, when its positions say.
     name: Option<String>,
-    /// When it last wrote (ms); 0 when its files carry no time.
+    /// When it last wrote (ms).
     last: u64,
 }
 
@@ -150,7 +151,7 @@ mod tests {
     fn only_devices_quiet_for_180_days_are_offered_the_longest_quiet_first() {
         let day = 24 * 60 * 60 * 1000;
         let now = 400 * day;
-        let last = HashMap::from([("recent".to_string(), now - 10 * day), ("old".to_string(), now - 200 * day), ("older".to_string(), 0)]);
-        assert_eq!(quiet(last, now), vec![("older".to_string(), 0), ("old".to_string(), now - 200 * day)]);
+        let last = HashMap::from([("recent".to_string(), now - 10 * day), ("old".to_string(), now - 200 * day), ("older".to_string(), now - 300 * day), ("untimed".to_string(), 0)]);
+        assert_eq!(quiet(last, now), vec![("older".to_string(), now - 300 * day), ("old".to_string(), now - 200 * day)]);
     }
 }

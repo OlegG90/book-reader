@@ -446,7 +446,7 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
   checkDevices: () => void checkDevices(),
   forgetDevices: devices => {
     const n = devices.length
-    const named = devices.map(d => `${d.name ?? 'A device without a name'} (${d.last ? `last wrote on ${new Date(d.last).toLocaleDateString()}` : 'no date'})`)
+    const named = devices.map(d => `${d.name ?? 'A device without a name'} (last wrote on ${new Date(d.last).toLocaleDateString()})`)
     void confirmDialog({
       title: `Forget ${n === 1 ? 'the device' : `${n} devices`}?`,
       text: `${named.join('; ')}. Their files leave the clouds; positions, books and catalogs that only they held are kept by this device. A device that comes back later syncs again as before.`,
