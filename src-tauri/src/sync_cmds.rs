@@ -451,7 +451,7 @@ fn land_book(root: &Path, name: &str, fingerprint: &str, bytes: &[u8]) -> CmdRes
     let extension = reader.extension_for(name).unwrap_or("epub");
     // One staging file per book, so two landings never meet; the name comes
     // from the cloud, so only a fingerprint's characters may make it.
-    if fingerprint.is_empty() || !fingerprint.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+    if !crate::fingerprint::looks_like_one(fingerprint) {
         return Err("The cloud's book id is not one the app makes.".into());
     }
     let incoming = root.join(INCOMING);
@@ -730,7 +730,7 @@ pub(crate) fn sync_removed_books(store: State<Store>, engine: State<SyncEngine>)
     }
     // What the last reconcile read, so the page shows at once; the clouds
     // are asked only before the first one.
-    let latest = engine.cloud_books().or_else(|| latest_books(&store, &transports())).unwrap_or_default();
+    let latest = engine.known_cloud_books(&removed_here).or_else(|| latest_books(&store, &transports())).unwrap_or_default();
     removed_here
         .iter()
         .filter_map(|fingerprint| {
@@ -792,7 +792,11 @@ pub(crate) fn sync_book_states(engine: State<SyncEngine>) -> HashMap<String, &'s
 #[tauri::command(async)]
 pub(crate) fn sync_wake(app: AppHandle, store: State<Store>, books: State<LibraryBooks>, engine: State<SyncEngine>) {
     engine.wake();
-    if engine.come_back(now_ms()) && pull_all_clouds(&store, &books, &transports()).is_ok_and(|updated| updated > 0) {
+    if !engine.come_back(now_ms()) {
+        return;
+    }
+    engine.request_catalogs();
+    if pull_all_clouds(&store, &books, &transports()).is_ok_and(|updated| updated > 0) {
         let _ = app.emit("sync-positions-updated", ());
     }
 }

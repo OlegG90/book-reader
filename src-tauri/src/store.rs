@@ -146,7 +146,7 @@ impl State {
     /// the same books the same way; as many as the history keeps.
     /// `in_library` tells the library's books by fingerprint.
     pub fn in_reading_order(&self, mut books: Vec<RecentBook>, in_library: impl Fn(&str) -> bool) -> Vec<RecentBook> {
-        books.sort_by_key(|book| std::cmp::Reverse(self.read_at(book, in_library(&book.fingerprint))));
+        books.sort_by_cached_key(|book| std::cmp::Reverse(self.read_at(book, in_library(&book.fingerprint))));
         books.truncate(RECENT_LIMIT);
         books
     }
@@ -163,6 +163,11 @@ impl State {
     pub fn recent_path(&self, fingerprint: &str) -> Option<PathBuf> {
         self.recent.iter().find(|r| r.fingerprint == fingerprint).map(|r| r.path.clone())
     }
+
+    /// Whether the history holds a book, by fingerprint.
+    pub fn in_history(&self, fingerprint: &str) -> bool {
+        self.recent.iter().any(|r| r.fingerprint == fingerprint)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -177,6 +182,13 @@ pub struct Position {
     /// cloud; `None` when this device saved it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<Writer>,
+}
+
+impl Position {
+    /// Whether the book was read to the end (see `FINISHED_AT`).
+    pub fn finished(&self) -> bool {
+        self.fraction >= FINISHED_AT
+    }
 }
 
 /// Another device that saved a position, so this one passes it on under
@@ -228,8 +240,19 @@ impl Store {
 
     /// Applies a change and writes the whole state to disk.
     pub fn update(&self, f: impl FnOnce(&mut State)) -> io::Result<()> {
+        self.update_if(|state| {
+            f(state);
+            true
+        })
+    }
+
+    /// Applies a change that may turn out to change nothing, and writes the
+    /// state to disk only when it says it did.
+    pub fn update_if(&self, f: impl FnOnce(&mut State) -> bool) -> io::Result<()> {
         let mut state = self.state.lock().unwrap();
-        f(&mut state);
+        if !f(&mut state) {
+            return Ok(());
+        }
         write_atomically(&self.path, &serde_json::to_vec_pretty(&*state)?)
     }
 }

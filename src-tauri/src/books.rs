@@ -9,14 +9,13 @@ use crate::modules;
 use crate::paths;
 use crate::library::Entry;
 use crate::metadata::Author;
-use crate::store::{Position, RecentBook, Store, FINISHED_AT, RECENT_LIMIT};
+use crate::store::{Position, RecentBook, Store, RECENT_LIMIT};
 use crate::sync_cmds::SyncEngine;
 use crate::windows::{show_book, ReaderWindows};
 use crate::CmdResult;
 use serde::Serialize;
 use serde_json::{Map, Value};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tauri::{Emitter, Manager, State, Window, ipc::Response};
 
 #[derive(Serialize)]
@@ -191,40 +190,39 @@ pub(crate) fn recent_books(store: State<Store>, library: State<LibraryBooks>) ->
 /// join, and neither does one this library lacks (deleted here, or still to
 /// arrive).
 fn follow_reading(store: &Store, library: &LibraryBooks) -> CmdResult<()> {
-    // The library as scanned now, not the disk cache of an earlier scan.
-    let (root, shelf): (Option<PathBuf>, HashMap<String, Entry>) = match library_root(store) {
-        Ok(root) => {
-            let shelf = library.snapshot(store, &root).into_iter().map(|e| (e.fingerprint.clone(), e)).collect();
-            (Some(root), shelf)
-        }
-        Err(_) => (None, HashMap::new()),
-    };
-    let mut elsewhere: Vec<(&Entry, u64)> = store.read(|s| {
+    let root = library_root(store).ok();
+    let shelf = root.as_ref().map(|root| library.fingerprints(store, root)).unwrap_or_default();
+    let mut elsewhere: Vec<(String, u64)> = store.read(|s| {
         s.positions
             .iter()
             .filter(|(fingerprint, p)| {
-                p.by.is_some() && p.fraction < FINISHED_AT && p.time > s.recent_cleared && !s.removed_here.contains(*fingerprint) && s.recent_path(fingerprint).is_none()
+                p.by.is_some()
+                    && !p.finished()
+                    && p.time > s.recent_cleared
+                    && shelf.contains(*fingerprint)
+                    && !s.removed_here.contains(*fingerprint)
+                    && !s.in_history(fingerprint)
             })
-            .filter_map(|(fingerprint, p)| Some((shelf.get(fingerprint)?, p.time)))
+            .map(|(fingerprint, p)| (fingerprint.clone(), p.time))
             .collect()
     });
     // Only the newest can make the list.
     elsewhere.sort_by_key(|(_, time)| std::cmp::Reverse(*time));
-    let joining: Vec<RecentBook> = match &root {
-        Some(root) => elsewhere.into_iter().take(RECENT_LIMIT).map(|(entry, _)| history_entry(entry, root)).collect(),
-        None => Vec::new(),
-    };
-    // Computed under the store's lock: another window may remember a book meanwhile.
-    let merged = |s: &crate::store::State| {
-        let finished_elsewhere = |r: &RecentBook| s.positions.get(&r.fingerprint).is_some_and(|p| p.by.is_some() && p.fraction >= FINISHED_AT);
-        let mut all: Vec<RecentBook> = s.recent.iter().filter(|r| !finished_elsewhere(r)).cloned().collect();
-        all.extend(joining.iter().filter(|b| s.recent_path(&b.fingerprint).is_none()).cloned());
-        s.in_reading_order(all, |fingerprint| shelf.contains_key(fingerprint))
-    };
-    if store.read(|s| merged(s) == s.recent) {
-        return Ok(());
-    }
-    store.update(|s| s.recent = merged(s)).map_err(|e| e.to_string())
+    let joining: Vec<RecentBook> = root
+        .map(|root| library.entries_of(store, &root, elsewhere.into_iter().take(RECENT_LIMIT).map(|(f, _)| f)).iter().map(|e| history_entry(e, &root)).collect())
+        .unwrap_or_default();
+    // Under the store's lock: another window may remember a book meanwhile.
+    store
+        .update_if(|s| {
+            let finished_elsewhere = |r: &RecentBook| s.positions.get(&r.fingerprint).is_some_and(|p| p.by.is_some() && p.finished());
+            let mut all: Vec<RecentBook> = s.recent.iter().filter(|r| !finished_elsewhere(r)).cloned().collect();
+            all.extend(joining.into_iter().filter(|b| !s.in_history(&b.fingerprint)));
+            let merged = s.in_reading_order(all, |fingerprint| shelf.contains(fingerprint));
+            let changed = merged != s.recent;
+            s.recent = merged;
+            changed
+        })
+        .map_err(|e| e.to_string())
 }
 
 /// A library book as the history keeps it, when it joins from another device.

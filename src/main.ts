@@ -821,10 +821,11 @@ const FOCUS_RESCAN_MS = 15_000
 /** How often the phone looks for new books while the library shows. */
 const PHONE_RESCAN_MS = 30_000
 let lastFocusRescan = 0
+/** The app came back: what another device read or changed meanwhile shows too (the clouds are read at most once a minute). */
+const wakeSync = () => void invoke('sync_wake').catch(console.error)
 // Books may have been added, or read in another window, meanwhile.
 appWindow.onFocusChanged(({ payload: focused }) => {
-  // What another device read or changed meanwhile shows too (the clouds are read at most once a minute).
-  if (focused) void invoke('sync_wake').catch(console.error)
+  if (focused) wakeSync()
   if (!focused || !libraryVisible() || Date.now() - lastFocusRescan < FOCUS_RESCAN_MS) return
   lastFocusRescan = Date.now()
   void library.refreshScreen()
@@ -859,7 +860,7 @@ setInterval(() => void reading.sync.push(), SYNC_EVERY_MS)
 // position to the sync engine; coming back has the engine look at what it owes.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return void reading.sync.push()
-  void invoke('sync_wake').catch(console.error)
+  wakeSync()
   // The phone can't watch its library folder: books copied in meanwhile show up now.
   if (isAndroid && libraryVisible()) void library.refreshScreen()
 })

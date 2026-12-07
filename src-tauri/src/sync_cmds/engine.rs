@@ -259,7 +259,7 @@ pub(super) fn reconcile(store: &Store, books: &LibraryBooks, transports: &[&dyn 
     // Books being read go up first, then the newest added.
     let positions = store.read(|s| s.positions.clone());
     let added: HashMap<&str, u64> = library.iter().map(|e| (e.fingerprint.as_str(), e.added)).collect();
-    let reading = |f: &String| positions.get(f).is_some_and(|p| p.fraction > 0.0 && p.fraction < 0.98);
+    let reading = |f: &String| positions.get(f).is_some_and(|p| p.fraction > 0.0 && !p.finished());
     uploads.sort_by_key(|f| (!reading(f), std::cmp::Reverse(added.get(f.as_str()).copied().unwrap_or(0))));
     let mut jobs: Vec<Job> = uploads.into_iter().map(|fingerprint| Job::Upload { fingerprint }).collect();
     let in_clouds: BTreeSet<String> = library
@@ -359,17 +359,12 @@ impl SyncEngine {
         }
     }
 
-    /// The app came back to the front: the catalogs are compared, so a
-    /// change made on another device meanwhile shows without waiting for
-    /// the 10-minute round. At most once a minute; true when it asked, and
-    /// the caller then reads the clouds' positions too.
+    /// The app came back to the front: whether it's time to read the clouds
+    /// again, so a change made on another device meanwhile shows without
+    /// waiting for the 10-minute round. True at most once a minute.
     pub(crate) fn come_back(&self, now: u64) -> bool {
         let last = self.came_back.load(Ordering::SeqCst);
-        if now.saturating_sub(last) < COME_BACK_MS || self.came_back.compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst).is_err() {
-            return false;
-        }
-        self.request_catalogs();
-        true
+        now.saturating_sub(last) >= COME_BACK_MS && self.came_back.compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst).is_ok()
     }
 
     /// A store was signed in to or set up again (for KOSync: its catalog was
@@ -409,10 +404,12 @@ impl SyncEngine {
         self.known.lock().unwrap().space.get(cloud).copied()
     }
 
-    /// The latest record of every book in the clouds, as last learned; `None`
-    /// until a reconcile has read them.
-    pub(crate) fn cloud_books(&self) -> Option<HashMap<String, BookRecord>> {
-        self.known.lock().unwrap().books.clone()
+    /// The clouds' latest records of these books, as the last reconcile
+    /// learned them; `None` until a reconcile has read the clouds.
+    pub(crate) fn known_cloud_books(&self, fingerprints: &BTreeSet<String>) -> Option<HashMap<String, BookRecord>> {
+        let known = self.known.lock().unwrap();
+        let books = known.books.as_ref()?;
+        Some(fingerprints.iter().filter_map(|f| Some((f.clone(), books.get(f)?.clone()))).collect())
     }
 
     /// Whether the startup pull changed positions.
