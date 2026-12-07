@@ -413,7 +413,6 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     const through: string[] = []
     let cloudsOn = false
     let cloudShown = false
-    let cloudCarries = false
     for (const { provider, hint, button, row } of cloudRows) {
       const state = cloudStates.find(c => c.id === provider.id)
       const off = modulesOff.includes(cloudModuleId(provider.id))
@@ -426,10 +425,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       cloudShown ||= !row.hidden
       hint.title = state?.lastError ?? ''
       if (provider.setup === 'form') webdavForm.form.hidden = row.hidden || !!state?.connected || !webdavForm.open
-      if (state?.connected && !off && carries) {
-        through.push(provider.label)
-        cloudCarries = true
-      }
+      if (state?.connected && !off && carries) through.push(provider.label)
       if (state?.connected) {
         const space = state.space ? ` ${spaceText(state.space)}.` : ''
         const where = state.detail ? `${state.detail}. ` : ''
@@ -461,6 +457,8 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
         }
       }
     }
+    // The clouds that carry something now; KOSync joins the list below.
+    const cloudsCarrying = through.length
     // KOSync carries positions only, through the catalogs marked "sync".
     const kosync = progressOn && catalogsOn
     kosyncRow.hidden = !kosync
@@ -471,7 +469,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     // Book files travel through the clouds, and only with progress sync.
     booksWifiRow.hidden = !(onPhone && cloudsOn && progressOn)
     // Other devices' positions and books are in the clouds this one syncs them through.
-    devicesRow.hidden = !(cloudCarries && progressOn)
+    devicesRow.hidden = !(cloudsCarrying && progressOn)
     // With every cloud's module off, only Modules can give sync a way through.
     syncModulesButton.hidden = progressOn && (through.length > 0 || cloudsOn)
     syncStatusText.textContent = syncStatusLine(progressOn, catalogsOn, cloudsOn, through)
@@ -745,14 +743,11 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   offers to forget them; `null` when the clouds couldn't be asked. */
   function setQuietDevices(devices: QuietDevice[] | null) {
     quietDevices = devices ?? []
-    forgetDevicesButton.disabled = !quietDevices.length
     const n = quietDevices.length
-    devicesHint.textContent =
-      devices === null
-        ? "Couldn't ask the clouds about the other devices."
-        : n
-          ? `${n === 1 ? 'One device has' : `${n} devices have`} written nothing to the clouds for 180 days or more. Forgetting removes their files and keeps what only they held.`
-          : 'Every other device has written to the clouds within 180 days.'
+    forgetDevicesButton.disabled = !n
+    if (devices === null) devicesHint.textContent = "Couldn't ask the clouds about the other devices."
+    else if (!n) devicesHint.textContent = 'Every other device has written to the clouds within 180 days.'
+    else devicesHint.textContent = `${n === 1 ? 'One device has' : `${n} devices have`} written nothing to the clouds for 180 days or more. Forgetting removes their files and keeps what only they held.`
   }
 
   function setLibraryFolder(folder: string | null) {

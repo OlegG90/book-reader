@@ -418,13 +418,18 @@ pub fn tidy_removals(store: &dyn CloudStore, device_id: &str, now: u64) -> Resul
 pub fn device_writes(store: &dyn CloudStore, device_id: &str) -> Result<HashMap<String, u64>, SyncError> {
     let read = Bound::of(store).and_then(|bound| {
         let mut last = synckit::last_written(&bound, &positions_layout(), device_id, &PositionsFile)?;
-        for (id, time) in synckit::last_written(&bound, &books_layout(), device_id, &BooksFile)? {
-            let newest = last.entry(id).or_default();
-            *newest = time.max(*newest);
-        }
+        keep_newest(&mut last, synckit::last_written(&bound, &books_layout(), device_id, &BooksFile)?);
         Ok(last)
     });
     settle(store, read)
+}
+
+/// Adds times by device id to `last`, keeping the newest of each.
+pub fn keep_newest(last: &mut HashMap<String, u64>, found: impl IntoIterator<Item = (String, u64)>) {
+    for (id, time) in found {
+        let newest = last.entry(id).or_default();
+        *newest = time.max(*newest);
+    }
 }
 
 /// How another device names itself, as its own positions file says; `None`
@@ -441,7 +446,7 @@ pub fn device_name(store: &dyn CloudStore, id: &str) -> Option<String> {
 /// device's files, then theirs go. This device writes its positions file whole
 /// from its local positions, so `keep` adds the positions that moved (by book)
 /// to them and returns them all, and the file is written from those. No push
-/// or upload of this device's comes between.
+/// of positions comes between, nor a change to this device's manifest.
 pub fn forget_devices(
     store: &dyn CloudStore,
     device: &str,
@@ -449,13 +454,16 @@ pub fn forget_devices(
     gone: &[String],
     keep: impl FnOnce(&HashMap<String, RemoteRecord>) -> Result<HashMap<String, Position>, SyncError>,
 ) -> Result<(), SyncError> {
-    let (_positions, _books) = (hold(&POSITIONS_FILE), hold(&BOOKS_FILE));
     let forgot = Bound::of(store).and_then(|bound| {
-        let moved = synckit::forget_registers(&bound, &positions_layout(), device_id, &PositionsFile, gone)?;
-        let moved: HashMap<String, RemoteRecord> = moved.into_iter().map(|r| Ok((r.key.clone(), remote_record(&r).map_err(SyncError::data)?))).collect::<Result<_, SyncError>>()?;
-        if !moved.is_empty() {
-            write_positions(store, &keep(&moved)?, device, device_id)?;
+        {
+            let _held = hold(&POSITIONS_FILE);
+            let moved = synckit::forget_registers(&bound, &positions_layout(), device_id, &PositionsFile, gone)?;
+            let moved: HashMap<String, RemoteRecord> = moved.into_iter().map(|r| Ok((r.key.clone(), remote_record(&r).map_err(SyncError::data)?))).collect::<Result<_, SyncError>>()?;
+            if !moved.is_empty() {
+                write_positions(store, &keep(&moved)?, device, device_id)?;
+            }
         }
+        let _held = hold(&BOOKS_FILE);
         Ok(synckit::forget_members(&bound, &books_layout(), device_id, &BooksFile, gone)?)
     });
     settle(store, forgot)
@@ -466,7 +474,7 @@ pub fn forget_devices(
 /// cloud without it keeps theirs too.
 pub fn forget_catalogs(store: &dyn CloudStore, device_id: &str, gone: &[String]) -> Result<(), SyncError> {
     let forgot = store.ready().and_then(|()| {
-        let listed = store.list("")?;
+        let listed = store.list(&catalogs_layout().prefix)?;
         if !listed.contains(&catalogs_file(device_id)) {
             return Ok(());
         }

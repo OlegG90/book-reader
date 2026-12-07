@@ -4,7 +4,7 @@
 //! Forgetting loses nothing: what only they held moves into this device's
 //! files first.
 
-use super::{device_id, merge_remote, CloudTransport, Transport, DEVICE_NAME};
+use super::{device_id, enabled, merge_remote, CloudTransport, DEVICE_NAME};
 use crate::catalog_cmds::catalogs_changed;
 use crate::catalog_sync;
 use crate::clock::now_ms;
@@ -32,7 +32,7 @@ fn clouds(store: &Store) -> Vec<Cloud> {
         .filter(|cloud| cloud.connected())
         .map(|cloud| Cloud {
             store: cloud,
-            files: store.read(|s| CloudTransport(cloud).enabled(s)),
+            files: enabled(store, &CloudTransport(cloud)),
             catalogs: catalog_sync::goes_through(store, cloud),
         })
         .filter(|cloud| cloud.files || cloud.catalogs)
@@ -46,9 +46,8 @@ fn clouds(store: &Store) -> Vec<Cloud> {
 fn last_writes(clouds: &[Cloud], own: &str) -> HashMap<String, u64> {
     let mut last: HashMap<String, u64> = HashMap::new();
     for cloud in clouds.iter().filter(|cloud| cloud.files) {
-        for (id, time) in cloud::device_writes(cloud.store, own).into_iter().flatten() {
-            let newest = last.entry(id).or_default();
-            *newest = time.max(*newest);
+        if let Ok(found) = cloud::device_writes(cloud.store, own) {
+            cloud::keep_newest(&mut last, found);
         }
     }
     last
