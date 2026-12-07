@@ -1,14 +1,14 @@
 //! Devices that wrote nothing to the clouds for long: Settings › Sync shows
-//! them, and forgets them when the reader asks (see Cloud files in the spec).
+//! them, and forgets them when the reader asks (see Devices gone quiet in the
+//! spec).
 //! Forgetting loses nothing: what only they held moves into this device's
 //! files first.
 
-use super::{device_id, merge_remote, DEVICE_NAME};
+use super::{device_id, merge_remote, CloudTransport, Transport, DEVICE_NAME};
 use crate::catalog_cmds::catalogs_changed;
 use crate::catalog_sync;
 use crate::clock::now_ms;
 use crate::cloud::{self, CloudStore};
-use crate::modules;
 use crate::store::Store;
 use crate::sync_error::SyncError;
 use crate::CmdResult;
@@ -32,7 +32,7 @@ fn clouds(store: &Store) -> Vec<Cloud> {
         .filter(|cloud| cloud.connected())
         .map(|cloud| Cloud {
             store: cloud,
-            files: store.read(|s| !modules::is_off(s, modules::id::PROGRESS_SYNC) && !modules::is_off(s, cloud.module())),
+            files: store.read(|s| CloudTransport(cloud).enabled(s)),
             catalogs: catalog_sync::goes_through(store, cloud),
         })
         .filter(|cloud| cloud.files || cloud.catalogs)
@@ -40,18 +40,13 @@ fn clouds(store: &Store) -> Vec<Cloud> {
 }
 
 /// When each other device last wrote to the clouds (ms): the newest time in
-/// its files across them. A cloud that can't be read is passed over.
+/// its positions and books across them. (A list of catalogs says when a
+/// catalog changed, not when it was written, so it can't tell.) A cloud that
+/// can't be read is passed over.
 fn last_writes(clouds: &[Cloud], own: &str) -> HashMap<String, u64> {
     let mut last: HashMap<String, u64> = HashMap::new();
-    for cloud in clouds {
-        let mut found = Vec::new();
-        if cloud.files {
-            found.extend(cloud::device_writes(cloud.store, own).into_iter().flatten());
-        }
-        if cloud.catalogs {
-            found.extend(cloud::catalog_files(cloud.store).map(|files| catalog_sync::device_writes(&files, own)).unwrap_or_default());
-        }
-        for (id, time) in found {
+    for cloud in clouds.iter().filter(|cloud| cloud.files) {
+        for (id, time) in cloud::device_writes(cloud.store, own).into_iter().flatten() {
             let newest = last.entry(id).or_default();
             *newest = time.max(*newest);
         }
@@ -88,14 +83,16 @@ pub(crate) fn sync_quiet_devices(store: State<Store>) -> CmdResult<Vec<QuietDevi
     Ok(quiet(last_writes(&clouds, &own), now_ms()).into_iter().map(|(id, last)| QuietDevice { name: name(&id), id, last }).collect())
 }
 
-/// Forgets these devices in every cloud: the list of catalogs is brought into
+/// Forgets these devices in every cloud, those of them still quiet (one may
+/// have written since the page asked): the list of catalogs is brought into
 /// step first, so this device's list keeps what theirs held; then what only
 /// they held of positions and books moves into this device's files, and their
 /// files go. A cloud that fails is left as it was; the first failure is told.
 #[tauri::command(async)]
 pub(crate) fn sync_forget_devices(app: AppHandle, store: State<Store>, ids: Vec<String>) -> CmdResult<()> {
     let own = device_id(&store)?;
-    let gone: Vec<String> = ids.into_iter().filter(|id| *id != own).collect();
+    let clouds = clouds(&store);
+    let gone: Vec<String> = quiet(last_writes(&clouds, &own), now_ms()).into_iter().map(|(id, _)| id).filter(|id| ids.contains(id)).collect();
     if gone.is_empty() {
         return Ok(());
     }
@@ -103,7 +100,7 @@ pub(crate) fn sync_forget_devices(app: AppHandle, store: State<Store>, ids: Vec<
         catalogs_changed(&app);
     }
     let mut failed = None;
-    for cloud in clouds(&store) {
+    for cloud in clouds {
         match forget_in(&store, &cloud, &own, &gone) {
             Ok(true) => {
                 let _ = app.emit("sync-positions-updated", ());
@@ -118,27 +115,25 @@ pub(crate) fn sync_forget_devices(app: AppHandle, store: State<Store>, ids: Vec<
 }
 
 /// Forgets devices in one cloud. The positions that moved here join the local
-/// ones (newest wins), and this device's positions file is written again from
-/// them, so a position sent meanwhile can't drop them. True when local
-/// positions changed.
+/// ones (newest wins), so this device keeps them when it writes its positions
+/// file again. True when local positions changed.
 fn forget_in(store: &Store, cloud: &Cloud, own: &str, gone: &[String]) -> Result<bool, SyncError> {
     let mut changed = 0;
     if cloud.files {
-        let moved = cloud::forget_devices(cloud.store, own, gone)?;
-        if !moved.is_empty() {
+        cloud::forget_devices(cloud.store, DEVICE_NAME, own, gone, |moved| {
             let books: BTreeSet<String> = moved.keys().cloned().collect();
             let mut local = HashMap::new();
             store
                 .update(|s| {
-                    changed = merge_remote(&mut s.positions, &moved, own, &books);
+                    changed = merge_remote(&mut s.positions, moved, own, &books);
                     local = s.positions.clone();
                 })
                 .map_err(|e| e.to_string())?;
-            cloud::write_positions(cloud.store, &local, DEVICE_NAME, own)?;
-        }
+            Ok(local)
+        })?;
     }
     if cloud.catalogs {
-        cloud::forget_catalogs(cloud.store, gone)?;
+        cloud::forget_catalogs(cloud.store, own, gone)?;
     }
     Ok(changed > 0)
 }

@@ -295,7 +295,7 @@ pub(super) fn reconcile(store: &Store, books: &LibraryBooks, transports: &[&dyn 
 }
 
 /// Forgets this device's removal records older than `synckit::KEEP_MS` in
-/// each cloud that keeps books (see Cloud files in the spec). Quiet: a cloud
+/// each cloud that keeps books (see Devices gone quiet in the spec). Quiet: a cloud
 /// that fails is tried again the next day.
 fn tidy_removals(store: &Store, transports: &[&dyn Transport], now: u64) {
     for t in book_stores(store, transports) {

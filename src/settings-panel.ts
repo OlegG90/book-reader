@@ -470,8 +470,8 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     if (kosync) through.push(...syncSources)
     // Book files travel through the clouds, and only with progress sync.
     booksWifiRow.hidden = !(onPhone && cloudsOn && progressOn)
-    // Other devices' files are in the clouds this one syncs through.
-    devicesRow.hidden = !cloudCarries
+    // Other devices' positions and books are in the clouds this one syncs them through.
+    devicesRow.hidden = !(cloudCarries && progressOn)
     // With every cloud's module off, only Modules can give sync a way through.
     syncModulesButton.hidden = progressOn && (through.length > 0 || cloudsOn)
     syncStatusText.textContent = syncStatusLine(progressOn, catalogsOn, cloudsOn, through)

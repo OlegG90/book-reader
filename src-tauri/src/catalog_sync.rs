@@ -274,18 +274,6 @@ pub fn goes_through(store: &Store, cloud: &dyn CloudStore) -> bool {
     store.read(|s| !modules::is_off(s, modules::id::CATALOGS) && !modules::is_off(s, cloud.module())) && cloud.connected()
 }
 
-/// When each other device last changed its list of catalogs (ms), by device
-/// id, from a cloud's lists by file name: the newest change or removal in it.
-pub fn device_writes(files: &std::collections::HashMap<String, Vec<u8>>, device_id: &str) -> Vec<(String, u64)> {
-    let newest = |list: Catalogs| list.kept.values().map(|catalog| catalog.changed).chain(list.removed.into_values()).max().unwrap_or(0);
-    files
-        .iter()
-        .filter_map(|(name, body)| {
-            let id = cloud::catalogs_writer(name).filter(|id| *id != device_id)?;
-            Some((id.to_string(), newest(Catalogs::parse(body)?)))
-        })
-        .collect()
-}
 
 /// Brings this device's catalogs and the clouds' into step; true when the
 /// catalogs here changed.
