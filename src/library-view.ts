@@ -74,7 +74,10 @@ interface BookDetails {
 export interface LibraryDeps {
   getSettings(): Settings
   changeSettings(changes: Partial<Settings>): void
-  showError(fileName: string | undefined, error: unknown): void
+  /** Shows an error box: what failed, then why. */
+  showError(title: string, error: unknown): void
+  /** Shows why a book didn't open. */
+  showOpenError(fileName: string | undefined, error: unknown): void
   showView(to: View): void
   closePanels(): void
   setTitle(title: string): void
@@ -331,7 +334,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
   /** Uses the suggested library folder, or asks for another one. */
   async function chooseLibrary(pick: boolean) {
     const folder = await invoke<string | null>('set_library', { pick }).catch(e => {
-      deps.showError(undefined, e)
+      deps.showError("Can't use that library folder", e)
       return null
     })
     if (folder) void showScreen()
@@ -501,7 +504,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     const progress =
       status === 'finished' ? 'Finished' : status === 'reading' ? percent(book.fraction ?? 0) : 'New'
     const open = (fromStart = false) =>
-      void invoke('open_library_book', { key: book.key, fromStart }).catch(e => deps.showError(book.title, e))
+      void invoke('open_library_book', { key: book.key, fromStart }).catch(e => deps.showOpenError(book.title, e))
     // A book read before: continue where it was, or start over (asked); a new one just opens.
     const details = { label: 'Book details', action: () => void showBookDetails(book.fingerprint, book.title) }
     const choices: MenuItem[] =
@@ -651,7 +654,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
   async function markFinished(fingerprints: string[]) {
     endSelection()
     // The library redraws on "library-updated".
-    await invoke('mark_finished', { fingerprints }).catch(e => deps.showError(undefined, e))
+    await invoke('mark_finished', { fingerprints }).catch(e => deps.showError(`Can't mark ${fingerprints.length === 1 ? 'the book' : 'the books'} as finished`, e))
   }
 
   /** The cards of the chosen books, in the page's order. */
@@ -811,7 +814,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     endSelection()
     // The library redraws on "library-updated".
     const books = fromRecent ? { keys: [], recent: keys } : { keys, recent: [] }
-    await invoke('delete_library_books', books).catch(e => deps.showError(one ? title : undefined, e))
+    await invoke('delete_library_books', books).catch(e => deps.showError(one ? `Can't delete “${title}”` : "Can't delete the books", e))
   }
 
   /** The dialog key it shows, to ignore late cloud answers after a switch. */
@@ -828,7 +831,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     try {
       details = await invoke<BookDetails>('book_details', { fingerprint })
     } catch (e) {
-      deps.showError(title, e)
+      deps.showError(`Can't show the details of “${title}”`, e)
       $('book-details').hidden = true
       return
     }

@@ -27,7 +27,7 @@ import { closePopup, confirmDialog } from './book-menu'
 import { icon } from './icons'
 import { sidebarResizer } from './sidebar-resize'
 import { createSourcesPanel } from './sources-panel'
-import { cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type SettingsSection } from './settings-panel'
+import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type SettingsSection } from './settings-panel'
 import { createRemovedView, type RemovedBook } from './removed-view'
 import { initBackButton, initBrightness, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, pollOauthAnswer, setNavigationBar, setReading } from './platform'
 import { createReadingView, type AddMode, type Offer } from './reading-view'
@@ -65,6 +65,7 @@ const library = createLibraryView({
   getSettings: () => settings,
   changeSettings,
   showError,
+  showOpenError,
   showView,
   closePanels,
   setTitle: title => void appWindow.setTitle(title).catch(console.error),
@@ -81,7 +82,7 @@ const reading = createReadingView({
   settingsReady,
   currentBookStyle,
   showLibraryScreen: () => library.showScreen(true),
-  showError,
+  showOpenError,
   onKey,
   onPointer,
   toggleTopbar,
@@ -151,17 +152,26 @@ function updateTopbarButtons() {
 }
 
 
-function showError(fileName: string | undefined, error: unknown) {
+/** Shows an error box: what failed (`title`), then why, or `unexplained` when the error has no text. */
+function showError(title: string, error: unknown, unexplained = 'No reason was given.') {
   const box = $('error')
-  const title = document.createElement('p')
-  title.textContent = fileName ? `Can't open “${fileName}”` : "Can't open the book"
+  const heading = document.createElement('p')
+  heading.textContent = title
   const detail = document.createElement('p')
   detail.className = 'muted'
   const message = error instanceof Error ? error.message : String(error)
-  detail.textContent = message || 'The file is damaged or in an unsupported format'
-  box.replaceChildren(title, detail)
+  detail.textContent = message || unexplained
+  box.replaceChildren(heading, detail)
   box.hidden = false
 }
+
+/** Shows why a book didn't open; without a reason, its file is called damaged or unsupported. */
+function showOpenError(fileName: string | undefined, error: unknown) {
+  showError(fileName ? `Can't open “${fileName}”` : "Can't open the book", error, 'The file is damaged or in an unsupported format')
+}
+
+/** A store's name as Settings › Sync shows it. */
+const cloudLabel = (id: string) => CLOUD_PROVIDERS.find(p => p.id === id)?.label ?? id
 
 // ---- Commands ---------------------------------------------------------------
 
@@ -404,7 +414,7 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
           stopOauthPoll?.()
           stopOauthPoll = null
         }
-        showError(undefined, e)
+        showError(provider === 'folder' ? "Can't use that sync folder" : `Can't connect ${cloudLabel(provider)}`, e)
         void refreshCloudStatus()
       },
     )
@@ -419,7 +429,7 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
         void refreshCloudStatus()
         void sourcesPanel.refresh()
       },
-      e => showError(undefined, e),
+      e => showError(`Can't disconnect ${cloudLabel(provider)}`, e),
     )
   },
   connectWebdav: setup =>
@@ -454,7 +464,8 @@ const removedView = createRemovedView($('removed-view'), {
 
 /** Runs a Removed command on its books, then shows the list as it now stands. */
 function changeRemoved(command: 'sync_remove_from_clouds' | 'sync_restore_books', fingerprints: string[]) {
-  return invoke(command, { fingerprints }).then(refreshCloudStatus, e => showError(undefined, e))
+  const failed = command === 'sync_remove_from_clouds' ? "Can't remove the books from the clouds" : "Can't bring the books back"
+  return invoke(command, { fingerprints }).then(refreshCloudStatus, e => showError(failed, e))
 }
 /** Whether a cloud is connected and its module on: books then sync, and Removed shows. */
 const cloudReady = () => connectedClouds.some(id => !settings.disabledModules.includes(cloudModuleId(id)))
@@ -674,7 +685,7 @@ async function toggleModule(id: string, off: boolean) {
   try {
     await invoke('update_settings', { changes: { disabledModules } })
   } catch (e) {
-    showError(undefined, e)
+    showError(`Can't turn ${off ? 'off' : 'on'} the module`, e)
     refreshModules()
     return
   }
@@ -937,7 +948,7 @@ $('progress-track').addEventListener('pointercancel', () => {
 appWindow.listen('book-changed', () => reading.open())
 initBackButton(handleBack)
 // A book handed over by "Open with" or "Share", at startup or later.
-initIncoming(() => void invoke('open_incoming').catch(e => showError(undefined, e)))
+initIncoming(() => void invoke('open_incoming').catch(e => showOpenError(undefined, e)))
 initVolumeKeys(direction => {
   if (reading.book) void runCommand(direction)
 })
@@ -958,7 +969,7 @@ async function finishOauthAnswer(answer: string): Promise<void> {
     void refreshCloudStatus()
     void sourcesPanel.refresh()
   } catch (e) {
-    showError(undefined, e)
+    showError(`Can't connect ${cloudLabel('google')}`, e)
     void refreshCloudStatus()
   }
 }
