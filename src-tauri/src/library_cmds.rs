@@ -312,8 +312,9 @@ pub(crate) fn scan_library(
     note_removals(&store, &before, &entries);
     books.replace(entries, &root);
     // The engine compares the library with the clouds: always after a scan the
-    // reader caused (it also retries a reconcile that failed offline), and
-    // after a quiet one only when books came or went.
+    // reader asked for (it also retries a reconcile that failed offline), and
+    // after a quiet one (any the app makes by itself) only when books came or
+    // went.
     if changed || quiet != Some(true) {
         engine.request_reconcile();
     }
