@@ -28,9 +28,9 @@ const RECONCILE: Duration = Duration::from_secs(10 * 60);
 /// waits for the reader's yes (the library's download offer).
 const AUTO_BOOKS: usize = 10;
 const AUTO_BYTES: u64 = 100 * 1024 * 1024;
-/// The app coming back asks for the catalogs at most this often: every
-/// cloud's lists are read whole each time.
-const WAKE_CATALOGS_MS: u64 = 60_000;
+/// The app coming back reads the clouds at most this often: every cloud's
+/// positions and catalogs are read whole each time.
+const COME_BACK_MS: u64 = 60_000;
 
 /// Book Reader's datasets: a position per transport; book files (held on
 /// metered networks); the books' removals from the clouds, with the library
@@ -314,8 +314,8 @@ pub(crate) struct SyncEngine {
     /// The startup pull changed positions (for a window that started
     /// listening after it said so).
     pulled: AtomicBool,
-    /// When the app coming back last asked for the catalogs (ms).
-    catalogs_woken: AtomicU64,
+    /// When the app coming back last read the clouds (ms).
+    came_back: AtomicU64,
 }
 
 impl SyncEngine {
@@ -361,10 +361,11 @@ impl SyncEngine {
 
     /// The app came back to the front: the catalogs are compared, so a
     /// change made on another device meanwhile shows without waiting for
-    /// the 10-minute round; at most once a minute. True when it asked.
-    pub(crate) fn wake_catalogs(&self, now: u64) -> bool {
-        let last = self.catalogs_woken.load(Ordering::SeqCst);
-        if now.saturating_sub(last) < WAKE_CATALOGS_MS || self.catalogs_woken.compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+    /// the 10-minute round. At most once a minute; true when it asked, and
+    /// the caller then reads the clouds' positions too.
+    pub(crate) fn come_back(&self, now: u64) -> bool {
+        let last = self.came_back.load(Ordering::SeqCst);
+        if now.saturating_sub(last) < COME_BACK_MS || self.came_back.compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst).is_err() {
             return false;
         }
         self.request_catalogs();
@@ -544,11 +545,11 @@ pub(crate) fn start(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn coming_back_asks_for_the_catalogs_at_most_once_a_minute() {
+    fn coming_back_reads_the_clouds_at_most_once_a_minute() {
         let engine = super::SyncEngine::default();
-        assert!(engine.wake_catalogs(100_000));
-        assert!(!engine.wake_catalogs(130_000), "half a minute later");
-        assert!(engine.wake_catalogs(160_000));
+        assert!(engine.come_back(100_000));
+        assert!(!engine.come_back(130_000), "half a minute later");
+        assert!(engine.come_back(160_000));
     }
 
     use super::*;

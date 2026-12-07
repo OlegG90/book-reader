@@ -780,11 +780,16 @@ pub(crate) fn sync_book_states(engine: State<SyncEngine>) -> HashMap<String, &'s
 }
 
 /// The app came back to the front: the engine looks at its outbox now, and
-/// compares the catalogs with the clouds' (at most once a minute).
-#[tauri::command]
-pub(crate) fn sync_wake(engine: State<SyncEngine>) {
+/// (at most once a minute) the catalogs and positions are compared with the
+/// clouds', so what was read or changed on another device meanwhile shows
+/// here, Continue reading's order included. The windows hear
+/// `sync-positions-updated` when positions changed.
+#[tauri::command(async)]
+pub(crate) fn sync_wake(app: AppHandle, store: State<Store>, books: State<LibraryBooks>, engine: State<SyncEngine>) {
     engine.wake();
-    engine.wake_catalogs(now_ms());
+    if engine.come_back(now_ms()) && pull_all_clouds(&store, &books, &transports()).is_ok_and(|updated| updated > 0) {
+        let _ = app.emit("sync-positions-updated", ());
+    }
 }
 
 /// Sends the positions still owed, before the last window closes: the engine's

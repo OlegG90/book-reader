@@ -823,7 +823,7 @@ const PHONE_RESCAN_MS = 30_000
 let lastFocusRescan = 0
 // Books may have been added, or read in another window, meanwhile.
 appWindow.onFocusChanged(({ payload: focused }) => {
-  // Catalogs changed on another device show too (the engine asks at most once a minute).
+  // What another device read or changed meanwhile shows too (the clouds are read at most once a minute).
   if (focused) void invoke('sync_wake').catch(console.error)
   if (!focused || !libraryVisible() || Date.now() - lastFocusRescan < FOCUS_RESCAN_MS) return
   lastFocusRescan = Date.now()
