@@ -103,6 +103,15 @@ export function spaceText([used, total]: [number, number]): string {
 /** The Modules switch behind a cloud. */
 export const cloudModuleId = (id: string) => (id === 'google' ? MODULE.googleDrive : `capability:${id}`)
 
+/** Another device that wrote nothing to the clouds for 180 days, as `sync_quiet_devices` reports it. */
+export interface QuietDevice {
+  id: string
+  /** How it names itself, when its positions say. */
+  name: string | null
+  /** When it last wrote (ms); 0 when its files carry no time. */
+  last: number
+}
+
 /** Buttons in the settings page that act instead of changing a value. */
 export interface PanelActions {
   /** Turns a layer-1 module off (or back on) in Settings › Modules. */
@@ -121,6 +130,10 @@ export interface PanelActions {
   changeLibrary(): void
   /** Renames the library's books to follow the naming pattern (after a preview). */
   organizeLibrary(): void
+  /** Asks the clouds which other devices have been quiet for long; the answer comes through `setQuietDevices`. */
+  checkDevices(): void
+  /** Forgets these devices in the clouds (after asking). */
+  forgetDevices(devices: QuietDevice[]): void
   /** Moves to another section of the settings, as the navigation does. */
   openSection(section: SettingsSection): void
   /** A section's tab was hidden or shown again; the navigation follows. */
@@ -400,6 +413,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     const through: string[] = []
     let cloudsOn = false
     let cloudShown = false
+    let cloudCarries = false
     for (const { provider, hint, button, row } of cloudRows) {
       const state = cloudStates.find(c => c.id === provider.id)
       const off = modulesOff.includes(cloudModuleId(provider.id))
@@ -412,7 +426,10 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       cloudShown ||= !row.hidden
       hint.title = state?.lastError ?? ''
       if (provider.setup === 'form') webdavForm.form.hidden = row.hidden || !!state?.connected || !webdavForm.open
-      if (state?.connected && !off && carries) through.push(provider.label)
+      if (state?.connected && !off && carries) {
+        through.push(provider.label)
+        cloudCarries = true
+      }
       if (state?.connected) {
         const space = state.space ? ` ${spaceText(state.space)}.` : ''
         const where = state.detail ? `${state.detail}. ` : ''
@@ -453,6 +470,8 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     if (kosync) through.push(...syncSources)
     // Book files travel through the clouds, and only with progress sync.
     booksWifiRow.hidden = !(onPhone && cloudsOn && progressOn)
+    // Other devices' files are in the clouds this one syncs through.
+    devicesRow.hidden = !cloudCarries
     // With every cloud's module off, only Modules can give sync a way through.
     syncModulesButton.hidden = progressOn && (through.length > 0 || cloudsOn)
     syncStatusText.textContent = syncStatusLine(progressOn, catalogsOn, cloudsOn, through)
@@ -475,6 +494,11 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     organizeButton,
   )
   const fileTypesRow = row('File types', fileTypesStatus, fileTypesButton)
+  const devicesHint = el('span', { className: 'hint', textContent: 'Asking the clouds about the other devices…' })
+  const forgetDevicesButton = el('button', { type: 'button', textContent: 'Forget…', disabled: true }) as HTMLButtonElement
+  let quietDevices: QuietDevice[] = []
+  forgetDevicesButton.onclick = () => actions.forgetDevices(quietDevices)
+  const devicesRow = row('Old devices', devicesHint, forgetDevicesButton)
   const booksWifiRow = checkRow('Sync books only on Wi-Fi', 'Book files wait for an unmetered network; positions always sync.', booksWifiOnly)
   const updatesRow = row('Updates', updateStatus, openRelease, checkUpdate)
   const historyLength = el(
@@ -551,7 +575,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       el('p', { className: 'muted', textContent: "Turn off what this install doesn't need. A disabled module hides from the interface." }),
       modules,
     ],
-    sync: [syncStatus, group('Clouds', ...cloudRows.flatMap(c => (c.provider.setup === 'form' ? [c.row, webdavForm.form] : [c.row]))), kosyncRow, booksWifiRow],
+    sync: [syncStatus, group('Clouds', ...cloudRows.flatMap(c => (c.provider.setup === 'form' ? [c.row, webdavForm.form] : [c.row]))), kosyncRow, booksWifiRow, devicesRow],
     system: [
       group('Library', libraryRow, offerRow, trayRow),
       group('History', continueRow, clearRow),
@@ -648,6 +672,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   function showSection(id: SettingsSection) {
     const shown = tabIndex(id)
     if (shown >= 0) revealTab(shown)
+    if (id === 'sync') actions.checkDevices()
     updateArrows()
     SECTIONS.forEach((section, i) => {
       const current = section.id === id
@@ -716,6 +741,20 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     refreshSync()
   }
 
+  /** Says which other devices wrote nothing to the clouds for 180 days, and
+  offers to forget them; `null` when the clouds couldn't be asked. */
+  function setQuietDevices(devices: QuietDevice[] | null) {
+    quietDevices = devices ?? []
+    forgetDevicesButton.disabled = !quietDevices.length
+    const n = quietDevices.length
+    devicesHint.textContent =
+      devices === null
+        ? "Couldn't ask the clouds about the other devices."
+        : n
+          ? `${n === 1 ? 'One device has' : `${n} devices have`} written nothing to the clouds for 180 days or more. Forgetting removes their files and keeps what only they held.`
+          : 'Every other device has written to the clouds within 180 days.'
+  }
+
   function setLibraryFolder(folder: string | null) {
     libraryFolder.textContent = folder ?? 'Not chosen yet'
     libraryFolder.title = folder ?? ''
@@ -734,6 +773,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     setClouds,
     setOnPhone,
     setSyncSources,
+    setQuietDevices,
     setOrganizeVisible,
     setSectionVisible,
     showSection,

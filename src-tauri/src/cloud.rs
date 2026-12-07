@@ -265,10 +265,16 @@ pub fn push(
     device: &str,
     device_id: &str,
 ) -> Result<(), SyncError> {
+    local.insert(fingerprint.into(), Position { cfi: cfi.into(), fraction, time: crate::clock::now_ms(), by: None });
+    write_positions(store, &local, device, device_id)
+}
+
+/// Writes this device's positions file from the local positions, each under
+/// the device that saved it.
+pub fn write_positions(store: &dyn CloudStore, local: &HashMap<String, Position>, device: &str, device_id: &str) -> Result<(), SyncError> {
     let pushed = (|| {
         let bound = Bound::of(store)?;
-        local.insert(fingerprint.into(), Position { cfi: cfi.into(), fraction, time: crate::clock::now_ms(), by: None });
-        let mine = own_records(&local, device, device_id)
+        let mine = own_records(local, device, device_id)
             .into_iter()
             .map(|(key, record)| {
                 let (time, device) = (record.time, record.device_id.clone());
@@ -381,6 +387,68 @@ pub fn push_book(store: &dyn CloudStore, device_id: &str, fingerprint: &str, rec
         )
     });
     settle(store, pushed)
+}
+
+/// Forgets, in this device's manifest, the books removed from the clouds more
+/// than `synckit::KEEP_MS` ago (see Cloud files in the spec); true when the
+/// manifest changed.
+pub fn tidy_removals(store: &dyn CloudStore, device_id: &str, now: u64) -> Result<bool, SyncError> {
+    let tidied = Bound::of(store).and_then(|bound| Ok(synckit::tidy_removals(&bound, &books_layout(), device_id, &BooksFile, now)?));
+    settle(store, tidied)
+}
+
+/// When each other device last wrote its positions and books to the cloud
+/// (ms): the newest time in its files, which stays put once the device is gone.
+pub fn device_writes(store: &dyn CloudStore, device_id: &str) -> Result<HashMap<String, u64>, SyncError> {
+    let read = Bound::of(store).and_then(|bound| {
+        let mut last = synckit::last_written(&bound, &positions_layout(), device_id, &PositionsFile)?;
+        for (id, time) in synckit::last_written(&bound, &books_layout(), device_id, &BooksFile)? {
+            let newest = last.entry(id).or_default();
+            *newest = time.max(*newest);
+        }
+        Ok(last)
+    });
+    settle(store, read)
+}
+
+/// How another device names itself, as its own positions file says; `None`
+/// when the file names no position it saved.
+pub fn device_name(store: &dyn CloudStore, id: &str) -> Option<String> {
+    store.ready().ok()?;
+    let bytes = store.get(&positions_layout().own(id)).ok()??;
+    let registers = PositionsFile.parse(&bytes).ok()?;
+    registers.iter().filter(|r| r.device == id).find_map(|r| remote_record(r).ok()).map(|r| r.device)
+}
+
+/// Forgets devices' positions and books in the cloud (see Cloud files in the
+/// spec): what only they held and still counts moves into this device's
+/// files, then theirs go. Returns the positions that moved, by book: this
+/// device writes its positions file whole, so it must keep them too.
+pub fn forget_devices(store: &dyn CloudStore, device_id: &str, gone: &[String]) -> Result<HashMap<String, RemoteRecord>, SyncError> {
+    let forgot = Bound::of(store).and_then(|bound| {
+        let moved = synckit::forget_registers(&bound, &positions_layout(), device_id, &PositionsFile, gone)?;
+        synckit::forget_members(&bound, &books_layout(), device_id, &BooksFile, gone)?;
+        moved.into_iter().map(|r| Ok((r.key.clone(), remote_record(&r).map_err(SyncError::data)?))).collect()
+    });
+    settle(store, forgot)
+}
+
+/// The device whose list of catalogs a file is; `None` for any other file.
+pub fn catalogs_writer(name: &str) -> Option<&str> {
+    catalogs_layout().device_of(name)
+}
+
+/// Deletes devices' lists of catalogs from the cloud; this device's list,
+/// written after merging theirs, keeps what they held.
+pub fn forget_catalogs(store: &dyn CloudStore, gone: &[String]) -> Result<(), SyncError> {
+    let forgot = store.ready().and_then(|()| {
+        let listed = store.list("")?;
+        for name in gone.iter().map(|id| catalogs_file(id)).filter(|name| listed.contains(name)) {
+            store.delete(&name)?;
+        }
+        Ok(())
+    });
+    settle(store, forgot)
 }
 
 /// A book record as a member of the set of books.
@@ -706,6 +774,31 @@ mod tests {
         assert!(mine["fp"].removed.is_some(), "the removal is in this device's manifest");
         assert!(book_events(&cloud).unwrap().unwrap()["fp"].removed.is_some());
         assert_eq!(manifest(&cloud).unwrap(), Some(HashMap::new()));
+    }
+
+    #[test]
+    fn a_forgotten_device_s_files_go_and_what_only_it_held_stays() {
+        let cloud = mem::MemCloud::new(false);
+        let theirs = |positions: Vec<(&str, RemoteRecord)>| {
+            serde_json::to_vec(&SyncFile { version: 1, positions: positions.into_iter().map(|(k, r)| (k.to_string(), r)).collect() }).unwrap()
+        };
+        cloud.put("positions-phone.json", &theirs(vec![("only", record("a", 300)), ("both", record("old", 100))])).unwrap();
+        cloud.put("catalogs-phone.json", b"{}").unwrap();
+        let mut local = HashMap::new();
+        local.insert("both".to_string(), position("new", 200));
+        write_positions(&cloud, &local, "PC", "pc").unwrap();
+        push_book(&cloud, "phone", "fp", &book_record("Book.epub"), b"bytes").unwrap();
+
+        let last = device_writes(&cloud, "pc").unwrap();
+        assert_eq!(last.keys().collect::<Vec<_>>(), ["phone"], "this device is never offered");
+        assert_eq!(device_name(&cloud, "phone").as_deref(), Some("phone"));
+
+        let moved = forget_devices(&cloud, "pc", &["phone".to_string()]).unwrap();
+        forget_catalogs(&cloud, &["phone".to_string()]).unwrap();
+        assert_eq!(moved.keys().collect::<Vec<_>>(), ["only"], "only the position no one else holds newer moves");
+        assert!(cloud.names().iter().all(|name| !name.contains("phone")), "{:?}", cloud.names());
+        assert_eq!(remote_positions(&cloud).unwrap()["only"].cfi, "a");
+        assert!(manifest(&cloud).unwrap().unwrap().contains_key("fp"), "its book stays in the clouds");
     }
 
     /// A cloud whose every file call fails with `kind`.

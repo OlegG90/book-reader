@@ -31,6 +31,8 @@ const AUTO_BYTES: u64 = 100 * 1024 * 1024;
 /// The app coming back reads the clouds at most this often: every cloud's
 /// positions and catalogs are read whole each time.
 const COME_BACK_MS: u64 = 60_000;
+/// Old removal records are looked for at most this often.
+const TIDY_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Book Reader's datasets: a position per transport; book files (held on
 /// metered networks); the books' removals from the clouds, with the library
@@ -292,6 +294,15 @@ pub(super) fn reconcile(store: &Store, books: &LibraryBooks, transports: &[&dyn 
     Reconciled { jobs, moved_out: gone.len(), known: Some(Known { in_clouds, space, books: Some(latest) }) }
 }
 
+/// Forgets this device's removal records older than `synckit::KEEP_MS` in
+/// each cloud that keeps books (see Cloud files in the spec). Quiet: a cloud
+/// that fails is tried again the next day.
+fn tidy_removals(store: &Store, transports: &[&dyn Transport], now: u64) {
+    for t in book_stores(store, transports) {
+        let _ = t.tidy_removals(store, now);
+    }
+}
+
 /// What the last reconcile learned of the clouds.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Known {
@@ -316,6 +327,15 @@ pub(crate) struct SyncEngine {
     pulled: AtomicBool,
     /// When the app coming back last read the clouds (ms).
     came_back: AtomicU64,
+    /// When old removal records were last looked for (ms).
+    tidied: AtomicU64,
+}
+
+/// Whether `every` ms have passed since `last` by `now`; if so, `last`
+/// becomes `now`, so of two asking at once only one is told yes.
+fn due(last: &AtomicU64, now: u64, every: u64) -> bool {
+    let then = last.load(Ordering::SeqCst);
+    now.saturating_sub(then) >= every && last.compare_exchange(then, now, Ordering::SeqCst, Ordering::SeqCst).is_ok()
 }
 
 impl SyncEngine {
@@ -363,8 +383,13 @@ impl SyncEngine {
     /// again, so a change made on another device meanwhile shows without
     /// waiting for the 10-minute round. True at most once a minute.
     pub(crate) fn come_back(&self, now: u64) -> bool {
-        let last = self.came_back.load(Ordering::SeqCst);
-        now.saturating_sub(last) >= COME_BACK_MS && self.came_back.compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+        due(&self.came_back, now, COME_BACK_MS)
+    }
+
+    /// Whether it's time to look for old removal records again: at the first
+    /// reconcile of a start, then once a day.
+    fn tidy_due(&self, now: u64) -> bool {
+        due(&self.tidied, now, TIDY_MS)
     }
 
     /// A store was signed in to or set up again (for KOSync: its catalog was
@@ -460,6 +485,10 @@ impl synckit::Handler for Work {
         let store = self.app.state::<Store>();
         match dataset {
             BOOKS => {
+                let now = crate::clock::now_ms();
+                if self.app.state::<SyncEngine>().tidy_due(now) {
+                    tidy_removals(&store, &transports(), now);
+                }
                 let found = reconcile(&store, &self.app.state::<LibraryBooks>(), &transports());
                 if found.moved_out > 0 {
                     let _ = self.app.emit("library-updated", ());

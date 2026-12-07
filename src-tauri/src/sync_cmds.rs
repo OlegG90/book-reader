@@ -21,6 +21,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 
+pub(crate) mod devices;
 mod engine;
 pub(crate) use engine::{start as start_engine, SyncEngine};
 
@@ -91,6 +92,12 @@ trait Transport {
     /// manifest there; true when the cloud gained the book.
     fn push_book(&self, store: &Store, fingerprint: &str, record: &crate::cloud::BookRecord, bytes: &[u8]) -> Result<bool, SyncError> {
         let _ = (store, fingerprint, record, bytes);
+        Ok(false)
+    }
+    /// Forgets this device's removal records older than `synckit::KEEP_MS`
+    /// in the cloud; true when its manifest changed.
+    fn tidy_removals(&self, store: &Store, now: u64) -> Result<bool, SyncError> {
+        let _ = (store, now);
         Ok(false)
     }
 }
@@ -176,6 +183,10 @@ impl Transport for CloudTransport<'_> {
 
     fn remove_book(&self, store: &Store, fingerprint: &str, record: &cloud::BookRecord) -> Result<(), SyncError> {
         cloud::remove_book(self.0, &device_id(store)?, fingerprint, record)
+    }
+
+    fn tidy_removals(&self, store: &Store, now: u64) -> Result<bool, SyncError> {
+        cloud::tidy_removals(self.0, &device_id(store)?, now)
     }
 
     fn space(&self) -> Option<(u64, u64)> {
