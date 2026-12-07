@@ -127,7 +127,7 @@ pub(crate) fn save_catalog_source(
     let found = if input.unchecked {
         None
     } else {
-        crate::platform::reach(url.as_str())?;
+        crate::platform::may_reach(url.as_str())?;
         match discover::find(&url, chosen.as_deref(), catalog::login_with(&wanted, password.as_deref()).as_ref()) {
             Ok(found) if chosen.is_none() && found.len() > 1 => return Ok(SaveOutcome::Choose { options: found }),
             Ok(found) => Some(found),
@@ -226,7 +226,7 @@ fn source_by_id(store: &Store, id: &str) -> CmdResult<catalog::Source> {
 pub(crate) fn catalog_feed(store: State<Store>, id: String, url: Option<String>) -> CmdResult<opds::Feed> {
     store.read(|s| modules::require(s, modules::id::CATALOGS))?;
     let source = source_by_id(&store, &id)?;
-    crate::platform::reach(&source.url)?;
+    crate::platform::may_reach(&source.url)?;
     catalog::feed(&source, url.as_deref())
 }
 
@@ -234,6 +234,7 @@ pub(crate) fn catalog_feed(store: State<Store>, id: String, url: Option<String>)
 pub(crate) fn catalog_search(store: State<Store>, templates: State<SearchTemplates>, id: String, query: String) -> CmdResult<opds::Feed> {
     store.read(|s| modules::require(s, modules::id::CATALOGS))?;
     let source = source_by_id(&store, &id)?;
+    crate::platform::may_reach(&source.url)?;
     let known = templates.0.lock().unwrap().get(&id).cloned();
     let template = match known {
         Some(template) => template,
@@ -268,6 +269,7 @@ pub(crate) fn catalog_download(
     let source = source_by_id(&store, &id)?;
     let reader = formats::by_module(format.module()).ok_or("Not a book file")?;
     store.read(|s| formats::check(s, reader))?;
+    crate::platform::may_reach(&url)?;
     let downloads = store.dir().join(CACHE_DIR).join("downloads");
     let file = catalog::download(&source, &url, format, &downloads)?;
     let result = put_in_library(&store, &books, &file, AddMode::Move);

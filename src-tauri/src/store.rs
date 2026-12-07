@@ -134,6 +134,13 @@ pub struct RecentBook {
 }
 
 impl State {
+    /// The addresses of the servers the app reaches by itself: the catalogs
+    /// (and their KOSync) and the WebDAV server.
+    pub fn server_urls(&self) -> impl Iterator<Item = &str> {
+        let webdav = self.sync_stores.webdav.iter().map(|w| w.address.as_str());
+        self.sources.iter().map(|source| source.url.as_str()).chain(webdav)
+    }
+
     /// When a history book was last read, or opened here if that came later:
     /// a library book by its newest position, wherever it was saved; a book
     /// from outside the library by this device's own reading only.

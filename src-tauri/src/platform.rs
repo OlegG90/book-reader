@@ -6,6 +6,7 @@ use crate::store::Store;
 use crate::system_cmds::Outside;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use tauri::{AppHandle, Builder, Window, Wry};
 
 pub(crate) trait Platform {
@@ -87,12 +88,14 @@ pub(crate) trait Platform {
     fn local_network() -> Result<bool, String>;
 }
 
-/// Lets the app reach the server at `url`. Without the home network allowed,
-/// Android drops the connections to a server there, which reads as one that
-/// doesn't answer; so before reaching one (see `net::on_home_network`) the
-/// reader is asked, and a refusal says what to turn on. Waits for the answer.
-pub(crate) fn reach(url: &str) -> Result<(), String> {
-    if crate::net::on_home_network(url) && !Active::local_network()? {
+/// Lets the app reach the server at `url`, or says why it may not. Without the
+/// home network allowed, Android drops the connections to a server there,
+/// which reads as one that doesn't answer; so before reaching one (see
+/// `net::on_home_network`) the reader is asked, and a refusal says what to turn
+/// on. Waits for the answer. When Android can't be asked, the connection
+/// itself tells.
+pub(crate) fn may_reach(url: &str) -> Result<(), String> {
+    if crate::net::on_home_network(url) && !local_network().unwrap_or(true) {
         return Err("Book Reader may not reach your home network: allow Nearby devices for it in Android's settings.".into());
     }
     Ok(())
@@ -103,14 +106,25 @@ pub(crate) fn reach(url: &str) -> Result<(), String> {
 /// before Android 17 asked has never been allowed.
 pub(crate) fn ask_for_home_servers(store: &Store) {
     static ASKED: AtomicBool = AtomicBool::new(false);
-    let at_home = store.read(|s| {
-        s.sources.iter().map(|source| source.url.as_str()).chain(s.sync_stores.webdav.iter().map(|w| w.address.as_str())).any(crate::net::on_home_network)
-    });
-    if at_home && !ASKED.swap(true, Ordering::Relaxed) {
+    if ASKED.load(Ordering::Relaxed) || !store.read(|s| s.server_urls().any(crate::net::on_home_network)) {
+        return;
+    }
+    if !ASKED.swap(true, Ordering::Relaxed) {
         std::thread::spawn(|| {
-            let _ = Active::local_network();
+            // Android not ready yet: the next scan asks.
+            if local_network().is_err() {
+                ASKED.store(false, Ordering::Relaxed);
+            }
         });
     }
+}
+
+/// `Platform::local_network`, one question at a time: a second request while
+/// Android shows the first could leave one of them unanswered.
+fn local_network() -> Result<bool, String> {
+    static ASKING: Mutex<()> = Mutex::new(());
+    let _one = ASKING.lock().unwrap_or_else(|e| e.into_inner());
+    Active::local_network()
 }
 
 #[cfg(desktop)]
