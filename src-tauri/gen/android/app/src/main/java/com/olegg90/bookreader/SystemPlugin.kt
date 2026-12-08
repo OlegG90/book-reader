@@ -385,7 +385,7 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
    */
   @Command
   fun localNetwork(invoke: Invoke) {
-    if (Build.VERSION.SDK_INT < 37 || getPermissionState("localNetwork") == PermissionState.GRANTED) {
+    if (Build.VERSION.SDK_INT < 37 || localNetworkGranted()) {
       invoke.resolve(JSObject().put("granted", true))
     } else {
       requestPermissionForAlias("localNetwork", invoke, "localNetworkAnswered")
@@ -395,8 +395,10 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
   /** The reader's answer to `localNetwork`'s question. */
   @PermissionCallback
   fun localNetworkAnswered(invoke: Invoke) {
-    invoke.resolve(JSObject().put("granted", getPermissionState("localNetwork") == PermissionState.GRANTED))
+    invoke.resolve(JSObject().put("granted", localNetworkGranted()))
   }
+
+  private fun localNetworkGranted() = getPermissionState("localNetwork") == PermissionState.GRANTED
 
   /** Keeps a catalog's password, encrypted with the Keystore key: "iv:ciphertext". */
   @Command

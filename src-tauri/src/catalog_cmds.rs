@@ -217,8 +217,12 @@ pub(crate) fn delete_catalog_source(app: AppHandle, store: State<Store>, engine:
     Ok(())
 }
 
+/// A catalog to reach: the app may reach its server (asked on the phone, see
+/// `platform::may_reach`), and every request to it stays on that server.
 fn source_by_id(store: &Store, id: &str) -> CmdResult<catalog::Source> {
-    store.read(|s| s.sources.iter().find(|source| source.id == id).cloned()).ok_or_else(|| "That catalog was removed".into())
+    let source = store.read(|s| s.sources.iter().find(|source| source.id == id).cloned()).ok_or("That catalog was removed")?;
+    crate::platform::may_reach(&source.url)?;
+    Ok(source)
 }
 
 /// A page of a catalog: its root, or `url` on its server.
@@ -226,7 +230,6 @@ fn source_by_id(store: &Store, id: &str) -> CmdResult<catalog::Source> {
 pub(crate) fn catalog_feed(store: State<Store>, id: String, url: Option<String>) -> CmdResult<opds::Feed> {
     store.read(|s| modules::require(s, modules::id::CATALOGS))?;
     let source = source_by_id(&store, &id)?;
-    crate::platform::may_reach(&source.url)?;
     catalog::feed(&source, url.as_deref())
 }
 
@@ -234,7 +237,6 @@ pub(crate) fn catalog_feed(store: State<Store>, id: String, url: Option<String>)
 pub(crate) fn catalog_search(store: State<Store>, templates: State<SearchTemplates>, id: String, query: String) -> CmdResult<opds::Feed> {
     store.read(|s| modules::require(s, modules::id::CATALOGS))?;
     let source = source_by_id(&store, &id)?;
-    crate::platform::may_reach(&source.url)?;
     let known = templates.0.lock().unwrap().get(&id).cloned();
     let template = match known {
         Some(template) => template,
@@ -269,7 +271,6 @@ pub(crate) fn catalog_download(
     let source = source_by_id(&store, &id)?;
     let reader = formats::by_module(format.module()).ok_or("Not a book file")?;
     store.read(|s| formats::check(s, reader))?;
-    crate::platform::may_reach(&url)?;
     let downloads = store.dir().join(CACHE_DIR).join("downloads");
     let file = catalog::download(&source, &url, format, &downloads)?;
     let result = put_in_library(&store, &books, &file, AddMode::Move);

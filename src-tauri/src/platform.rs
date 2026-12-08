@@ -106,25 +106,30 @@ pub(crate) fn may_reach(url: &str) -> Result<(), String> {
 /// before Android 17 asked has never been allowed.
 pub(crate) fn ask_for_home_servers(store: &Store) {
     static ASKED: AtomicBool = AtomicBool::new(false);
-    if ASKED.load(Ordering::Relaxed) || !store.read(|s| s.server_urls().any(crate::net::on_home_network)) {
+    if cfg!(desktop) || !store.read(|s| s.server_urls().any(crate::net::on_home_network)) || ASKED.swap(true, Ordering::Relaxed) {
         return;
     }
-    if !ASKED.swap(true, Ordering::Relaxed) {
-        std::thread::spawn(|| {
-            // Android not ready yet: the next scan asks.
-            if local_network().is_err() {
-                ASKED.store(false, Ordering::Relaxed);
-            }
-        });
-    }
+    std::thread::spawn(|| {
+        // Android not ready yet: the next scan asks.
+        if local_network().is_err() {
+            ASKED.store(false, Ordering::Relaxed);
+        }
+    });
 }
 
 /// `Platform::local_network`, one question at a time: a second request while
-/// Android shows the first could leave one of them unanswered.
+/// Android shows the first could leave one of them unanswered. A yes is kept
+/// for the run, as Android ends the app when the permission is taken back.
 fn local_network() -> Result<bool, String> {
     static ASKING: Mutex<()> = Mutex::new(());
+    static GRANTED: AtomicBool = AtomicBool::new(false);
+    if GRANTED.load(Ordering::Relaxed) {
+        return Ok(true);
+    }
     let _one = ASKING.lock().unwrap_or_else(|e| e.into_inner());
-    Active::local_network()
+    let granted = Active::local_network()?;
+    GRANTED.store(granted, Ordering::Relaxed);
+    Ok(granted)
 }
 
 #[cfg(desktop)]
