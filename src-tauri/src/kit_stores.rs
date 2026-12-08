@@ -434,6 +434,8 @@ mod tests {
         assert_eq!(SyncError::from(synckit::StoreError::new(synckit::Kind::SignIn, "no")).kind, Kind::Rejected);
         assert_eq!(SyncError::from(synckit::StoreError::new(synckit::Kind::Full, "no")).kind, Kind::NoSpace);
         assert_eq!(SyncError::from(synckit::StoreError::new(synckit::Kind::Busy, "no")).kind, Kind::Offline);
+        // A refused permission is about a path: the login and its token stay.
+        assert_eq!(SyncError::from(synckit::StoreError::new(synckit::Kind::Forbidden, "no")).kind, Kind::Http);
     }
 
     #[test]
