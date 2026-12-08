@@ -416,7 +416,9 @@ impl SyncEngine {
 
     /// Sends the positions still owed, in the caller's thread: a closing
     /// window waits for them, as the worker dies with the app. Positions the
-    /// worker is already sending are waited for too, up to `CLOSE_WAIT`.
+    /// worker is already sending are waited for too, up to `CLOSE_WAIT`; ones
+    /// that failed or wait for a sign-in are not. What is left stays in the
+    /// outbox for the next start.
     pub(crate) fn run_positions(&self) {
         if let Some(kit) = self.kit.get() {
             kit.drain(|job| job.dataset == POSITIONS, Instant::now() + CLOSE_WAIT);
