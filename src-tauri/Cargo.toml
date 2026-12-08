@@ -43,7 +43,7 @@ url = "2.5.9"
 md-5 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 # The sync engine; its stores come with the `sync` feature.
-synckit = { git = "https://github.com/OlegG90/synckit", tag = "v0.4.0", default-features = false }
+synckit = { git = "https://github.com/OlegG90/synckit", tag = "v0.4.1", default-features = false }
 
 # Windows only: file associations and the console for --help / --version.
 [target.'cfg(windows)'.dependencies]

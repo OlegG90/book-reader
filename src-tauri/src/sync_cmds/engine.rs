@@ -341,13 +341,6 @@ fn due(last: &AtomicU64, now: u64, every: u64) -> bool {
     now.saturating_sub(then) >= every && last.compare_exchange(then, now, Ordering::SeqCst, Ordering::SeqCst).is_ok()
 }
 
-/// Whether a position is still owed now: due, and its store not waiting for
-/// the reader to sign in again. A position that failed waits for its next
-/// try, so it is not owed until then.
-fn owes_positions(outbox: &[synckit::Pending], now: u64, blocked: impl Fn(&str) -> bool) -> bool {
-    outbox.iter().any(|p| p.job.dataset == POSITIONS && p.not_before <= now && p.job.store.as_deref().is_none_or(|store| !blocked(store)))
-}
-
 impl SyncEngine {
     /// Tells the worker to look at its jobs now.
     pub(crate) fn wake(&self) {
@@ -423,21 +416,10 @@ impl SyncEngine {
 
     /// Sends the positions still owed, in the caller's thread: a closing
     /// window waits for them, as the worker dies with the app. Positions the
-    /// worker is already sending to the same store are waited for too, up to
-    /// `CLOSE_WAIT`.
-    // SYNCKIT-CANDIDATE: run_now leaves out every job of a dataset and store
-    // the worker's round works on and returns at once; a closing app needs a
-    // way to wait for that work as well. `owes_positions` repeats SyncKit's own
-    // check of what may run, and goes with this loop.
+    /// worker is already sending are waited for too, up to `CLOSE_WAIT`.
     pub(crate) fn run_positions(&self) {
-        let Some(kit) = self.kit.get() else { return };
-        let until = Instant::now() + CLOSE_WAIT;
-        loop {
-            kit.run_now(|job| job.dataset == POSITIONS);
-            if !owes_positions(&kit.outbox(), synckit::now_ms(), |store| self.blocked(store).is_some()) || Instant::now() >= until {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(25));
+        if let Some(kit) = self.kit.get() {
+            kit.drain(|job| job.dataset == POSITIONS, Instant::now() + CLOSE_WAIT);
         }
     }
 
@@ -600,17 +582,6 @@ mod tests {
         assert!(engine.come_back(100_000));
         assert!(!engine.come_back(130_000), "half a minute later");
         assert!(engine.come_back(160_000));
-    }
-
-    #[test]
-    fn a_closing_app_waits_only_for_positions_that_can_go_now() {
-        let pending = |job: synckit::Job, not_before| synckit::Pending { job, attempts: 0, not_before, full: false };
-        let position = |store: &str| synckit::Job::new(POSITIONS, Action::Push).key("fp").store(store);
-        let blocked = |store: &str| store == "dropbox";
-        assert!(owes_positions(&[pending(position("kosync"), 10)], 10, blocked), "due, or the worker is sending it");
-        assert!(!owes_positions(&[pending(position("kosync"), 11)], 10, blocked), "it failed and waits for its next try");
-        assert!(!owes_positions(&[pending(position("dropbox"), 0)], 10, blocked), "its store waits for a sign-in");
-        assert!(!owes_positions(&[pending(synckit::Job::new(BOOK_FILES, Action::Upload).key("fp"), 0)], 10, blocked), "a book file is not waited for");
     }
 
     #[test]
