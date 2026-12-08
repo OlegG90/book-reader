@@ -127,6 +127,7 @@ pub(crate) fn save_catalog_source(
     let found = if input.unchecked {
         None
     } else {
+        crate::platform::may_reach(url.as_str())?;
         match discover::find(&url, chosen.as_deref(), catalog::login_with(&wanted, password.as_deref()).as_ref()) {
             Ok(found) if chosen.is_none() && found.len() > 1 => return Ok(SaveOutcome::Choose { options: found }),
             Ok(found) => Some(found),
@@ -216,15 +217,20 @@ pub(crate) fn delete_catalog_source(app: AppHandle, store: State<Store>, engine:
     Ok(())
 }
 
+/// A catalog to reach: the app may reach its server (asked on the phone, see
+/// `platform::may_reach`), and every request to it stays on that server.
 fn source_by_id(store: &Store, id: &str) -> CmdResult<catalog::Source> {
-    store.read(|s| s.sources.iter().find(|source| source.id == id).cloned()).ok_or_else(|| "That catalog was removed".into())
+    let source = store.read(|s| s.sources.iter().find(|source| source.id == id).cloned()).ok_or("That catalog was removed")?;
+    crate::platform::may_reach(&source.url)?;
+    Ok(source)
 }
 
 /// A page of a catalog: its root, or `url` on its server.
 #[tauri::command(async)]
 pub(crate) fn catalog_feed(store: State<Store>, id: String, url: Option<String>) -> CmdResult<opds::Feed> {
     store.read(|s| modules::require(s, modules::id::CATALOGS))?;
-    catalog::feed(&source_by_id(&store, &id)?, url.as_deref())
+    let source = source_by_id(&store, &id)?;
+    catalog::feed(&source, url.as_deref())
 }
 
 #[tauri::command(async)]

@@ -81,6 +81,7 @@ pub(crate) fn webdav_connect(
     password: String,
 ) -> CmdResult<()> {
     store.read(|s| modules::require(s, modules::id::WEBDAV))?;
+    crate::platform::may_reach(&address)?;
     crate::kit_stores::connect_webdav(&store, &address, &user, &password)?;
     engine.unblock("webdav");
     engine.request_catalogs();

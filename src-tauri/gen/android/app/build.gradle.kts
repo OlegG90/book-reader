@@ -16,7 +16,7 @@ val appVersionCode: Int = appVersion.substringBefore('-').split('.').map { it.to
     .let { (major, minor, patch) -> major * 1000000 + minor * 1000 + patch }
 
 android {
-    compileSdk = 36
+    compileSdk = 37
     namespace = "com.olegg90.bookreader"
     defaultConfig {
         // Catalog servers on the home network often speak plain HTTP (the app
@@ -24,7 +24,7 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "true"
         applicationId = "com.olegg90.bookreader"
         minSdk = 30
-        targetSdk = 36
+        targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersion
     }

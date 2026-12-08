@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -18,9 +19,12 @@ import androidx.activity.result.ActivityResult
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import app.tauri.PermissionState
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
@@ -79,8 +83,10 @@ class IdsArgs {
  * - Reading: the screen stays on, the system bars hide (the navigation bar
  *   comes back with the reading menu), volume keys turn pages, a finger on
  *   the left side sets the brightness (Brightness.kt).
+ * - The home network (a NAS with WebDAV or a catalog): Android 17 keeps it
+ *   from apps that target it until the reader allows it (Nearby devices).
  */
-@TauriPlugin
+@TauriPlugin(permissions = [Permission(strings = [LOCAL_NETWORK], alias = "localNetwork")])
 class SystemPlugin(private val activity: Activity) : Plugin(activity) {
 
   companion object {
@@ -372,6 +378,28 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve(JSObject().put("metered", metered))
   }
 
+  /**
+   * Whether the app may reach the home network, asking the reader the first
+   * time. Android 17 blocks it for apps that target it until then; before 17
+   * the app always may.
+   */
+  @Command
+  fun localNetwork(invoke: Invoke) {
+    if (Build.VERSION.SDK_INT < 37 || localNetworkGranted()) {
+      invoke.resolve(JSObject().put("granted", true))
+    } else {
+      requestPermissionForAlias("localNetwork", invoke, "localNetworkAnswered")
+    }
+  }
+
+  /** The reader's answer to `localNetwork`'s question. */
+  @PermissionCallback
+  fun localNetworkAnswered(invoke: Invoke) {
+    invoke.resolve(JSObject().put("granted", localNetworkGranted()))
+  }
+
+  private fun localNetworkGranted() = getPermissionState("localNetwork") == PermissionState.GRANTED
+
   /** Keeps a catalog's password, encrypted with the Keystore key: "iv:ciphertext". */
   @Command
   fun savePassword(invoke: Invoke) {
@@ -420,3 +448,6 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve(JSObject())
   }
 }
+
+/** Android 17's permission for the home network, by name (newer than some SDKs' constants). */
+private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"

@@ -4,6 +4,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Whether the network is metered: book files wait for Wi-Fi. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- A catalog or a WebDAV server on the home network (a NAS): Android 17
+         keeps apps that target it off the local network until the reader
+         allows it, asked before such a server is reached
+         (SystemPlugin.localNetwork). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- All files access: the library is a plain folder in shared storage
          (Documents/Books), read and written by the same Rust code as on Windows.
          Sideloaded app, so Google Play's limits on this permission don't apply. -->

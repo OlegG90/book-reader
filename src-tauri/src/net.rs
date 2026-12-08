@@ -181,6 +181,27 @@ fn failure(error: &ureq::Error, url: &str) -> String {
     }
 }
 
+/// Whether a server is on the home network: a private or link-local address,
+/// a name without a domain, or one under `.local`, `.lan`, `.home.arpa` or
+/// `.internal`. Tailscale (`100.64.0.0/10`, `*.ts.net`) goes through its VPN,
+/// and this device itself is not the network. Android 17 asks the reader
+/// before the app reaches such a host (see `platform::may_reach`).
+pub fn on_home_network(url: &str) -> bool {
+    match url::Url::parse(url.trim()).ok().and_then(|u| u.host().map(|h| h.to_owned())) {
+        Some(url::Host::Ipv4(ip)) => ip.is_private() || ip.is_link_local(),
+        // Unique local (fc00::/7, but for Tailscale's fd7a:115c:a1e0::/48) and link-local (fe80::/10).
+        Some(url::Host::Ipv6(ip)) => {
+            let [a, b, c, ..] = ip.segments();
+            ((a & 0xfe00) == 0xfc00 && [a, b, c] != [0xfd7a, 0x115c, 0xa1e0]) || (a & 0xffc0) == 0xfe80
+        }
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            (!name.contains('.') && name != "localhost") || [".local", ".lan", ".home.arpa", ".internal"].iter().any(|d| name.ends_with(d))
+        }
+        None => false,
+    }
+}
+
 /// Scheme, host and port of a URL ("" if it isn't one).
 fn origin_of(url: &str) -> String {
     url::Url::parse(url).map(|u| u.origin().ascii_serialization()).unwrap_or_default()
@@ -286,6 +307,16 @@ fn split_params(text: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_home_server_is_told_from_one_away() {
+        for home in ["http://corn:5000/Sync/Books", "http://192.168.1.20:8083/opds", "https://nas.local/dav", "http://10.0.0.2", "http://nas.home.arpa.", "http://[fd00::5]:8083/", "http://[fe80::1]/"] {
+            assert!(on_home_network(home), "{home}");
+        }
+        for away in ["https://dav.example.com/Books", "http://100.101.102.103/dav", "http://[fd7a:115c:a1e0::1]/", "https://nas.tail1234.ts.net/", "http://203.0.113.5", "http://localhost:8083", "http://127.0.0.1/", "not an address"] {
+            assert!(!on_home_network(away), "{away}");
+        }
+    }
 
     #[test]
     fn digest_matches_rfc_2617() {

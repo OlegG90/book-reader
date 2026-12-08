@@ -2,8 +2,11 @@
 //! `Active` is the one running now (`Desktop` on Windows, `Android` on a phone),
 //! so adding a method here fails to compile until both sides implement it.
 
+use crate::store::Store;
 use crate::system_cmds::Outside;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use tauri::{AppHandle, Builder, Window, Wry};
 
 pub(crate) trait Platform {
@@ -77,6 +80,56 @@ pub(crate) trait Platform {
     /// Book files wait for an unmetered network; on the desktop every
     /// network counts as one.
     fn network_metered() -> bool;
+
+    /// Whether the app may reach the home network. Android 17 keeps it off
+    /// until the reader allows it (Nearby devices), so the reader is asked the
+    /// first time; waits for the answer, so never on the main thread. Always
+    /// on the desktop.
+    fn local_network() -> Result<bool, String>;
+}
+
+/// Lets the app reach the server at `url`, or says why it may not. Without the
+/// home network allowed, Android drops the connections to a server there,
+/// which reads as one that doesn't answer; so before reaching one (see
+/// `net::on_home_network`) the reader is asked, and a refusal says what to turn
+/// on. Waits for the answer. When Android can't be asked, the connection
+/// itself tells.
+pub(crate) fn may_reach(url: &str) -> Result<(), String> {
+    if crate::net::on_home_network(url) && !local_network().unwrap_or(true) {
+        return Err("Book Reader may not reach your home network: allow Nearby devices for it in Android's settings.".into());
+    }
+    Ok(())
+}
+
+/// Asks for the home network once a run, in the background, when a catalog or
+/// the WebDAV server is there, so that syncing reaches them: a setup made
+/// before Android 17 asked has never been allowed.
+pub(crate) fn ask_for_home_servers(store: &Store) {
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if cfg!(desktop) || !store.read(|s| s.server_urls().any(crate::net::on_home_network)) || ASKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(|| {
+        // Android not ready yet: the next scan asks.
+        if local_network().is_err() {
+            ASKED.store(false, Ordering::Relaxed);
+        }
+    });
+}
+
+/// `Platform::local_network`, one question at a time: a second request while
+/// Android shows the first could leave one of them unanswered. A yes is kept
+/// for the run, as Android ends the app when the permission is taken back.
+fn local_network() -> Result<bool, String> {
+    static ASKING: Mutex<()> = Mutex::new(());
+    static GRANTED: AtomicBool = AtomicBool::new(false);
+    if GRANTED.load(Ordering::Relaxed) {
+        return Ok(true);
+    }
+    let _one = ASKING.lock().unwrap_or_else(|e| e.into_inner());
+    let granted = Active::local_network()?;
+    GRANTED.store(granted, Ordering::Relaxed);
+    Ok(granted)
 }
 
 #[cfg(desktop)]
