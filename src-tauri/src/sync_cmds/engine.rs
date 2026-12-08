@@ -427,7 +427,8 @@ impl SyncEngine {
     /// `CLOSE_WAIT`.
     // SYNCKIT-CANDIDATE: run_now leaves out every job of a dataset and store
     // the worker's round works on and returns at once; a closing app needs a
-    // way to wait for that work as well.
+    // way to wait for that work as well. `owes_positions` repeats SyncKit's own
+    // check of what may run, and goes with this loop.
     pub(crate) fn run_positions(&self) {
         let Some(kit) = self.kit.get() else { return };
         let until = Instant::now() + CLOSE_WAIT;
