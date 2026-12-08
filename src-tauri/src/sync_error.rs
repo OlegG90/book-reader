@@ -92,6 +92,9 @@ impl From<synckit::StoreError> for SyncError {
             synckit::Kind::RateLimited { .. } => Kind::RateLimited,
             synckit::Kind::Full => Kind::NoSpace,
             synckit::Kind::Data => Kind::Data,
+            // The login was accepted but may not do this here: retried like any
+            // server error, and the login and its token stay.
+            synckit::Kind::Forbidden => Kind::Http,
             _ => Kind::Http,
         };
         let retry_after = match e.kind {
