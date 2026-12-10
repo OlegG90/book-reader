@@ -55,6 +55,8 @@ pub struct Reply {
 }
 
 /// The largest download accepted: a big illustrated book, with room to spare.
+/// A book handed to the app on Android has the same cap (`MAX_OUTSIDE_BYTES`
+/// in `SystemPlugin.kt`).
 const MAX_BODY: u64 = 300 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// How long to wait for a server to pick up: one that is off says nothing at all.

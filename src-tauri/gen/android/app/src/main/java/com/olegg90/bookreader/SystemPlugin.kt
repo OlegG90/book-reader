@@ -30,6 +30,9 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.security.KeyStore
 import org.json.JSONArray
 import javax.crypto.Cipher
@@ -98,6 +101,8 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
     private const val OUTSIDE = "outside"
     /** Copies of books from outside kept at once; older ones are removed. */
     private const val KEEP_OUTSIDE = 20
+    /** The largest book taken from outside, as for a download (`net::MAX_BODY`). */
+    private const val MAX_OUTSIDE_BYTES = 300L * 1024 * 1024
   }
 
   /** Volume keys turn pages (a setting, and only while a book is open). */
@@ -254,7 +259,7 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
   fun bookPicked(invoke: Invoke, result: ActivityResult) {
     val uri = result.data?.data
     if (result.resultCode != Activity.RESULT_OK || uri == null) return invoke.resolve(JSObject())
-    Thread { resolveCopy(invoke, uri) }.start()
+    resolveCopy(invoke, uri)
   }
 
   /** The book handed to the app, copied in: `{ path, uri }`, or `{}`. */
@@ -265,23 +270,50 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
     resolveCopy(invoke, uri)
   }
 
-  private fun resolveCopy(invoke: Invoke, uri: Uri) {
+  /**
+   * Copies the book in and answers with `{ path, uri }`. The copy runs on a
+   * thread of its own: commands come on the UI thread, which a big book
+   * would hold up.
+   */
+  private fun resolveCopy(invoke: Invoke, uri: Uri) = Thread {
     try {
       invoke.resolve(JSObject().put("path", copyIn(uri).absolutePath).put("uri", uri.toString()))
     } catch (e: Exception) {
       invoke.reject("Can't read the book: ${e.message}")
     }
-  }
+  }.start()
 
-  /** Copies a document into `files/outside/<time>/`, under its own name. */
+  /**
+   * Copies a document into `files/outside/<time>/`, under its own name. The
+   * older copies make room first, so with this one `KEEP_OUTSIDE` are kept;
+   * a failed or oversized copy leaves nothing behind.
+   */
   private fun copyIn(uri: Uri): File {
     val all = File(activity.filesDir, OUTSIDE)
     all.listFiles()?.sortedByDescending { it.lastModified() }?.drop(KEEP_OUTSIDE - 1)?.forEach { it.deleteRecursively() }
     val dir = File(all, System.currentTimeMillis().toString()).apply { mkdirs() }
-    val target = File(dir, displayName(uri).replace(Regex("[/\\\\]"), "_"))
-    val input = activity.contentResolver.openInputStream(uri) ?: throw IllegalStateException("no data")
-    input.use { from -> target.outputStream().use { from.copyTo(it) } }
-    return target
+    try {
+      val target = File(dir, displayName(uri).replace(Regex("[/\\\\]"), "_"))
+      val input = activity.contentResolver.openInputStream(uri) ?: throw IllegalStateException("no data")
+      input.use { from -> target.outputStream().use { copyLimited(from, it) } }
+      return target
+    } catch (e: Exception) {
+      dir.deleteRecursively()
+      throw e
+    }
+  }
+
+  /** Copies a stream, refusing one longer than `MAX_OUTSIDE_BYTES`. */
+  private fun copyLimited(from: InputStream, to: OutputStream) {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var total = 0L
+    while (true) {
+      val read = from.read(buffer)
+      if (read < 0) return
+      total += read
+      if (total > MAX_OUTSIDE_BYTES) throw IOException("it is larger than ${MAX_OUTSIDE_BYTES shr 20} MB")
+      to.write(buffer, 0, read)
+    }
   }
 
   private fun displayName(uri: Uri): String {
