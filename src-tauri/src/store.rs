@@ -217,16 +217,17 @@ pub struct WindowGeometry {
     pub maximized: bool,
 }
 
-/// What `Store::on_write_failure` keeps: told the reason a write failed.
-type FailureNotice = Box<dyn Fn(&str) + Send + Sync>;
+/// What `Store::on_write_change` keeps: told why writes fail, or `None`
+/// once they work again.
+type WriteNotice = Box<dyn Fn(Option<&str>) + Send + Sync>;
 
 pub struct Store {
     path: PathBuf,
     state: Mutex<State>,
     /// Why the last write of the state file failed, until one works.
     failure: Mutex<Option<String>>,
-    /// Told when writing the state file starts to fail.
-    on_failure: OnceLock<FailureNotice>,
+    /// Told when writing the state file starts to fail, and when it works again.
+    on_change: OnceLock<WriteNotice>,
 }
 
 impl Store {
@@ -240,14 +241,15 @@ impl Store {
             }),
             Err(_) => State::default(),
         };
-        Store { path, state: Mutex::new(state), failure: Mutex::new(None), on_failure: OnceLock::new() }
+        Store { path, state: Mutex::new(state), failure: Mutex::new(None), on_change: OnceLock::new() }
     }
 
     /// Has `notify` told, with the reason, when the state file can no longer
-    /// be written (a full disk, a read-only folder): once, and again only
-    /// after a write has worked in between.
-    pub fn on_write_failure(&self, notify: impl Fn(&str) + Send + Sync + 'static) {
-        let _ = self.on_failure.set(Box::new(notify));
+    /// be written (a full disk, a read-only folder), and with `None` when a
+    /// write works again: once each way, not on every write. It is told while
+    /// the store keeps the failure locked, so it must not ask `write_failure`.
+    pub fn on_write_change(&self, notify: impl Fn(Option<&str>) + Send + Sync + 'static) {
+        let _ = self.on_change.set(Box::new(notify));
     }
 
     /// Why the state file can't be written, while it can't: for a window that
@@ -277,25 +279,25 @@ impl Store {
     /// state to disk only when it says it did.
     /// A failed write keeps the change in memory, for the next write to save.
     pub fn update_if(&self, f: impl FnOnce(&mut State) -> bool) -> io::Result<()> {
-        let (written, newly_failing) = {
-            let mut state = self.state.lock().unwrap();
-            if !f(&mut state) {
-                return Ok(());
-            }
-            let written = serde_json::to_vec_pretty(&*state).map_err(io::Error::from).and_then(|bytes| write_atomically(&self.path, &bytes));
-            // Noted under the state's lock, so writes can't note out of order.
-            let reason = written.as_ref().err().map(|e| {
-                format!("{}: {e}. What changed stays while the app runs and is saved by the next write that works.", self.path.display())
-            });
-            let mut failure = self.failure.lock().unwrap();
-            let newly_failing = if failure.is_none() { reason.clone() } else { None };
-            *failure = reason;
-            (written, newly_failing)
-        };
-        // Told outside the locks: the one told may read the store.
-        if let (Some(reason), Some(notify)) = (newly_failing, self.on_failure.get()) {
-            notify(&reason);
+        let mut state = self.state.lock().unwrap();
+        if !f(&mut state) {
+            return Ok(());
         }
+        let written = serde_json::to_vec_pretty(&*state).map_err(io::Error::from).and_then(|bytes| write_atomically(&self.path, &bytes));
+        let reason = written.as_ref().err().map(|e| {
+            format!("{}: {e}. What changed stays while the app runs and is saved by the next write that works.", self.path.display())
+        });
+        // Taken before the state's lock is let go, and held while telling, so
+        // the turns of two writes are told in the order they were written.
+        let mut failure = self.failure.lock().unwrap();
+        drop(state);
+        // Only a turn is told: from working to failing, or back.
+        if failure.is_some() != reason.is_some() {
+            if let Some(notify) = self.on_change.get() {
+                notify(reason.as_deref());
+            }
+        }
+        *failure = reason;
         written
     }
 }
@@ -339,33 +341,38 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_write_is_told_once_until_one_works() {
+    fn writes_turning_to_fail_and_back_are_told_once_each() {
         let dir = tempfile::tempdir().unwrap();
         // A file where the state file's folder should be: writing fails.
         let blocker = dir.path().join("blocked");
         fs::write(&blocker, "").unwrap();
         let store = Store::load(blocker.join("breader.json"));
-        let told = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let told = std::sync::Arc::new(Mutex::new(Vec::<Option<String>>::new()));
         let sink = told.clone();
-        store.on_write_failure(move |reason| sink.lock().unwrap().push(reason.into()));
+        store.on_write_change(move |reason| sink.lock().unwrap().push(reason.map(String::from)));
         let touch = |store: &Store| store.update(|s| s.recent_cleared += 1);
 
         assert!(touch(&store).is_err());
         assert!(touch(&store).is_err());
         assert_eq!(told.lock().unwrap().len(), 1);
-        assert!(told.lock().unwrap()[0].contains("breader.json"));
-        assert_eq!(store.write_failure().as_ref(), told.lock().unwrap().first());
+        let reason = told.lock().unwrap()[0].clone().unwrap();
+        assert!(reason.contains("breader.json"));
+        assert_eq!(store.write_failure(), Some(reason));
 
         fs::remove_file(&blocker).unwrap();
         touch(&store).unwrap();
+        touch(&store).unwrap();
         assert_eq!(store.write_failure(), None);
+        assert_eq!(told.lock().unwrap().len(), 2);
+        assert_eq!(told.lock().unwrap()[1], None);
         // The change made while failing was kept and is on disk now.
-        assert_eq!(Store::load(blocker.join("breader.json")).read(|s| s.recent_cleared), 3);
+        assert_eq!(Store::load(blocker.join("breader.json")).read(|s| s.recent_cleared), 4);
 
         fs::remove_dir_all(&blocker).unwrap();
         fs::write(&blocker, "").unwrap();
         assert!(touch(&store).is_err());
-        assert_eq!(told.lock().unwrap().len(), 2);
+        assert_eq!(told.lock().unwrap().len(), 3);
+        assert!(told.lock().unwrap()[2].is_some());
     }
 
     #[test]

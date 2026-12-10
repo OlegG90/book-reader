@@ -197,8 +197,8 @@ pub fn run() {
             let data_dir = Some(app.path().app_data_dir()?);
             let store = Store::load(data_dir::resolve_state_file(data_dir.as_deref()));
             let app_handle = app.handle().clone();
-            store.on_write_failure(move |reason| {
-                let _ = app_handle.emit("state-write-failed", reason);
+            store.on_write_change(move |reason| {
+                let _ = app_handle.emit("state-write-changed", reason);
             });
             app.manage(store);
             kit_stores::restore(app.handle());

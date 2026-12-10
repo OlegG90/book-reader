@@ -831,7 +831,7 @@ pub(crate) fn sync_pulled(engine: State<SyncEngine>) -> bool {
 }
 
 /// Why the state file can't be written, if it can't: for a window that
-/// started listening for `state-write-failed` after it was said.
+/// started listening for `state-write-changed` after it was said.
 #[tauri::command]
 pub(crate) fn state_write_failure(store: State<Store>) -> Option<String> {
     store.write_failure()
