@@ -246,7 +246,8 @@ impl Store {
 
     /// Has `notify` told, with the reason, when the state file can no longer
     /// be written (a full disk, a read-only folder), and with `None` when a
-    /// write works again: once each way, not on every write.
+    /// write works again: once each way, not on every write. It is told while
+    /// the store keeps the failure locked, so it must not ask `write_failure`.
     pub fn on_write_change(&self, notify: impl Fn(Option<&str>) + Send + Sync + 'static) {
         let _ = self.on_change.set(Box::new(notify));
     }
@@ -278,26 +279,25 @@ impl Store {
     /// state to disk only when it says it did.
     /// A failed write keeps the change in memory, for the next write to save.
     pub fn update_if(&self, f: impl FnOnce(&mut State) -> bool) -> io::Result<()> {
-        let (written, change) = {
-            let mut state = self.state.lock().unwrap();
-            if !f(&mut state) {
-                return Ok(());
-            }
-            let written = serde_json::to_vec_pretty(&*state).map_err(io::Error::from).and_then(|bytes| write_atomically(&self.path, &bytes));
-            // Noted under the state's lock, so writes can't note out of order.
-            let reason = written.as_ref().err().map(|e| {
-                format!("{}: {e}. What changed stays while the app runs and is saved by the next write that works.", self.path.display())
-            });
-            let mut failure = self.failure.lock().unwrap();
-            // Only a turn is told: from working to failing, or back.
-            let change = (failure.is_some() != reason.is_some()).then(|| reason.clone());
-            *failure = reason;
-            (written, change)
-        };
-        // Told outside the locks: the one told may read the store.
-        if let (Some(change), Some(notify)) = (change, self.on_change.get()) {
-            notify(change.as_deref());
+        let mut state = self.state.lock().unwrap();
+        if !f(&mut state) {
+            return Ok(());
         }
+        let written = serde_json::to_vec_pretty(&*state).map_err(io::Error::from).and_then(|bytes| write_atomically(&self.path, &bytes));
+        let reason = written.as_ref().err().map(|e| {
+            format!("{}: {e}. What changed stays while the app runs and is saved by the next write that works.", self.path.display())
+        });
+        // Taken before the state's lock is let go, and held while telling, so
+        // the turns of two writes are told in the order they were written.
+        let mut failure = self.failure.lock().unwrap();
+        drop(state);
+        // Only a turn is told: from working to failing, or back.
+        if failure.is_some() != reason.is_some() {
+            if let Some(notify) = self.on_change.get() {
+                notify(reason.as_deref());
+            }
+        }
+        *failure = reason;
         written
     }
 }
