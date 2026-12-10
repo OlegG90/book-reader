@@ -218,13 +218,16 @@ pub struct WindowGeometry {
     pub maximized: bool,
 }
 
+/// What `Store::on_write_failure` keeps: told the reason a write failed.
+type FailureNotice = Box<dyn Fn(&str) + Send + Sync>;
+
 pub struct Store {
     path: PathBuf,
     state: Mutex<State>,
     /// The last write of the state file failed.
     failing: AtomicBool,
     /// Told when writing the state file starts to fail.
-    on_failure: OnceLock<Box<dyn Fn(&str) + Send + Sync>>,
+    on_failure: OnceLock<FailureNotice>,
 }
 
 impl Store {
