@@ -165,6 +165,15 @@ function showError(title: string, error: unknown, unexplained = 'No reason was g
   box.hidden = false
 }
 
+const WRITE_FAILURE = "Can't save reading positions and settings"
+
+/** Shows why the app's state can't be saved; once it can (`null`), takes that away again. */
+function showWriteFailure(reason: string | null) {
+  const box = $('error')
+  if (reason) showError(WRITE_FAILURE, reason)
+  else if (box.firstElementChild?.textContent === WRITE_FAILURE) box.hidden = true
+}
+
 /** Shows why a book didn't open; without a reason, its file is called damaged or unsupported. */
 function showOpenError(fileName: string | undefined, error: unknown) {
   showError(fileName ? `Can't open “${fileName}”` : "Can't open the book", error, 'The file is damaged or in an unsupported format')
@@ -1016,11 +1025,10 @@ void appWindow.listen('sync-positions-updated', () => void library.refreshScreen
 )
 // Books downloaded from a cloud have landed in the library.
 appWindow.listen('sync-books-arrived', () => void library.refreshScreen(true))
-// The app's state file can't be written (a full disk, a read-only folder): said
-// once, and again only after a write has worked in between. It may have
-// failed before this window listened, so it asks too.
-const showWriteFailure = (reason: string) => showError("Can't save reading positions and settings", reason)
-void appWindow.listen<string>('state-write-failed', ({ payload }) => showWriteFailure(payload)).then(() =>
+// The app's state file can't be written (a full disk, a read-only folder), or
+// can again: said when it turns. It may have failed before this window
+// listened, so it asks too.
+void appWindow.listen<string | null>('state-write-changed', ({ payload }) => showWriteFailure(payload)).then(() =>
   invoke<string | null>('state_write_failure').then(reason => {
     if (reason) showWriteFailure(reason)
   }),
