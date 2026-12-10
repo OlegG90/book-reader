@@ -58,7 +58,7 @@ use cli::Launch;
 use platform::Platform;
 use std::path::Path;
 use store::Store;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 #[cfg(desktop)]
 use tauri::DragDropEvent;
 use tauri::WindowEvent;
@@ -194,7 +194,12 @@ pub fn run() {
             // On Android the app's private storage keeps the state.
             #[cfg(mobile)]
             let data_dir = Some(app.path().app_data_dir()?);
-            app.manage(Store::load(data_dir::resolve_state_file(data_dir.as_deref())));
+            let store = Store::load(data_dir::resolve_state_file(data_dir.as_deref()));
+            let app_handle = app.handle().clone();
+            store.on_write_failure(move |reason| {
+                let _ = app_handle.emit("state-write-failed", reason);
+            });
+            app.manage(store);
             kit_stores::restore(app.handle());
             sync_cmds::start_engine(app.handle());
             #[cfg(windows)]

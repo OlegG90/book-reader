@@ -1016,6 +1016,9 @@ void appWindow.listen('sync-positions-updated', () => void library.refreshScreen
 )
 // Books downloaded from a cloud have landed in the library.
 appWindow.listen('sync-books-arrived', () => void library.refreshScreen(true))
+// The app's state file can't be written (a full disk, a read-only folder): said
+// once, and again only after a write has worked in between.
+appWindow.listen<string>('state-write-failed', ({ payload }) => showError("Can't save reading positions and settings", payload))
 // The engine learned where books are (an upload, a reconcile): the cards' cloud marks follow.
 appWindow.listen('sync-states-changed', () => {
   library.refreshCloudMarks()

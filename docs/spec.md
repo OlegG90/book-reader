@@ -230,7 +230,7 @@ The catalog (CWA, Calibre) is the big library to browse and download from. The *
 
 ## State
 
-- **Desktop:** one JSON config next to the exe (`breader.json`), falling back to `%APPDATA%\book-reader` when the folder is not writable (as in Simple Reader). It holds settings, the library folder, sources (without passwords) and which were removed, reading positions, bookmarks, window geometry. (The library pane's width is kept in the WebView's storage on that PC instead.)
+- **Desktop:** one JSON config next to the exe (`breader.json`), falling back to `%APPDATA%\book-reader` when the folder is not writable (as in Simple Reader). It holds settings, the library folder, sources (without passwords) and which were removed, reading positions, bookmarks, window geometry. (The library pane's width is kept in the WebView's storage on that PC instead.) When the config can't be written (a full disk, a read-only folder), an error box says so with the reason, once, and again only after a write has worked in between; what changed meanwhile stays while the app runs and is saved by the next write that works, so it is lost only if the app closes first.
 - **Android:** the same data in the app's private storage. Catalog passwords are encrypted with a key kept in the Android Keystore.
 - **Book identity:** content fingerprint (from Simple Reader); the KOSync hash is computed separately for sync.
 - **Library cache:** metadata and covers, rebuilt by rescanning.
