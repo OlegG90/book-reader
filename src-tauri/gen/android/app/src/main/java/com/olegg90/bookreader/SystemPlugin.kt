@@ -276,8 +276,8 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
 
   /**
    * Copies a document into `files/outside/<time>/`, under its own name. The
-   * older copies make room first (this one is the 20th); a failed or
-   * oversized copy leaves nothing behind.
+   * older copies make room first, so with this one `KEEP_OUTSIDE` are kept;
+   * a failed or oversized copy leaves nothing behind.
    */
   private fun copyIn(uri: Uri): File {
     val all = File(activity.filesDir, OUTSIDE)
@@ -302,7 +302,7 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
       val read = from.read(buffer)
       if (read < 0) return
       total += read
-      if (total > MAX_OUTSIDE_BYTES) throw IOException("it is larger than 300 MB")
+      if (total > MAX_OUTSIDE_BYTES) throw IOException("it is larger than ${MAX_OUTSIDE_BYTES shr 20} MB")
       to.write(buffer, 0, read)
     }
   }
