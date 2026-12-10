@@ -543,13 +543,15 @@ fn pull_book_from_cloud(store: &Store, transports: &[&dyn Transport], fingerprin
     failed.map_or(Ok(false), Err)
 }
 
-/// This install's id for the sync server and the clouds, made once.
+/// This install's id for the sync server and the clouds, made once: 64
+/// random bits, so two installs never share one (an id made by an earlier
+/// version is kept).
 pub(crate) fn device_id(store: &Store) -> CmdResult<String> {
     let id = store.read(|s| s.device_id.clone());
     if !id.is_empty() {
         return Ok(id);
     }
-    let made = format!("{:016x}", now_ms() ^ u64::from(std::process::id()).rotate_left(32));
+    let made = format!("{:016x}", rand::random::<u64>());
     // Checked again under the store's lock: a pull and a push may both get here.
     let mut id = String::new();
     store
@@ -845,7 +847,7 @@ fn queue_jobs(store: &Store, engine: &SyncEngine, jobs: impl IntoIterator<Item =
 
 #[cfg(test)]
 mod tests {
-    use super::{book_format_allowed, book_transfer_allowed, book_transfer_gate, collect_missing, compare_positions, land_book, merge_remote, missing_cloud_books, pull_all_clouds, pull_book_from_cloud, pull_merged, push_book_to_cloud, safe_relative, sync_source, transports, BookKey, CloudTransport, Kosync, Transport};
+    use super::{book_format_allowed, device_id, book_transfer_allowed, book_transfer_gate, collect_missing, compare_positions, land_book, merge_remote, missing_cloud_books, pull_all_clouds, pull_book_from_cloud, pull_merged, push_book_to_cloud, safe_relative, sync_source, transports, BookKey, CloudTransport, Kosync, Transport};
     // The clouds' transports, as the app has them.
     #[cfg(feature = "sync")]
     static DROPBOX: CloudTransport<'static> = CloudTransport(&crate::kit_stores::DROPBOX);
@@ -925,6 +927,21 @@ mod tests {
 
     fn server(cfi: &str, device_id: &str, timestamp: u64) -> Progress {
         Progress { progress: cfi.into(), percentage: 0.6, device: "phone".into(), device_id: device_id.into(), timestamp }
+    }
+
+    #[test]
+    fn device_ids_are_made_once_and_differ_between_installs() {
+        let made = || {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::load(dir.path().join("breader.json"));
+            let id = device_id(&store).unwrap();
+            assert_eq!(device_id(&store).unwrap(), id);
+            assert_eq!(Store::load(dir.path().join("breader.json")).read(|s| s.device_id.clone()), id);
+            id
+        };
+        let (a, b) = (made(), made());
+        assert!(a.len() == 16 && a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
     }
 
     fn synced_store(disabled: &[&str]) -> (tempfile::TempDir, Store) {
