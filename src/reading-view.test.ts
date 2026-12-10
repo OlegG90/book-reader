@@ -24,7 +24,7 @@ vi.mock('reader-core', async original => ({
 
 const { createReadingView } = await import('./reading-view')
 
-const IDS = 'bookmark-button bookmark-count bookmark-list bookmarks-empty bottombar error notice progress progress-chapter progress-done progress-fill progress-knob progress-ticks progress-where stage start toc-author toc-title toc-tree topbar-author topbar-book sync-bar sync-text'
+const IDS = 'bookmark-button bookmark-count bookmark-list bookmarks-empty bottombar error progress progress-chapter progress-done progress-fill progress-knob progress-ticks progress-where stage start toc-author toc-title toc-tree topbar-author topbar-book sync-bar sync-text'
 
 /** A reading view over the page's elements, recording when it shows the library. */
 function setup() {
@@ -46,6 +46,7 @@ function setup() {
     updateTopbarButtons: vi.fn(),
     showOffer: vi.fn(),
     hideOffer: vi.fn(),
+    clearErrors: vi.fn(),
     setTitle: vi.fn(),
     embedSettings: vi.fn(),
     endSelection: vi.fn(),

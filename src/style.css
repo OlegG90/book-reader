@@ -1346,10 +1346,19 @@ button:hover {
   pointer-events: none;
 }
 
-/* A failure over the book: at the top, clear of the bars at the bottom */
+/* A failure over the book: at the top, clear of the bars at the bottom; the
+   library shows its own box instead */
 #notice {
   top: calc(24px + var(--safe-top));
   bottom: auto;
+}
+
+body:has(#start:not([hidden])) #notice {
+  display: none;
+}
+
+#notice-text {
+  text-align: center;
 }
 
 #notice-text p {

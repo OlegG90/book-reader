@@ -46,6 +46,8 @@ export interface ReadingDeps {
   updateTopbarButtons(): void
   showOffer(offer: Offer): void
   hideOffer(): void
+  /** A book opens: the errors shown before it go, but not a failing save. */
+  clearErrors(): void
   setTitle(title: string): void
   embedSettings(embed: boolean): void
   /** A book shows: no books stay chosen in the library. */
@@ -227,8 +229,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     document.body.classList.remove('library-mode')
     deps.endSelection()
     deps.embedSettings(false)
-    $('error').hidden = true
-    $('notice').hidden = true
+    deps.clearErrors()
     $('progress').hidden = true
     $('bottombar').hidden = true
     deps.setChrome(false)

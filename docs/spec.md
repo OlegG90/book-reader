@@ -18,7 +18,7 @@ Guiding principles: **no installation step on the desktop, small size, fast star
 | Audience | Personal tool |
 | License | MIT |
 
-When something the reader asked for fails, a box says what failed (`Can't open “Title”`, `Can't connect Dropbox`, `Can't remove the books from the clouds`) and why. A book that fails to open with no reason given is called damaged or in an unsupported format; other failures without one say so. While a book is open, which hides the library and its box, a bar over the book says the same until **OK** or the next book. Sync failures in the background never show a box (see *Offline* in [Progress sync](#progress-sync)).
+When something the reader asked for fails, a box says what failed (`Can't open “Title”`, `Can't connect Dropbox`, `Can't remove the books from the clouds`) and why. A book that fails to open with no reason given is called damaged or in an unsupported format; other failures without one say so. While a book is open, which hides the library and its box, a bar over the book says the same until **OK** or the next book (a failing save stays said until saving works again, see *State*). Sync failures in the background never show a box (see *Offline* in [Progress sync](#progress-sync)).
 
 ### Supported formats
 
