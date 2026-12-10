@@ -19,9 +19,10 @@ android {
     compileSdk = 37
     namespace = "com.olegg90.bookreader"
     defaultConfig {
-        // Catalog servers on the home network often speak plain HTTP (the app
-        // warns when that crosses the internet).
-        manifestPlaceholders["usesCleartextTraffic"] = "true"
+        // No plain HTTP for Android's own network code (the WebView). Catalogs
+        // and WebDAV on the home network still speak it: the Rust backend opens
+        // its own sockets, which this setting doesn't govern.
+        manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.olegg90.bookreader"
         minSdk = 30
         targetSdk = 37

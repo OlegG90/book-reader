@@ -132,11 +132,14 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
    * A Google sign-in answer for `google_finish` (the browser back on the
    * app's scheme). Stashed like a handed-over book: the frontend drains it
    * at startup and on every `oauth` event, so a cold start cannot lose it.
-   * False for anything else; a book intent still goes to `takeBook`.
+   * False for anything else; a book intent still goes to `takeBook`. An
+   * address on the app's scheme other than the sign-in's is dropped.
    */
   private fun takeOauth(intent: Intent?): Boolean {
     val uri = intent?.data
     if (intent?.action != Intent.ACTION_VIEW || uri?.scheme != "com.olegg90.bookreader") return false
+    // Another app can name this activity outright, past the manifest's path.
+    if (uri.path != "/oauth2redirect") return true
     // Reopened from the recent apps: the answer was handed over before.
     if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
     oauthAnswer = uri.toString()
