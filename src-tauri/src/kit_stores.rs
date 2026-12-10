@@ -1,6 +1,10 @@
 //! The stores SyncKit gives (a WebDAV server, a folder, Dropbox, OneDrive and
 //! Google Drive), seen by the sync code as clouds: positions, books and the
-//! list of catalogs go to each. Only this module names SyncKit.
+//! list of catalogs go to each. SyncKit's stores and logins are made here
+//! only; the rest of the app uses SyncKit directly where it builds on it:
+//! the engine and its jobs (`sync_cmds::engine`), the cloud files' formats
+//! and merges (`cloud`), the age after which devices and removals count as
+//! old (`KEEP_MS`) and the errors (`sync_error`).
 
 use crate::cloud::{CloudStore, ErrorSlot};
 use crate::modules::id;
