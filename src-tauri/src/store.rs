@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Everything the app remembers between runs, kept in one JSON file.
@@ -224,8 +223,8 @@ type FailureNotice = Box<dyn Fn(&str) + Send + Sync>;
 pub struct Store {
     path: PathBuf,
     state: Mutex<State>,
-    /// The last write of the state file failed.
-    failing: AtomicBool,
+    /// Why the last write of the state file failed, until one works.
+    failure: Mutex<Option<String>>,
     /// Told when writing the state file starts to fail.
     on_failure: OnceLock<FailureNotice>,
 }
@@ -241,7 +240,7 @@ impl Store {
             }),
             Err(_) => State::default(),
         };
-        Store { path, state: Mutex::new(state), failing: AtomicBool::new(false), on_failure: OnceLock::new() }
+        Store { path, state: Mutex::new(state), failure: Mutex::new(None), on_failure: OnceLock::new() }
     }
 
     /// Has `notify` told, with the reason, when the state file can no longer
@@ -249,6 +248,12 @@ impl Store {
     /// after a write has worked in between.
     pub fn on_write_failure(&self, notify: impl Fn(&str) + Send + Sync + 'static) {
         let _ = self.on_failure.set(Box::new(notify));
+    }
+
+    /// Why the state file can't be written, while it can't: for a window that
+    /// started listening after it was said.
+    pub fn write_failure(&self) -> Option<String> {
+        self.failure.lock().unwrap().clone()
     }
 
     /// The folder the state file lives in, where caches go too.
@@ -272,19 +277,24 @@ impl Store {
     /// state to disk only when it says it did.
     /// A failed write keeps the change in memory, for the next write to save.
     pub fn update_if(&self, f: impl FnOnce(&mut State) -> bool) -> io::Result<()> {
-        let written = {
+        let (written, newly_failing) = {
             let mut state = self.state.lock().unwrap();
             if !f(&mut state) {
                 return Ok(());
             }
-            serde_json::to_vec_pretty(&*state).map_err(io::Error::from).and_then(|bytes| write_atomically(&self.path, &bytes))
+            let written = serde_json::to_vec_pretty(&*state).map_err(io::Error::from).and_then(|bytes| write_atomically(&self.path, &bytes));
+            // Noted under the state's lock, so writes can't note out of order.
+            let reason = written.as_ref().err().map(|e| {
+                format!("{}: {e}. What changed stays while the app runs and is saved by the next write that works.", self.path.display())
+            });
+            let mut failure = self.failure.lock().unwrap();
+            let newly_failing = if failure.is_none() { reason.clone() } else { None };
+            *failure = reason;
+            (written, newly_failing)
         };
-        let was_failing = self.failing.swap(written.is_err(), Ordering::SeqCst);
-        if let (Err(e), false, Some(notify)) = (&written, was_failing, self.on_failure.get()) {
-            notify(&format!(
-                "{}: {e}. What changed stays while the app runs and is saved by the next write that works.",
-                self.path.display()
-            ));
+        // Told outside the locks: the one told may read the store.
+        if let (Some(reason), Some(notify)) = (newly_failing, self.on_failure.get()) {
+            notify(&reason);
         }
         written
     }
@@ -344,9 +354,11 @@ mod tests {
         assert!(touch(&store).is_err());
         assert_eq!(told.lock().unwrap().len(), 1);
         assert!(told.lock().unwrap()[0].contains("breader.json"));
+        assert_eq!(store.write_failure().as_ref(), told.lock().unwrap().first());
 
         fs::remove_file(&blocker).unwrap();
         touch(&store).unwrap();
+        assert_eq!(store.write_failure(), None);
         // The change made while failing was kept and is on disk now.
         assert_eq!(Store::load(blocker.join("breader.json")).read(|s| s.recent_cleared), 3);
 
