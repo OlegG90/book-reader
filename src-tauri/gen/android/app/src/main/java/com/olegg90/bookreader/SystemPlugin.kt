@@ -255,7 +255,7 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
   fun bookPicked(invoke: Invoke, result: ActivityResult) {
     val uri = result.data?.data
     if (result.resultCode != Activity.RESULT_OK || uri == null) return invoke.resolve(JSObject())
-    Thread { resolveCopy(invoke, uri) }.start()
+    resolveCopy(invoke, uri)
   }
 
   /** The book handed to the app, copied in: `{ path, uri }`, or `{}`. */
@@ -266,13 +266,18 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
     resolveCopy(invoke, uri)
   }
 
-  private fun resolveCopy(invoke: Invoke, uri: Uri) {
+  /**
+   * Copies the book in and answers with `{ path, uri }`. The copy runs on a
+   * thread of its own: commands come on the UI thread, which a big book
+   * would hold up.
+   */
+  private fun resolveCopy(invoke: Invoke, uri: Uri) = Thread {
     try {
       invoke.resolve(JSObject().put("path", copyIn(uri).absolutePath).put("uri", uri.toString()))
     } catch (e: Exception) {
       invoke.reject("Can't read the book: ${e.message}")
     }
-  }
+  }.start()
 
   /**
    * Copies a document into `files/outside/<time>/`, under its own name. The
