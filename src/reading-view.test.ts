@@ -46,6 +46,7 @@ function setup() {
     updateTopbarButtons: vi.fn(),
     showOffer: vi.fn(),
     hideOffer: vi.fn(),
+    clearErrors: vi.fn(),
     setTitle: vi.fn(),
     embedSettings: vi.fn(),
     endSelection: vi.fn(),

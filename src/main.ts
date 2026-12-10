@@ -90,6 +90,7 @@ const reading = createReadingView({
   updateTopbarButtons,
   showOffer,
   hideOffer,
+  clearErrors,
   closePanels,
   setTitle: title => void appWindow.setTitle(title).catch(console.error),
   embedSettings: embed => library.embedSettings(embed),
@@ -152,7 +153,11 @@ function updateTopbarButtons() {
 }
 
 
-/** Shows an error box: what failed (`title`), then why, or `unexplained` when the error has no text. */
+/**
+ * Shows an error box: what failed (`title`), then why, or `unexplained` when
+ * the error has no text. The bar over the book says the same while a book
+ * hides the library's box.
+ */
 function showError(title: string, error: unknown, unexplained = 'No reason was given.') {
   const box = $('error')
   const heading = document.createElement('p')
@@ -163,6 +168,13 @@ function showError(title: string, error: unknown, unexplained = 'No reason was g
   detail.textContent = message || unexplained
   box.replaceChildren(heading, detail)
   box.hidden = false
+  $('notice-text').replaceChildren(heading.cloneNode(true), detail.cloneNode(true))
+  $('notice').hidden = false
+}
+
+/** Takes the errors shown away as a book opens; a failing save stays said until saving works again. */
+function clearErrors() {
+  if ($('error').firstElementChild?.textContent !== WRITE_FAILURE) $('error').hidden = $('notice').hidden = true
 }
 
 const WRITE_FAILURE = "Can't save reading positions and settings"
@@ -171,7 +183,7 @@ const WRITE_FAILURE = "Can't save reading positions and settings"
 function showWriteFailure(reason: string | null) {
   const box = $('error')
   if (reason) showError(WRITE_FAILURE, reason)
-  else if (box.firstElementChild?.textContent === WRITE_FAILURE) box.hidden = true
+  else if (box.firstElementChild?.textContent === WRITE_FAILURE) box.hidden = $('notice').hidden = true
 }
 
 /** Shows why a book didn't open; without a reason, its file is called damaged or unsupported. */
@@ -880,6 +892,7 @@ appWindow.listen('library-updated', () => {
 $('offer-move').addEventListener('click', () => void addToLibrary('move'))
 $('offer-copy').addEventListener('click', () => void addToLibrary('copy'))
 $('offer-later').addEventListener('click', hideOffer)
+$('notice-close').addEventListener('click', () => ($('notice').hidden = true))
 $('offer-more').addEventListener('click', () => {
   $('offer-more').hidden = true
   $('offer-never').hidden = false
