@@ -133,7 +133,8 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
    * app's scheme). Stashed like a handed-over book: the frontend drains it
    * at startup and on every `oauth` event, so a cold start cannot lose it.
    * False for anything else; a book intent still goes to `takeBook`. An
-   * address on the app's scheme other than the sign-in's is dropped.
+   * address on the app's scheme other than the sign-in's is dropped: true,
+   * so it is not taken for a book either.
    */
   private fun takeOauth(intent: Intent?): Boolean {
     val uri = intent?.data

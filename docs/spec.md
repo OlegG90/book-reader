@@ -156,7 +156,7 @@ Opening a file that is not inside the library folder shows an unobtrusive bar: *
 - One source is marked as the **progress-sync source** (KOSync; in practice CWA).
 - Authentication: HTTP Basic sent with the first request (what CWA expects), Digest when the server answers with a Digest challenge (the Calibre Content Server).
 - Passwords are stored in the OS credential store: the Windows Credential Manager, and on Android a key in the Android Keystore that encrypts them in the app's private storage. The config file stays portable and holds no secrets.
-- Plain `http://` is allowed (the backend makes the connections; on the phone, Android's own network code, the WebView, gets no plain HTTP). Saving a source whose host is outside private ranges, single-label home-network names, `.local` / `.lan` and Tailscale (`100.64.0.0/10`, `*.ts.net`) shows a warning.
+- Plain `http://` is allowed (the backend makes the connections; on the phone, Android's own network stack, which the WebView uses, refuses plain HTTP as a second guard). Saving a source whose host is outside private ranges, single-label home-network names, `.local` / `.lan` and Tailscale (`100.64.0.0/10`, `*.ts.net`) shows a warning.
 - The app only ever requests addresses on a source's own server (scheme, host and port), so a feed or a book can't make it fetch anything else.
 
 ### Catalog browsing

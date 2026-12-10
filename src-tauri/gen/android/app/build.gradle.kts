@@ -19,9 +19,10 @@ android {
     compileSdk = 37
     namespace = "com.olegg90.bookreader"
     defaultConfig {
-        // No plain HTTP for Android's own network code (the WebView). Catalogs
-        // and WebDAV on the home network still speak it: the Rust backend opens
-        // its own sockets, which this setting doesn't govern.
+        // No plain HTTP for Android's own network stack, which the WebView uses
+        // (debug builds keep it for the dev server). Catalogs and WebDAV on the
+        // home network still speak it: the Rust backend opens its own sockets,
+        // which this setting doesn't govern.
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.olegg90.bookreader"
         minSdk = 30
