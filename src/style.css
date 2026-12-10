@@ -555,6 +555,7 @@ body.library-mode .reader-only {
 #brightness-level,
 #offer,
 #sync-bar,
+#notice,
 #cloud-offer,
 #selection-bar {
   position: fixed;
@@ -1345,8 +1346,18 @@ button:hover {
   pointer-events: none;
 }
 
-/* With the top bar shown, the level sits below it */
-body:has(#topbar.shown) #brightness-level {
+/* A failure over the book: at the top, clear of the bars at the bottom */
+#notice {
+  top: calc(24px + var(--safe-top));
+  bottom: auto;
+}
+
+#notice-text p {
+  margin: 0;
+}
+
+/* With the top bar shown, the level and the failure sit below it */
+body:has(#topbar.shown) :is(#brightness-level, #notice) {
   top: calc(72px + var(--safe-top));
 }
 

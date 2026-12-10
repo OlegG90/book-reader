@@ -228,6 +228,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     deps.endSelection()
     deps.embedSettings(false)
     $('error').hidden = true
+    $('notice').hidden = true
     $('progress').hidden = true
     $('bottombar').hidden = true
     deps.setChrome(false)

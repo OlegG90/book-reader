@@ -163,6 +163,11 @@ function showError(title: string, error: unknown, unexplained = 'No reason was g
   detail.textContent = message || unexplained
   box.replaceChildren(heading, detail)
   box.hidden = false
+  // Over an open book the library's box can't be seen: a bar there says it too.
+  if (reading.book) {
+    $('notice-text').replaceChildren(heading.cloneNode(true), detail.cloneNode(true))
+    $('notice').hidden = false
+  }
 }
 
 const WRITE_FAILURE = "Can't save reading positions and settings"
@@ -170,8 +175,9 @@ const WRITE_FAILURE = "Can't save reading positions and settings"
 /** Shows why the app's state can't be saved; once it can (`null`), takes that away again. */
 function showWriteFailure(reason: string | null) {
   const box = $('error')
-  if (reason) showError(WRITE_FAILURE, reason)
-  else if (box.firstElementChild?.textContent === WRITE_FAILURE) box.hidden = true
+  if (reason) return showError(WRITE_FAILURE, reason)
+  if (box.firstElementChild?.textContent === WRITE_FAILURE) box.hidden = true
+  if ($('notice-text').firstElementChild?.textContent === WRITE_FAILURE) $('notice').hidden = true
 }
 
 /** Shows why a book didn't open; without a reason, its file is called damaged or unsupported. */
@@ -880,6 +886,7 @@ appWindow.listen('library-updated', () => {
 $('offer-move').addEventListener('click', () => void addToLibrary('move'))
 $('offer-copy').addEventListener('click', () => void addToLibrary('copy'))
 $('offer-later').addEventListener('click', hideOffer)
+$('notice-close').addEventListener('click', () => ($('notice').hidden = true))
 $('offer-more').addEventListener('click', () => {
   $('offer-more').hidden = true
   $('offer-never').hidden = false
