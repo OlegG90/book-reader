@@ -3996,8 +3996,8 @@ dependencies = [
 
 [[package]]
 name = "synckit"
-version = "0.6.0"
-source = "git+https://github.com/OlegG90/synckit?tag=v0.6.0#6f72c5062e377a20d7eaa9dfcf20a2ef66a72ab7"
+version = "0.6.1"
+source = "git+https://github.com/OlegG90/synckit?tag=v0.6.1#3b7ea3d3c868e8e524f561faaf9185b8ed70f665"
 dependencies = [
  "base64 0.23.1",
  "opendal",
