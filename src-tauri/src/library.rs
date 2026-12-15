@@ -256,6 +256,17 @@ mod tests {
     }
 
     #[test]
+    fn finds_pdf_books_and_gives_them_their_own_label() {
+        let (dir, root) = library_with_samples();
+        std::fs::copy(samples().join("alice-in-wonderland.pdf"), root.join("Carroll Lewis/Alice.pdf")).unwrap();
+        let cache = Cache::new(dir.path().join("cache"));
+        let books = scan(&root, &cache, &mut |_| {}).unwrap();
+        let pdf = books.iter().find(|b| b.path.ends_with(".pdf")).expect("the PDF is found");
+        assert_eq!(pdf.reader().map(|r| r.label()), Some("PDF"));
+        assert_eq!(pdf.book.title, "Alice in Wonderland - sample");
+    }
+
+    #[test]
     fn old_caches_rescan_instead_of_serving_stale_metadata() {
         let (dir, root) = library_with_samples();
         let cache = Cache::new(dir.path().join("cache"));

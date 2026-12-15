@@ -38,6 +38,8 @@ interface RecentBook {
   exists: boolean
   /** The library's key for the same book (by content), when it has a cover there. */
   coverKey: string | null
+  /** The file's format label (`EPUB`, `PDF`, …); empty when the reader does not open it. */
+  format: string
 }
 
 interface LibraryInfo {
@@ -783,7 +785,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
       coverWithProgress(title, book.coverKey, book.fraction),
       el('span', { className: 'title', textContent: title }),
       el('span', { className: 'author', textContent: book.author }),
-      el('span', { className: 'meta', textContent: book.exists ? read : 'File not found' }),
+      el('span', { className: 'meta', textContent: [book.format, book.exists ? read : 'File not found'].filter(Boolean).join(' · ') }),
     )
     onLongPress(button, () => chooseByPress('recent', book.key))
     return cardItem(button, book.key)
