@@ -27,7 +27,7 @@ import { closePopup, confirmDialog } from './book-menu'
 import { icon } from './icons'
 import { sidebarResizer } from './sidebar-resize'
 import { createSourcesPanel } from './sources-panel'
-import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type QuietDevice, type SettingsSection } from './settings-panel'
+import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, stepZoomFactor, type CloudConnection, type ModuleInfo, type QuietDevice, type SettingsSection } from './settings-panel'
 import { createRemovedView, type RemovedBook } from './removed-view'
 import { initBackButton, initBrightness, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, pollOauthAnswer, setNavigationBar, setReading } from './platform'
 import { createReadingView, type AddMode, type Offer } from './reading-view'
@@ -240,10 +240,17 @@ async function runCommand(command: Command) {
       return settingsOpen() ? closePanels() : openSettings()
     case 'cycleTheme':
       return changeSettings({ theme: nextTheme(settings.theme) })
-    case 'fontBigger':
+    case 'fontBigger': {
+      // On a fixed-layout page the size keys scale the page, not a font.
+      const book = reading.book
+      if (book?.fixedLayout) return void book.setZoom(stepZoomFactor(book.zoom, 1))
       return changeSettings({ fontSize: stepFontSize(settings.fontSize, 1) })
-    case 'fontSmaller':
+    }
+    case 'fontSmaller': {
+      const book = reading.book
+      if (book?.fixedLayout) return void book.setZoom(stepZoomFactor(book.zoom, -1))
       return changeSettings({ fontSize: stepFontSize(settings.fontSize, -1) })
+    }
     case 'open':
       return invoke('pick_book')
     case 'library':
@@ -315,7 +322,8 @@ function handleBack() {
 
 function toggleFlow() {
   const open = reading.book
-  if (!open) return
+  // A fixed-layout book has no other flow to switch to.
+  if (!open || open.fixedLayout) return
   const flow = (open.flow = open.flow === 'paginated' ? 'scrolled' : 'paginated')
   updateFlowButton()
   changeSettings({ flow })
@@ -326,9 +334,10 @@ function updateFlowButton() {
   const modeIcon = () => icon(scrolled ? 'scroll' : 'book-open')
   const mode = scrolled ? 'Scrolled' : 'Paginated'
   $('flow-button').replaceChildren(modeIcon())
-  $('flow-button').title = `${mode} — switch to ${scrolled ? 'paginated' : 'scrolled'} (M)`
+  const fixed = reading.book?.fixedLayout ?? false
+  $('flow-button').title = fixed ? `${mode} — fixed layout (page scale in Appearance)` : `${mode} — switch to ${scrolled ? 'paginated' : 'scrolled'} (M)`
   $('flow-button').setAttribute('aria-label', mode)
-  appearancePanel.show(settings, reading.book?.flow)
+  appearancePanel.show(settings, reading.book?.flow, fixed, reading.book?.zoom ?? 'fit-page')
   $('phone-flow').replaceChildren(modeIcon(), el('span', { textContent: mode }))
 }
 
@@ -504,6 +513,7 @@ function changeRemoved(command: 'sync_remove_from_clouds' | 'sync_restore_books'
 const cloudReady = () => connectedClouds.some(id => !settings.disabledModules.includes(cloudModuleId(id)))
 const appearancePanel = createAppearancePanel($('appearance'), settings, changes => void changeSettings(changes), {
   flow: flow => changeSettings({ flow }),
+  zoom: zoom => reading.book?.setZoom(zoom),
   allSettings: () => openSettings('reading'),
 })
 // The catalogs (OPDS servers), the key list and the version have their own sections in the settings.
@@ -516,13 +526,13 @@ settingsPage.shortcuts.append($('shortcuts').querySelector('dl')!.cloneNode(true
 const settingsVersion = el('span')
 settingsPage.about.append(
   el('p', {}, 'Book Reader ', settingsVersion),
-  el('p', { className: 'muted', textContent: 'A compact reader for EPUB and FB2 books.' }),
+  el('p', { className: 'muted', textContent: 'A compact reader for EPUB, FB2 and PDF books.' }),
 )
 
 /** Refreshes both: the settings page and Aa (with the open book's mode). */
 function showSettings() {
   settingsPage.show(settings)
-  appearancePanel.show(settings, reading.book?.flow)
+  appearancePanel.show(settings, reading.book?.flow, reading.book?.fixedLayout ?? false, reading.book?.zoom ?? 'fit-page')
 }
 const seriesView = createSeriesView({
   library: () => library.getBooks(),

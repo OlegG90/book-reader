@@ -84,6 +84,29 @@ describe('appearance panel (Aa)', () => {
     expect(button('Paginated').disabled).toBe(true)
   })
 
+  it('scales a fixed-layout book instead of offering font, spacing and flow', () => {
+    const zoom = vi.fn()
+    const { host, panel, button } = appearance({ flow: vi.fn(), zoom })
+    const fieldOf = (label: string) => [...host.querySelectorAll('.field')].find(f => f.querySelector('.label')?.textContent === label)
+    const fontRow = host.querySelector('.font-row') as HTMLElement
+
+    panel.show(initial, 'paginated', true, 'fit-page')
+    expect(fontRow.hidden).toBe(true)
+    expect((fieldOf('Line spacing') as HTMLElement).hidden).toBe(true)
+    expect((fieldOf('Line length') as HTMLElement).hidden).toBe(true)
+    expect((fieldOf('Zoom') as HTMLElement).hidden).toBe(false)
+    expect(button('Fit page').getAttribute('aria-pressed')).toBe('true')
+
+    button('Fit width').click()
+    expect(zoom).toHaveBeenCalledWith('fit-width')
+    button('+').click()
+    expect(zoom).toHaveBeenCalledWith(1.25)
+
+    panel.show(initial, 'paginated', false)
+    expect(fontRow.hidden).toBe(false)
+    expect((fieldOf('Zoom') as HTMLElement).hidden).toBe(true)
+  })
+
   it('leaves out the mode and the link by default', () => {
     const { host } = appearance()
     expect(host.textContent).not.toContain('Paginated')
