@@ -3,7 +3,7 @@
 A compact e-book reader for Windows (Android planned) with a local library and, later, access to a
 Calibre-Web-Automated / Calibre library. Started as a fork of [Simple Reader](https://github.com/OlegG90/simple-reader).
 
-- Formats: EPUB, FB2 (`.fb2`, `.fb2.zip`)
+- Formats: EPUB, FB2 (`.fb2`, `.fb2.zip`) and PDF
 - Paginated or scrolled reading, table of contents, footnote pop-ups
 - A library folder with covers, search and filters; books from elsewhere can be copied or moved in
   under one naming pattern ("Author/Series NN - Title")

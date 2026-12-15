@@ -39,6 +39,8 @@
 14. **Catalog sync** (issue #142): the list of catalogs is the same on every device with a connected cloud (`catalog_sync.rs`, a `catalogs-<device id>.json` per device), without passwords. Decided 03.12.2026: the mark for progress sync stays on each device; no switch of its own.
 15. **SyncKit** — done (12.2026, on SyncKit v0.1.0): sync moves into [SyncKit](https://github.com/OlegG90/synckit), the sync crate shared with the author's other apps (its spec, §10 step 2). Book Reader gains a WebDAV server and a sync folder (a NAS at home); Dropbox, OneDrive and Google Drive and their sign-in move into SyncKit as they were; the engine becomes SyncKit's (KOSync one more store to it, the outbox in `synckit.json`); the positions files and book manifests merge through SyncKit's classes in their released shapes. Logins stay under their credential ids, so nobody signs in again. Continue reading follows the reader across devices: the books read last anywhere, ordered by their positions' times.
 
+16. **PDF** — in progress (12.2026): fixed-layout reading through reader-core (vendored pdf.js and the fixed-layout `BookView`, reader-core PR #6), and here the `format:pdf` module, Info-dictionary metadata (no covers), PDF last in the OPDS download preference, and the page scale in **Aa** in place of font and flow. A page keeps its own colors in every theme; a position or bookmark is a page. Left: the reader-core tag bump and a by-hand check on Windows and the phone.
+
 Full-text search in a book fits after stage 4.
 
 ## Open questions
