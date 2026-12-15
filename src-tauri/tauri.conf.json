@@ -20,7 +20,8 @@
         "font-src": "'self' blob: data:",
         "media-src": "'self' blob: data:",
         "frame-src": "blob:",
-        "connect-src": "ipc: http://ipc.localhost blob:"
+        "connect-src": "'self' ipc: http://ipc.localhost blob:",
+        "worker-src": "'self' blob:"
       },
       "devCsp": {
         "default-src": "'self' ipc: http://ipc.localhost",
@@ -30,7 +31,8 @@
         "font-src": "'self' blob: data:",
         "media-src": "'self' blob: data:",
         "frame-src": "blob:",
-        "connect-src": "ipc: http://ipc.localhost blob: ws://localhost:1420"
+        "connect-src": "'self' ipc: http://ipc.localhost blob: ws://localhost:1420",
+        "worker-src": "'self' blob:"
       }
     }
   },
