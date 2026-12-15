@@ -1,6 +1,6 @@
-//! The reading formats as modules: EPUB, and FB2 (one module covers
-//! `.fb2`, `.fb2.zip` and `.fbz`). Each reader knows its files and reads
-//! them; the registry answers which reader a file belongs to.
+//! The reading formats as modules: EPUB, FB2 (one module covers
+//! `.fb2`, `.fb2.zip` and `.fbz`), and PDF. Each reader knows its files and
+//! reads them; the registry answers which reader a file belongs to.
 
 use crate::metadata::{self, Metadata};
 use crate::xml::invalid;
@@ -36,6 +36,9 @@ pub struct EpubReader;
 
 /// FB2 books (`.fb2`, `.fb2.zip` and `.fbz`).
 pub struct Fb2Reader;
+
+/// PDF books (`.pdf`).
+pub struct PdfReader;
 
 impl FormatReader for EpubReader {
     fn module(&self) -> &'static str {
@@ -82,12 +85,31 @@ impl FormatReader for Fb2Reader {
     }
 }
 
+impl FormatReader for PdfReader {
+    fn module(&self) -> &'static str {
+        crate::modules::id::PDF
+    }
+
+    fn label(&self) -> &'static str {
+        "PDF"
+    }
+
+    fn suffixes(&self) -> &'static [&'static str] {
+        &[".pdf"]
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Metadata> {
+        metadata::pdf(path)
+    }
+}
+
 static EPUB: EpubReader = EpubReader;
 static FB2: Fb2Reader = Fb2Reader;
+static PDF: PdfReader = PdfReader;
 
 /// Every reader, in preference order.
-pub fn registry() -> [&'static dyn FormatReader; 2] {
-    [&EPUB, &FB2]
+pub fn registry() -> [&'static dyn FormatReader; 3] {
+    [&EPUB, &FB2, &PDF]
 }
 
 /// A reader by its module id (`format:epub`, `format:fb2`).
@@ -146,6 +168,7 @@ mod tests {
         assert_eq!(of(Path::new("a.fb2")).unwrap().module(), crate::modules::id::FB2);
         assert_eq!(of(Path::new("a.FB2.zip")).unwrap().module(), crate::modules::id::FB2);
         assert_eq!(of(Path::new("a.fbz")).unwrap().module(), crate::modules::id::FB2);
+        assert_eq!(of(Path::new("a.PDF")).unwrap().module(), crate::modules::id::PDF);
         assert!(of(Path::new("a.zip")).is_none());
         assert!(of(Path::new("a.md")).is_none());
         // The archive suffix wins over the plain one.
@@ -159,9 +182,11 @@ mod tests {
     #[test]
     fn extensions_follow_the_registry() {
         let none = BTreeSet::new();
-        assert_eq!(enabled_extensions(&none), ["epub", "fb2.zip", "fbz", "fb2"]);
+        assert_eq!(enabled_extensions(&none), ["epub", "fb2.zip", "fbz", "fb2", "pdf"]);
         let off = BTreeSet::from([crate::modules::id::FB2.to_string()]);
-        assert_eq!(enabled_extensions(&off), ["epub"]);
+        assert_eq!(enabled_extensions(&off), ["epub", "pdf"]);
+        let off = BTreeSet::from([crate::modules::id::PDF.to_string()]);
+        assert_eq!(enabled_extensions(&off), ["epub", "fb2.zip", "fbz", "fb2"]);
         assert_eq!(by_module(crate::modules::id::FB2).unwrap().extension_for("a.FB2.ZIP"), Some("fb2.zip"));
         assert_eq!(by_module(crate::modules::id::FB2).unwrap().extension_for("a.fbz"), Some("fbz"));
         assert_eq!(by_module(crate::modules::id::FB2).unwrap().extension_for("a.fb2"), Some("fb2"));
@@ -172,6 +197,11 @@ mod tests {
         let alice = read(&samples().join("alice-in-wonderland.epub")).unwrap();
         assert!(alice.book.title.contains("Alice"), "{}", alice.book.title);
         assert_eq!(alice.book.authors[0].last, "Carroll");
+        let pdf = read(&samples().join("alice-in-wonderland.pdf")).unwrap();
+        assert_eq!(pdf.book.title, "Alice in Wonderland - sample");
+        assert_eq!(pdf.book.authors[0].sort_name(), "Carroll Lewis");
+        assert_eq!(pdf.book.annotation.as_deref(), Some("A generated sample PDF"));
+        assert!(pdf.cover.is_none(), "a PDF has no cover to take");
         let fb2 = read(&samples().join("sample-windows-1251.fb2")).unwrap();
         assert!(fb2.book.title.chars().any(|c| ('а'..='я').contains(&c)), "{}", fb2.book.title);
         assert!(!read(&samples().join("sample-utf8.fb2.zip")).unwrap().book.title.is_empty());

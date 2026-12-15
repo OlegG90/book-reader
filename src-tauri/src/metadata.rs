@@ -358,6 +358,28 @@ pub(crate) fn epub<R: Read + Seek>(file: R) -> io::Result<Metadata> {
     Ok(meta)
 }
 
+/// The metadata a PDF's Info dictionary states (title, author, subject).
+/// A PDF has no cover to take — rendering a page is the reader's work, not
+/// the scan's — so `cover` stays `None` and the library shows the title tile.
+/// The metadata-only loader reads just the trailer and the Info dictionary,
+/// so a large PDF costs a library scan no more than a small one.
+pub(crate) fn pdf(path: &Path) -> io::Result<Metadata> {
+    let info = lopdf::Document::load_metadata(path).map_err(|e| invalid(e.to_string()))?;
+    let mut meta = Metadata::default();
+    meta.book.title = info.title.as_deref().map(clean).unwrap_or_default();
+    // Several authors are listed with `;`; a single name may itself be
+    // "Last, First", which `Author::parse` already splits.
+    meta.book.authors = info
+        .author
+        .into_iter()
+        .flat_map(|a| a.split(';').map(ToOwned::to_owned).collect::<Vec<_>>())
+        .map(|name| Author::parse(&name))
+        .filter(|a| !a.first.is_empty() || !a.last.is_empty())
+        .collect();
+    meta.book.annotation = info.subject.as_deref().map(clean).filter(|s| !s.is_empty());
+    Ok(meta)
+}
+
 /// Calibre writes series indexes as floats ("3.0"); show whole numbers plainly.
 fn series_number(value: &str) -> String {
     let value = value.trim();

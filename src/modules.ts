@@ -2,6 +2,7 @@
 export const MODULE = {
   epub: 'format:epub',
   fb2: 'format:fb2',
+  pdf: 'format:pdf',
   catalogs: 'capability:catalogs',
   progressSync: 'capability:progress-sync',
   organize: 'capability:organize',

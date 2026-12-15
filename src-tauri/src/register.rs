@@ -163,7 +163,7 @@ mod tests {
     #[test]
     fn associations_follow_the_registry() {
         let listed = extensions();
-        assert_eq!(listed, [".epub", ".fbz", ".fb2"]);
+        assert_eq!(listed, [".epub", ".fbz", ".fb2", ".pdf"]);
         // Everything associated is a registry ending, and every single-dot
         // registry ending is associated (`.fb2.zip` can't be: Windows only
         // looks at the last extension).

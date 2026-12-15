@@ -510,7 +510,7 @@ describe('settings page', () => {
   it('shows the file-type registration state', () => {
     const { host, panel, button } = page()
     panel.setFileTypesRegistered(true)
-    expect(host.textContent).toContain('Registered for .epub, .fb2 and .fbz')
+    expect(host.textContent).toContain('Registered for .epub, .fb2, .fbz and .pdf')
     expect(button('Unregister')).toBeDefined()
     panel.setFileTypesRegistered(false)
     expect(host.textContent).toContain('Not registered')

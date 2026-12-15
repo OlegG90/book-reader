@@ -714,7 +714,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   }
 
   function setFileTypesRegistered(registered: boolean) {
-    fileTypesStatus.textContent = registered ? 'Registered for .epub, .fb2 and .fbz' : 'Not registered'
+    fileTypesStatus.textContent = registered ? 'Registered for .epub, .fb2, .fbz and .pdf' : 'Not registered'
     fileTypesButton.textContent = registered ? 'Unregister' : 'Register'
   }
 

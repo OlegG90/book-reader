@@ -40,6 +40,7 @@ pub struct Module {
 pub mod id {
     pub const EPUB: &str = "format:epub";
     pub const FB2: &str = "format:fb2";
+    pub const PDF: &str = "format:pdf";
     pub const CATALOGS: &str = "capability:catalogs";
     pub const PROGRESS_SYNC: &str = "capability:progress-sync";
     pub const ORGANIZE: &str = "capability:organize";
@@ -82,6 +83,15 @@ fn definitions() -> Vec<Def> {
             label: "FB2",
             hint: "Books as FB2, including .fb2.zip and .fbz archives.",
             extensions: &["fb2.zip", "fbz", "fb2"],
+            needs_network: false,
+            optional: true,
+        },
+        Def {
+            id: id::PDF,
+            kind: ModuleKind::Format,
+            label: "PDF",
+            hint: "Books as PDF. Their pages keep their own layout and colors.",
+            extensions: &["pdf"],
             needs_network: false,
             optional: true,
         },
@@ -268,7 +278,7 @@ mod tests {
     }
 
     /// How many modules this build has: the sync stores come with SyncKit.
-    const MODULES: usize = if cfg!(feature = "sync") { 12 } else { 10 };
+    const MODULES: usize = if cfg!(feature = "sync") { 13 } else { 11 };
 
     #[test]
     fn list_reflects_settings() {
