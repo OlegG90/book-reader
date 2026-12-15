@@ -476,7 +476,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
       showLibraryMessage(
         isAndroid
           ? `The library is empty. Put EPUB, FB2 and PDF files into ${libraryFolder}, or open one from another app (Open with, Share).`
-          : `The library is empty. Open a book (Ctrl+O) or put EPUB and FB2 files into ${libraryFolder}.`,
+          : `The library is empty. Open a book (Ctrl+O) or put EPUB, FB2 and PDF files into ${libraryFolder}.`,
       )
     } else {
       showLibraryMessage(shown.length ? '' : 'No books match.')
