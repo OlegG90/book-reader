@@ -243,7 +243,10 @@ mod tests {
         assert_eq!((book.id.as_str(), book.title.as_str(), book.summary.as_str()), ("urn:uuid:42", "Захар Беркут", "A & B"));
         assert_eq!(book.authors, ["Іван Франко", "Second Author"]);
         assert_eq!(book.cover.as_deref(), Some("https://books.example/small.jpg"));
-        assert_eq!(book.files, [BookFile { href: "https://books.example/get/42.epub".into(), format: FileFormat::Epub }]);
+        assert_eq!(book.files, [
+            BookFile { href: "https://books.example/get/42.pdf".into(), format: FileFormat::Pdf },
+            BookFile { href: "https://books.example/get/42.epub".into(), format: FileFormat::Epub },
+        ]);
     }
 
     #[test]
@@ -273,7 +276,7 @@ mod tests {
             publication("Only a web page", "http://opds-spec.org/acquisition/open-access", "text/html", "/ebooks/5"),
             publication("Only a sample", "http://opds-spec.org/acquisition/sample", "application/epub+zip", "/sample.epub"),
             publication("To buy", "http://opds-spec.org/acquisition/buy", "application/epub+zip", "/buy.epub"),
-            publication("Only PDF", "http://opds-spec.org/acquisition", "application/pdf", "/5.pdf"),
+            publication("Only MOBI", "http://opds-spec.org/acquisition", "application/x-mobipocket-ebook", "/5.mobi"),
         ]});
         assert_eq!(parse_feed(&json.to_string(), URL).unwrap().entries, []);
     }
