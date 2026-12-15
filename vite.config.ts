@@ -1,6 +1,10 @@
+import { pdfjsAssets } from 'reader-core/vite-pdfjs'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
+  // The pdf.js worker, layer CSS, cmaps and fonts come from reader-core's
+  // vendored tree; without this the bundler never copies them into `dist`.
+  plugins: [pdfjsAssets()],
   clearScreen: false,
   server: {
     port: 1420,

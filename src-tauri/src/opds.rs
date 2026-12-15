@@ -116,6 +116,7 @@ pub enum FileFormat {
     Epub,
     Fb2,
     Fb2Zip,
+    Pdf,
 }
 
 impl FileFormat {
@@ -125,14 +126,16 @@ impl FileFormat {
             FileFormat::Epub => "epub",
             FileFormat::Fb2 => "fb2",
             FileFormat::Fb2Zip => "fb2.zip",
+            FileFormat::Pdf => "pdf",
         }
     }
 
-    /// The module the format belongs to (`format:epub`, `format:fb2`).
+    /// The module the format belongs to (`format:epub`, `format:fb2`, `format:pdf`).
     pub fn module(self) -> &'static str {
         match self {
             FileFormat::Epub => crate::modules::id::EPUB,
             FileFormat::Fb2 | FileFormat::Fb2Zip => crate::modules::id::FB2,
+            FileFormat::Pdf => crate::modules::id::PDF,
         }
     }
 
@@ -145,12 +148,14 @@ impl FileFormat {
                 return Some(FileFormat::Fb2)
             }
             "application/fb2+zip" | "application/x-zip-compressed-fb2" => return Some(FileFormat::Fb2Zip),
+            "application/pdf" => return Some(FileFormat::Pdf),
             _ => {}
         }
         let path = href.split(['?', '#']).next().unwrap_or("").trim_end_matches('/').to_ascii_lowercase();
         if let Some((_, reader)) = formats::split(&path) {
             return Some(match reader.module() {
                 crate::modules::id::EPUB => FileFormat::Epub,
+                crate::modules::id::PDF => FileFormat::Pdf,
                 _ if reader.extension_for(&path) == Some("fb2") => FileFormat::Fb2,
                 _ => FileFormat::Fb2Zip,
             });
@@ -162,6 +167,8 @@ impl FileFormat {
             Some(FileFormat::Fb2Zip)
         } else if path.ends_with("/fb2") {
             Some(FileFormat::Fb2)
+        } else if path.ends_with("/pdf") {
+            Some(FileFormat::Pdf)
         } else {
             None
         }
@@ -353,7 +360,7 @@ mod tests {
         assert_eq!(feed.search, Some(Search::Description("https://books.example/opds/osd".into())));
         assert_eq!(feed.next.as_deref(), Some("https://books.example/opds/books?offset=60"));
         assert_eq!(feed.alternate.as_deref(), Some("https://books.example/opds/v2"));
-        assert_eq!(feed.entries.len(), 2, "a book with no readable format is left out");
+        assert_eq!(feed.entries.len(), 3);
 
         let Entry::Folder { title, href, summary } = &feed.entries[0] else { panic!("{:?}", feed.entries[0]) };
         assert_eq!((title.as_str(), href.as_str(), summary.as_str()), ("Authors", "https://books.example/opds/author", "Books ordered by Author"));
@@ -363,8 +370,12 @@ mod tests {
         assert_eq!(book.authors, ["Іван Франко", "Second Author"]);
         assert_eq!(book.summary, "A & B");
         assert_eq!(book.cover.as_deref(), Some("https://books.example/opds/cover_240_240/42"));
-        assert_eq!(book.files.len(), 2);
-        assert_eq!(book.files[1].href, "https://books.example/opds/download/42/epub/");
+        assert_eq!(book.files.len(), 3);
+        assert_eq!(book.files[0].format, FileFormat::Pdf);
+        assert_eq!(book.files[2].href, "https://books.example/opds/download/42/epub/");
+        // A book only the server has as PDF is in the list now, with its one file.
+        let Entry::Book(onlyPdf) = &feed.entries[2] else { panic!("{:?}", feed.entries[2]) };
+        assert_eq!(onlyPdf.files, [BookFile { href: "https://books.example/opds/download/43/pdf/".into(), format: FileFormat::Pdf }]);
     }
 
     #[test]
@@ -372,6 +383,7 @@ mod tests {
         assert_eq!(FileFormat::Epub.module(), crate::modules::id::EPUB);
         assert_eq!(FileFormat::Fb2.module(), crate::modules::id::FB2);
         assert_eq!(FileFormat::Fb2Zip.module(), crate::modules::id::FB2);
+        assert_eq!(FileFormat::Pdf.module(), crate::modules::id::PDF);
     }
 
     #[test]
@@ -383,7 +395,8 @@ mod tests {
         assert_eq!(FileFormat::of("", "/opds/download/7/fb2/"), Some(FileFormat::Fb2));
         // CWA serves FB2 as text/xml: the link says which format it is.
         assert_eq!(FileFormat::of("text/xml", "/opds/download/7/fb2/"), Some(FileFormat::Fb2));
-        assert_eq!(FileFormat::of("application/pdf", "/x.pdf"), None);
+        assert_eq!(FileFormat::of("application/pdf", "/x.pdf"), Some(FileFormat::Pdf));
+        assert_eq!(FileFormat::of("", "/opds/download/7/pdf/"), Some(FileFormat::Pdf));
     }
 
     #[test]

@@ -33,11 +33,11 @@ Usage:
   breader --help | --version
 
 Options:
-  <file>               Open an .epub, .fb2 or .fb2.zip file
+  <file>               Open an .epub, .fb2, .fb2.zip or .pdf file
   --no-save            Don't remember the reading position for this window
   --data-dir <path>    Keep settings and positions in this folder
                        (a running Book Reader keeps the folder it started with)
-  --register           Offer Book Reader for .epub, .fb2 and .fbz files (current user)
+  --register           Offer Book Reader for .epub, .fb2, .fbz and .pdf files (current user)
   --unregister         Remove what --register added
   --help, -h           Show this help
   --version, -V        Show the version of Book Reader and what it is built on";

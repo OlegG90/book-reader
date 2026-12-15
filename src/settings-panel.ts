@@ -1,4 +1,4 @@
-import { FONTS, LINE_HEIGHT, LINE_LENGTH, THEMES, el, stepFontSize, type Appearance, type Flow, type Font, type Range, type Theme } from 'reader-core'
+import { FONTS, LINE_HEIGHT, LINE_LENGTH, THEMES, el, stepFontSize, type Appearance, type Flow, type Font, type Range, type Theme, type Zoom } from 'reader-core'
 import { icon } from './icons'
 import { MODULE } from './modules'
 
@@ -159,12 +159,24 @@ function range({ min, max, step }: Range) {
   return el('input', { type: 'range', min: String(min), max: String(max), step: String(step) })
 }
 
+/** The zoom factors the stepper steps between (a fit mode counts as 100%). */
+export const ZOOM_FACTORS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3] as const
+
+/** The factor a zoom step in `direction` lands on from `zoom`. */
+export function stepZoomFactor(zoom: Zoom, direction: 1 | -1): number {
+  const current = typeof zoom === 'number' ? zoom : 1
+  const next = direction > 0 ? ZOOM_FACTORS.find(z => z > current + 0.01) : [...ZOOM_FACTORS].reverse().find(z => z < current - 0.01)
+  return next ?? current
+}
+
 /** What the appearance controls offer besides the appearance itself. */
 interface AppearanceExtras {
   /** Paginated / scrolled, for the open book. */
   flow?(flow: Flow): void
   /** Opens the settings page ("All settings…"). */
   allSettings?(): void
+  /** Scales the open fixed-layout book; the Zoom row shows only with it. */
+  zoom?(zoom: Zoom): void
 }
 
 /**
@@ -202,23 +214,46 @@ export function createAppearancePanel(
   const lineLengthValue = el('output')
   lineLength.oninput = () => onChange({ lineLength: Number(lineLength.value) })
 
-  host.append(
-    field('Theme', el('div', { className: 'swatches' }, ...themeButtons)),
-    el(
-      'div',
-      { className: 'font-row' },
-      font,
-      el('div', { className: 'stepper' }, sizeButton('A−', -1, 'Smaller'), size, sizeButton('A+', 1, 'Bigger')),
-    ),
-    field('Line spacing', lineHeight, lineHeightValue),
-    field('Line length', lineLength, lineLengthValue),
+  // A fixed-layout book's pages are whole: font, spacing and flow do not apply
+  // to it, so `show` hides them and offers the page scale instead.
+  const fontRow = el(
+    'div',
+    { className: 'font-row' },
+    font,
+    el('div', { className: 'stepper' }, sizeButton('A−', -1, 'Smaller'), size, sizeButton('A+', 1, 'Bigger')),
   )
+  const lineSpacingField = field('Line spacing', lineHeight, lineHeightValue)
+  const lineLengthField = field('Line length', lineLength, lineLengthValue)
+  host.append(field('Theme', el('div', { className: 'swatches' }, ...themeButtons)), fontRow, lineSpacingField, lineLengthField)
+
+  let currentZoom: Zoom = 'fit-page'
+  const zoomOutput = el('output')
+  const applyZoom = (zoom: Zoom) => {
+    currentZoom = zoom
+    extras.zoom?.(zoom)
+    refreshZoom()
+  }
+  const zoomStep = (direction: 1 | -1, label: string) =>
+    el('button', { type: 'button', textContent: direction > 0 ? '+' : '−', ariaLabel: label, onclick: () => applyZoom(stepZoomFactor(currentZoom, direction)) })
+  const zoomModeButtons = (['fit-page', 'fit-width'] as const).map(mode =>
+    el('button', { type: 'button', textContent: mode === 'fit-page' ? 'Fit page' : 'Fit width', onclick: () => applyZoom(mode) }),
+  )
+  const zoomRow = extras.zoom
+    ? field('Zoom', el('div', { className: 'segmented' }, ...zoomModeButtons), el('div', { className: 'stepper' }, zoomStep(-1, 'Zoom out'), zoomOutput, zoomStep(1, 'Zoom in')))
+    : null
+  if (zoomRow) host.append(zoomRow)
+
+  function refreshZoom() {
+    zoomModeButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(currentZoom === (['fit-page', 'fit-width'] as const)[i])))
+    zoomOutput.textContent = typeof currentZoom === 'number' ? `${Math.round(currentZoom * 100)}%` : currentZoom === 'fit-page' ? 'Fit page' : 'Fit width'
+  }
 
   const flows = ['paginated', 'scrolled'] as const
   const flowButtons = flows.map(flow =>
     el('button', { type: 'button', textContent: flow === 'paginated' ? 'Paginated' : 'Scrolled', onclick: () => extras.flow?.(flow) }),
   )
-  if (extras.flow) host.append(el('div', { className: 'segmented' }, ...flowButtons))
+  const flowsRow = extras.flow ? el('div', { className: 'segmented' }, ...flowButtons) : null
+  if (flowsRow) host.append(flowsRow)
   if (extras.allSettings) {
     host.append(
       el(
@@ -230,9 +265,20 @@ export function createAppearancePanel(
     )
   }
 
-  /** Refreshes the controls; `flow` is the open book's (none in the library). */
-  function show(values: Appearance, flow?: Flow) {
+  /**
+   * Refreshes the controls; `flow` is the open book's (none in the library) and
+   * `fixedLayout`/`zoom` describe a fixed-layout book, whose pages have a scale
+   * instead of a font and a flow.
+   */
+  function show(values: Appearance, flow?: Flow, fixedLayout = false, zoom: Zoom = 'fit-page') {
     current = values
+    currentZoom = zoom
+    fontRow.hidden = fixedLayout
+    lineSpacingField.hidden = fixedLayout
+    lineLengthField.hidden = fixedLayout
+    if (flowsRow) flowsRow.hidden = fixedLayout
+    if (zoomRow) zoomRow.hidden = !fixedLayout
+    refreshZoom()
     themeButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(THEMES[i] === values.theme)))
     font.value = values.font
     size.textContent = String(values.fontSize)
@@ -714,7 +760,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   }
 
   function setFileTypesRegistered(registered: boolean) {
-    fileTypesStatus.textContent = registered ? 'Registered for .epub, .fb2 and .fbz' : 'Not registered'
+    fileTypesStatus.textContent = registered ? 'Registered for .epub, .fb2, .fbz and .pdf' : 'Not registered'
     fileTypesButton.textContent = registered ? 'Unregister' : 'Register'
   }
 

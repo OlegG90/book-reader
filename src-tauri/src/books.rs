@@ -153,6 +153,8 @@ pub(crate) struct RecentView {
     exists: bool,
     /// The library's key for the same book (by content), when it has a cover there.
     cover_key: Option<String>,
+    /// The file's format label (`EPUB`, `PDF`, …); empty for a file the reader does not open.
+    format: String,
 }
 
 #[tauri::command(async)]
@@ -174,6 +176,7 @@ pub(crate) fn recent_books(store: State<Store>, library: State<LibraryBooks>) ->
             file_name: paths::file_name(&r.path),
             exists: library.is_present(&r.fingerprint, &r.path) || r.path.is_file(),
             cover_key: covers.get(&r.fingerprint).cloned(),
+            format: formats::of(&r.path).map(|reader| reader.label().to_string()).unwrap_or_default(),
             key: r.fingerprint,
             title: r.title,
             author: r.author,
