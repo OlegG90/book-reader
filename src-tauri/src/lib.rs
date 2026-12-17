@@ -7,14 +7,15 @@ mod cli;
 #[cfg_attr(not(windows), path = "console_stdout.rs")]
 mod console;
 #[cfg(desktop)]
+mod takeover;
+#[cfg(desktop)]
 mod version;
 
 #[cfg(desktop)]
 use cli::Command;
-#[cfg(mobile)]
 use plugin_books::Launch;
 #[cfg(desktop)]
-use plugin_books::register;
+use plugin_books::{register, Listing};
 #[cfg(desktop)]
 use std::path::Path;
 #[cfg(mobile)]
@@ -24,10 +25,11 @@ use tauri::Manager;
 pub fn run() {
     // The desktop app takes a book and options on the command line.
     #[cfg(desktop)]
-    let (launch, data_dir) = {
+    let (launch, data_dir, quitting) = {
         let cwd = std::env::current_dir().unwrap_or_default();
         match cli::parse(std::env::args().skip(1), &cwd) {
-            Command::Open { launch, data_dir } => (launch, data_dir),
+            Command::Open { launch, data_dir } => (launch, data_dir, false),
+            Command::Quit => (Launch::default(), None, true),
             other => std::process::exit(run_command(other)),
         }
     };
@@ -38,8 +40,10 @@ pub fn run() {
     // Must come first: a second launch hands its arguments to this process and exits.
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
-        if let Command::Open { launch, .. } = cli::parse(argv.into_iter().skip(1), Path::new(&cwd)) {
-            let _ = plugin_books::open_or_focus(app, launch);
+        match cli::parse(argv.into_iter().skip(1), Path::new(&cwd)) {
+            Command::Open { launch, .. } => takeover::open_later(app, launch),
+            Command::Quit => plugin_books::quit(app),
+            _ => {}
         }
     }));
     plugin_books::platform_plugins(builder)
@@ -47,13 +51,23 @@ pub fn run() {
         .plugin(plugin_books::init())
         .on_window_event(plugin_books::on_window_event)
         .setup(move |app| {
+            #[cfg(desktop)]
+            if quitting {
+                // Nothing to close: a running copy would have been told, and this one ended.
+                std::process::exit(0);
+            }
             // Loaded here, in the one running app: a second launch hands over
             // its file and exits before setup, so it never touches the data file.
             // On Android the app's private storage keeps the state.
             #[cfg(mobile)]
             let data_dir = Some(app.path().app_data_dir()?);
-            plugin_books::start(app.handle(), data_dir.as_deref());
-            plugin_books::open_or_focus(app.handle(), launch)?;
+            #[cfg(mobile)]
+            {
+                plugin_books::start(app.handle(), data_dir.as_deref()).map_err(|_| "another app has the library")?;
+                plugin_books::open_or_focus(app.handle(), launch)?;
+            }
+            #[cfg(desktop)]
+            takeover::start(app.handle().clone(), launch, data_dir);
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -65,6 +79,10 @@ pub fn run() {
 fn run_command(command: Command) -> i32 {
     match command {
         Command::Help => report(Ok(()), cli::USAGE),
+        Command::PrintLibrary { json, data_dir } => match Listing::read(&plugin_books::state_file(data_dir.as_deref())) {
+            Ok(listing) => report(Ok(()), &if json { listing.json() } else { listing.text() }),
+            Err(e) => report(Err(std::io::Error::other(e)), ""),
+        },
         Command::Version => report(Ok(()), &version::text(tauri::webview_version().ok().as_deref())),
         Command::Invalid(message) => {
             console::print(&format!("{message}\n\n{}", cli::USAGE));
@@ -79,7 +97,7 @@ fn run_command(command: Command) -> i32 {
             ),
         ),
         Command::Unregister => report(register::unregister(), "Book Reader is no longer registered for any file types."),
-        Command::Open { .. } => unreachable!("opening is handled by run()"),
+        Command::Open { .. } | Command::Quit => unreachable!("handled by run()"),
     }
 }
 

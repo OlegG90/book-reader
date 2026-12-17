@@ -1,5 +1,4 @@
-import { invoke } from './backend'
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { currentWindow, invoke } from './backend'
 import { el } from 'reader-core'
 import { confirmDialog, onLongPress, showMenu, type MenuItem } from './book-menu'
 import {
@@ -347,7 +346,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     scanning ??= (async () => {
       if (!libraryBooks.length) showLibraryMessage('Looking for books…')
       // Late: importing this module (as the tests do) must not need the Tauri runtime.
-      const stopProgress = await getCurrentWindow().listen<number>('scan-progress', ({ payload }) => {
+      const stopProgress = await currentWindow().listen<number>('scan-progress', ({ payload }) => {
         if (!libraryBooks.length) showLibraryMessage(`Looking for books… (${payload})`)
       }).catch((): undefined => undefined)
       try {

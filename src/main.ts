@@ -1,5 +1,5 @@
-import { invoke } from './backend'
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { currentWindow, invoke } from './backend'
+import { host } from './host'
 import {
   bookCss,
   el,
@@ -45,8 +45,11 @@ const TOP_EDGE_PX = 48
 /** The bottom bar shows when the mouse comes this close to the bottom edge. */
 const BOTTOM_EDGE_PX = 56
 
-const appWindow = getCurrentWindow()
+const appWindow = currentWindow()
 const topbar = $('topbar')
+
+/** Names the window; inside another app's window that app does. */
+const setTitle = (title: string) => host || void appWindow.setTitle(title).catch(console.error)
 
 let settings: Settings = readSettings({})
 // Loads alongside the first book; the backend already set the saved theme
@@ -70,7 +73,7 @@ const library = createLibraryView({
   showOpenError,
   showView,
   closePanels,
-  setTitle: title => void appWindow.setTitle(title).catch(console.error),
+  setTitle,
   setLibraryFolder: folder => settingsPage.setLibraryFolder(folder),
   hasBook: () => reading.book !== null,
   getView: () => view,
@@ -94,7 +97,7 @@ const reading = createReadingView({
   hideOffer,
   clearErrors,
   closePanels,
-  setTitle: title => void appWindow.setTitle(title).catch(console.error),
+  setTitle,
   embedSettings: embed => library.embedSettings(embed),
   endSelection: () => library.endSelection(),
   setChrome: shown => setChrome(shown),
@@ -229,6 +232,8 @@ function onKey(e: KeyboardEvent) {
 }
 
 async function runCommand(command: Command) {
+  // The window and its look are the other app's.
+  if (host && ['fullscreen', 'closeWindow', 'cycleTheme'].includes(command)) return
   switch (command) {
     case 'escape':
       return handleEscape()
@@ -601,6 +606,19 @@ function showView(to: View) {
   if (head) foldNav(head, false)
   const name = current?.textContent ?? ''
   $('view-title').textContent = settingsView ? `Settings › ${name}` : name
+  tellHost()
+}
+
+/** The settings as one page of another app's navigation: their sections are tabs there. */
+const HOST_SETTINGS = 'settings'
+
+/** Tells the app around the library which pages there are, and which one shows. */
+function tellHost() {
+  if (!host) return
+  const pages = navItems
+    .filter(item => !item.hidden && !item.dataset.nav!.startsWith('settings:'))
+    .map(item => ({ id: item.dataset.nav!, label: item.textContent.trim() }))
+  host.pagesChanged([...pages, { id: HOST_SETTINGS, label: 'Settings' }], view?.startsWith('settings:') ? HOST_SETTINGS : view)
 }
 
 /** Folds a group in the pane (Library, Settings) away (`true`) or open. */
@@ -636,8 +654,9 @@ function showTab(tab: 'books' | 'series' | 'removed' | 'catalogs') {
   if (tab === 'series') seriesView.show()
 }
 
+/** Inside another app's window the library looks as that app does: after the system. */
 const resolvedTheme = (): ResolvedTheme =>
-  settings.theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : settings.theme
+  host || settings.theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : settings.theme
 
 /** Sets the app theme (style.css defines the colours per data-theme). */
 function applyTheme() {
@@ -801,6 +820,7 @@ function showRemovedItem() {
 /** Shows or hides a page's item in the pane. */
 function setNavVisible(nav: View, visible: boolean) {
   for (const item of navItems) if (item.dataset.nav === nav) item.hidden = !visible
+  tellHost()
 }
 
 // ---- Edge controls ----------------------------------------------------------
@@ -1095,7 +1115,7 @@ appWindow.onCloseRequested(async e => {
   const saved = Promise.all([reading.flush(), flushSettings(), sendLast.catch(console.warn)])
   await Promise.race([saved, new Promise(done => setTimeout(done, SYNC_ON_CLOSE_MS))])
 })
-systemDark.addEventListener('change', () => settings.theme === 'system' && restyle())
+systemDark.addEventListener('change', () => (host || settings.theme === 'system') && restyle())
 
 void refreshFileTypesStatus()
 void refreshCloudStatus()
@@ -1105,4 +1125,5 @@ void invoke<string>('app_version')
     settingsVersion.textContent = `v${version}`
   })
   .catch(console.error)
-void reading.open()
+const opened = reading.open()
+if (host) void opened.then(() => host?.ready({ show: page => showView(page === HOST_SETTINGS ? 'settings:reading' : (page as View)) }))

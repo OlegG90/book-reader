@@ -18,6 +18,8 @@ See [docs/spec.md](docs/spec.md) for the specification and [docs/roadmap.md](doc
 breader book.epub            # open a book (each file gets its own window)
 breader                      # the library (first run: choose its folder)
 breader --no-save book.fb2   # just take a look: don't remember the position
+breader --quit               # close the running Book Reader
+breader --print-library --json   # list the library for another program
 breader --register           # offer Book Reader for .epub, .fb2, .fbz and .pdf (current user)
 breader --help
 ```

@@ -1,7 +1,7 @@
 //! Where the library lives on the desktop (see platform_android.rs for the phone).
 
 use super::Platform;
-use crate::data_dir;
+use crate::{data_dir, host};
 use crate::system_cmds::Outside;
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 use std::path::{Path, PathBuf};
@@ -17,8 +17,8 @@ impl Platform for Desktop {
     }
 
     /// What the first-run screen offers: `lib` next to the exe, or `Documents\Book Reader`.
-    fn suggested_library(_app: &AppHandle) -> Result<PathBuf, String> {
-        Ok(data_dir::resolve_default_library())
+    fn suggested_library(app: &AppHandle) -> Result<PathBuf, String> {
+        Ok(data_dir::resolve_default_library(host::reader_dir(app).as_deref()))
     }
 
     /// The suggested folder, or one the reader picks (`None` when cancelled).

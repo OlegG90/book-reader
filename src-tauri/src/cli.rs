@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, PartialEq)]
 pub enum Command {
     Open { launch: Launch, data_dir: Option<PathBuf> },
+    /// Close the running Book Reader.
+    Quit,
+    PrintLibrary { json: bool, data_dir: Option<PathBuf> },
     Register,
     Unregister,
     Help,
@@ -18,6 +21,8 @@ Book Reader - a compact e-book reader
 
 Usage:
   breader [<file>] [--no-save] [--data-dir <path>]
+  breader --print-library [--json] [--data-dir <path>]
+  breader --quit
   breader --register | --unregister
   breader --help | --version
 
@@ -26,6 +31,8 @@ Options:
   --no-save            Don't remember the reading position for this window
   --data-dir <path>    Keep settings and positions in this folder
                        (a running Book Reader keeps the folder it started with)
+  --print-library      List the library's books as last scanned; --json gives every detail
+  --quit               Close the running Book Reader, also from the tray
   --register           Offer Book Reader for .epub, .fb2, .fbz and .pdf files (current user)
   --unregister         Remove what --register added
   --help, -h           Show this help
@@ -37,9 +44,13 @@ Options:
 pub fn parse<I: IntoIterator<Item = String>>(args: I, cwd: &Path) -> Command {
     let mut launch = Launch::default();
     let mut data_dir = None;
+    let (mut print_library, mut json) = (false, false);
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--quit" => return Command::Quit,
+            "--print-library" => print_library = true,
+            "--json" => json = true,
             "--register" => return Command::Register,
             "--unregister" => return Command::Unregister,
             "--help" | "-h" | "/?" => return Command::Help,
@@ -54,6 +65,12 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I, cwd: &Path) -> Command {
             _ if launch.file.is_some() => return Command::Invalid("Open one file at a time".into()),
             _ => launch.file = Some(cwd.join(arg)),
         }
+    }
+    if print_library {
+        return Command::PrintLibrary { json, data_dir };
+    }
+    if json {
+        return Command::Invalid("--json goes with --print-library".into());
     }
     Command::Open { launch, data_dir }
 }
@@ -99,10 +116,19 @@ mod tests {
         assert_eq!(run(&["--unregister"]), Command::Unregister);
         assert_eq!(run(&["-h"]), Command::Help);
         assert_eq!(run(&["--version"]), Command::Version);
+        assert_eq!(run(&["--quit"]), Command::Quit);
+    }
+
+    #[test]
+    fn the_library_is_printed_from_its_data_folder() {
+        assert_eq!(run(&["--print-library"]), Command::PrintLibrary { json: false, data_dir: None });
+        let data_dir = Some(PathBuf::from(r"C:\Books\data"));
+        assert_eq!(run(&["--json", "--data-dir", "data", "--print-library"]), Command::PrintLibrary { json: true, data_dir });
     }
 
     #[test]
     fn mistakes_are_reported() {
+        assert!(matches!(run(&["--json"]), Command::Invalid(_)));
         assert!(matches!(run(&["--nosave"]), Command::Invalid(m) if m.contains("--nosave")));
         assert!(matches!(run(&["--data-dir"]), Command::Invalid(_)));
         assert!(matches!(run(&["a.epub", "b.epub"]), Command::Invalid(_)));

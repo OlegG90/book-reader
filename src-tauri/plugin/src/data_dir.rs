@@ -16,13 +16,13 @@ pub fn state_file(exe_dir: Option<&Path>, app_data: Option<&Path>) -> PathBuf {
 }
 
 /// Resolves the state file: in `data_dir` when one is given (`--data-dir`),
-/// otherwise next to the running exe or in %APPDATA%.
-pub fn resolve_state_file(data_dir: Option<&Path>) -> PathBuf {
+/// otherwise next to the exe in `exe_dir` or in %APPDATA%.
+pub fn resolve_state_file(data_dir: Option<&Path>, exe_dir: Option<&Path>) -> PathBuf {
     if let Some(dir) = data_dir {
         return dir.join(FILE_NAME);
     }
     let app_data = std::env::var_os("APPDATA").map(PathBuf::from);
-    state_file(exe_dir().as_deref(), app_data.as_deref())
+    state_file(exe_dir, app_data.as_deref())
 }
 
 /// The library folder offered on first run: `lib` next to the exe when that
@@ -36,13 +36,14 @@ pub fn default_library(exe_dir: Option<&Path>, home: Option<&Path>) -> PathBuf {
     }
 }
 
-/// The first-run library folder for this exe and user.
-pub fn resolve_default_library() -> PathBuf {
+/// The first-run library folder for the exe in `exe_dir` and this user.
+pub fn resolve_default_library(exe_dir: Option<&Path>) -> PathBuf {
     let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
-    default_library(exe_dir().as_deref(), home.as_deref())
+    default_library(exe_dir, home.as_deref())
 }
 
-fn exe_dir() -> Option<PathBuf> {
+/// The running exe's folder.
+pub fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf))
 }
 
