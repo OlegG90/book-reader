@@ -1,6 +1,5 @@
 //! The books around the reader: the window's book, positions, the recent list.
 
-use crate::cli::Launch;
 use crate::clock::now_ms;
 use crate::fingerprint;
 use crate::formats;
@@ -11,7 +10,7 @@ use crate::library::Entry;
 use crate::metadata::Author;
 use crate::store::{Position, RecentBook, Store, RECENT_LIMIT};
 use crate::sync_cmds::SyncEngine;
-use crate::windows::{show_book, ReaderWindows};
+use crate::windows::{show_book, Launch, ReaderWindows};
 use crate::CmdResult;
 use serde::Serialize;
 use serde_json::{Map, Value};

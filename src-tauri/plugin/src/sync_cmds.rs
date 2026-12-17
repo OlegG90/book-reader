@@ -1130,7 +1130,7 @@ mod tests {
 
     #[test]
     fn a_download_takes_its_name_from_its_metadata() {
-        let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/alice-in-wonderland.epub");
+        let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/alice-in-wonderland.epub");
         let bytes = std::fs::read(&sample).unwrap();
         let wanted = crate::naming::template_path(&crate::formats::read(&sample).unwrap().book, "epub");
         let dir = tempfile::tempdir().unwrap();

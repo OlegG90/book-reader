@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { initBrightness, pollOauthAnswer } from './platform'
 
-vi.mock('@tauri-apps/api/core', () => ({ addPluginListener: vi.fn(), invoke: vi.fn() }))
+vi.mock('@tauri-apps/api/core', () => ({ addPluginListener: vi.fn() }))
+vi.mock('./backend', () => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/app', () => ({ onBackButtonPress: vi.fn() }))
 
 describe('pollOauthAnswer', () => {

@@ -1,67 +1,24 @@
-// Android uses only `Launch`: it has no command line.
-#[cfg_attr(mobile, allow(dead_code))]
-mod catalog;
-mod catalog_sync;
+//! Book Reader's shell: the command line, the single running copy and the
+//! first window. The reader itself is the plugin in `plugin`.
+
+#[cfg(desktop)]
 mod cli;
-mod clock;
-mod cloud;
 #[cfg(desktop)]
 #[cfg_attr(not(windows), path = "console_stdout.rs")]
 mod console;
-// Android keeps its data in the app's storage: only `resolve_state_file` is shared.
-#[cfg_attr(mobile, allow(dead_code))]
-mod data_dir;
-mod discover;
-mod fingerprint;
-mod formats;
-#[cfg_attr(not(feature = "sync"), path = "kit_stores_off.rs")]
-mod kit_stores;
-mod kosync;
-mod library;
-mod metadata;
-mod modules;
-mod naming;
-mod net;
-mod opds;
-mod opds2;
-mod paths;
-#[cfg_attr(not(windows), path = "register_unsupported.rs")]
-mod register;
-// Where the library lives: a folder of the reader's choice, or Documents/Books on Android.
-// The trait both platforms implement; `Active` is the one running now.
-mod platform;
-mod store;
-mod updates;
-#[cfg(windows)]
-mod watch;
 #[cfg(desktop)]
 mod version;
-mod xml;
-// Command handlers, by domain: windows, books, the library, catalogs, sync, system.
-mod books;
-mod catalog_cmds;
-mod library_cmds;
-mod sync_cmds;
-mod sync_error;
-mod system_cmds;
-#[cfg(desktop)]
-mod tray;
-mod windows;
-
-/// The error every command reports: a sentence for the reader.
-pub(crate) type CmdResult<T> = Result<T, String>;
 
 #[cfg(desktop)]
 use cli::Command;
 #[cfg(mobile)]
-use cli::Launch;
-use platform::Platform;
-use std::path::Path;
-use store::Store;
-use tauri::{Emitter, Manager};
+use plugin_books::Launch;
 #[cfg(desktop)]
-use tauri::DragDropEvent;
-use tauri::WindowEvent;
+use plugin_books::register;
+#[cfg(desktop)]
+use std::path::Path;
+#[cfg(mobile)]
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -82,130 +39,21 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
         if let Command::Open { launch, .. } = cli::parse(argv.into_iter().skip(1), Path::new(&cwd)) {
-            let _ = windows::open_or_focus(app, launch);
+            let _ = plugin_books::open_or_focus(app, launch);
         }
     }));
-    platform::Active::plugins(builder)
+    plugin_books::platform_plugins(builder)
         .plugin(tauri_plugin_opener::init())
-        .manage(windows::ReaderWindows::default())
-        .manage(library_cmds::LibraryBooks::default())
-        .manage(catalog_cmds::SearchTemplates::default())
-        .manage(system_cmds::Originals::default())
-        .invoke_handler(tauri::generate_handler![
-            books::current_book,
-            books::read_book,
-            books::save_position,
-            books::get_settings,
-            books::update_settings,
-            modules::list_modules,
-            books::remember_book,
-            books::recent_books,
-            books::open_recent,
-            books::forget_recent,
-            books::clear_recent,
-            system_cmds::register_file_types,
-            system_cmds::unregister_file_types,
-            system_cmds::file_types_registered,
-            system_cmds::cloud_connections,
-            system_cmds::cloud_connect,
-            system_cmds::cloud_disconnect,
-            system_cmds::webdav_connect,
-            system_cmds::folder_connect,
-            system_cmds::google_connect_android,
-            system_cmds::google_finish,
-            system_cmds::google_take_answer,
-            system_cmds::app_version,
-            system_cmds::open_repository,
-            system_cmds::check_for_update,
-            system_cmds::open_latest_release,
-            system_cmds::open_incoming,
-            library_cmds::delete_library_books,
-            system_cmds::set_reading,
-            system_cmds::set_navigation_bar,
-            system_cmds::pick_book,
-            library_cmds::library_info,
-            library_cmds::set_library,
-            library_cmds::scan_library,
-            library_cmds::library_cover,
-            library_cmds::book_details,
-            library_cmds::book_cloud,
-            library_cmds::open_library_book,
-            system_cmds::show_library,
-            system_cmds::window_stays,
-            system_cmds::leave_app,
-            catalog_cmds::catalog_sources,
-            catalog_cmds::save_catalog_source,
-            catalog_cmds::delete_catalog_source,
-            catalog_cmds::catalog_feed,
-            catalog_cmds::catalog_search,
-            catalog_cmds::catalog_image,
-            catalog_cmds::catalog_download,
-            sync_cmds::sync_document,
-            sync_cmds::sync_pull,
-            sync_cmds::sync_missing_books,
-            sync_cmds::sync_queue_position,
-            sync_cmds::mark_finished,
-            sync_cmds::sync_remove_from_clouds,
-            sync_cmds::sync_removed_books,
-            sync_cmds::sync_restore_books,
-            sync_cmds::sync_book_states,
-            sync_cmds::sync_queue_downloads,
-            sync_cmds::sync_wake,
-            sync_cmds::sync_flush,
-            sync_cmds::sync_pulled,
-            sync_cmds::state_write_failure,
-            sync_cmds::devices::sync_quiet_devices,
-            sync_cmds::devices::sync_forget_devices,
-            library_cmds::add_to_library,
-            books::decline_library,
-            books::get_bookmarks,
-            books::set_bookmarks,
-            library_cmds::organize_preview,
-            library_cmds::organize_apply,
-        ])
-        .on_window_event(|window, event| match event {
-            #[cfg(desktop)]
-            WindowEvent::CloseRequested { .. } => {
-                let _ = windows::remember_geometry(window);
-                if tray::keep_library(window) {
-                    return;
-                }
-                // The window goes at once; its page still saves and syncs before it is destroyed.
-                window.state::<windows::ReaderWindows>().mark_closing(window.label());
-                let _ = window.hide();
-            }
-            #[cfg(desktop)]
-            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-                let _ = windows::remember_geometry_throttled(window);
-            }
-            WindowEvent::Destroyed => {
-                window.state::<windows::ReaderWindows>().remove(window.label());
-            }
-            #[cfg(desktop)]
-            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
-                if let Some(path) = paths.first() {
-                    windows::show_book(window, path.clone(), false);
-                }
-            }
-            _ => {}
-        })
+        .plugin(plugin_books::init())
+        .on_window_event(plugin_books::on_window_event)
         .setup(move |app| {
             // Loaded here, in the one running app: a second launch hands over
             // its file and exits before setup, so it never touches the data file.
             // On Android the app's private storage keeps the state.
             #[cfg(mobile)]
             let data_dir = Some(app.path().app_data_dir()?);
-            let store = Store::load(data_dir::resolve_state_file(data_dir.as_deref()));
-            let app_handle = app.handle().clone();
-            store.on_write_change(move |reason| {
-                let _ = app_handle.emit("state-write-changed", reason);
-            });
-            app.manage(store);
-            kit_stores::restore(app.handle());
-            sync_cmds::start_engine(app.handle());
-            #[cfg(windows)]
-            watch::start(app.handle());
-            windows::open_window(app.handle(), launch)?;
+            plugin_books::start(app.handle(), data_dir.as_deref());
+            plugin_books::open_or_focus(app.handle(), launch)?;
             Ok(())
         })
         .run(tauri::generate_context!())

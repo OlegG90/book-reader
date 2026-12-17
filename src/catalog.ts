@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './backend'
 import type { ModuleInfo } from './settings-panel'
 import { MODULE } from './modules'
 /** What the backend reports about OPDS catalogs (see catalog.rs / opds.rs). */

@@ -240,7 +240,7 @@ mod tests {
     use super::*;
 
     fn samples() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples")
     }
 
     fn library_with_samples() -> (tempfile::TempDir, PathBuf) {

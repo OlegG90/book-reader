@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './backend'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { BookView, el, type BookStyle, type Relocation } from 'reader-core'
 import { createTOCView } from 'reader-core/foliate-js/ui/tree.js'

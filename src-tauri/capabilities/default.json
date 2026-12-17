@@ -9,6 +9,7 @@
     "core:window:allow-set-fullscreen",
     "core:window:allow-destroy",
     "core:window:allow-close",
-    "opener:default"
+    "opener:default",
+    "books:default"
   ]
 }

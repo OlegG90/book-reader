@@ -4,7 +4,7 @@ import type { BookView } from 'reader-core'
 import { createSyncManager, timeAgo } from './sync-manager'
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }))
-vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }))
+vi.mock('./backend', () => ({ invoke: invokeMock }))
 
 describe('timeAgo', () => {
   it('says just now, minutes, hours and days', () => {

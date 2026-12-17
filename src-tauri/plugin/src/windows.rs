@@ -1,6 +1,5 @@
 //! The app's windows: which book each one shows, and opening new ones.
 
-use crate::cli::Launch;
 use crate::paths;
 use crate::store::Store;
 #[cfg(desktop)]
@@ -11,12 +10,26 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 #[cfg(desktop)]
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Window};
+#[cfg(desktop)]
+use tauri::DragDropEvent;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
 
 #[cfg(desktop)]
 const DEFAULT_WIDTH: f64 = 1100.0;
 #[cfg(desktop)]
 const DEFAULT_HEIGHT: f64 = 800.0;
+
+/// A window to open.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Launch {
+    /// The book to open; `None` shows the start screen.
+    pub file: Option<PathBuf>,
+    /// Don't save the reading position (or the recent list) for this window.
+    pub no_save: bool,
+    /// Open the book at its beginning this once, not at the saved position
+    /// ("Start from the beginning" in the library).
+    pub from_start: bool,
+}
 
 /// What each reader window shows (its book and `--no-save`), by window label.
 /// The frontend never passes file paths: it can only read the book the
@@ -181,12 +194,42 @@ pub(crate) fn saving_window(windows: &ReaderWindows, window: &Window) -> Result<
     launch.file.ok_or_else(|| "No book is open".into())
 }
 
+/// What the shell tells the windows: a close, a move, a dropped book.
+pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    match event {
+        #[cfg(desktop)]
+        WindowEvent::CloseRequested { .. } => {
+            let _ = remember_geometry(window);
+            if crate::tray::keep_library(window) {
+                return;
+            }
+            // The window goes at once; its page still saves and syncs before it is destroyed.
+            window.state::<ReaderWindows>().mark_closing(window.label());
+            let _ = window.hide();
+        }
+        #[cfg(desktop)]
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+            let _ = remember_geometry_throttled(window);
+        }
+        WindowEvent::Destroyed => {
+            window.state::<ReaderWindows>().remove(window.label());
+        }
+        #[cfg(desktop)]
+        WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+            if let Some(path) = paths.first() {
+                show_book(window, path.clone(), false);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Opens a window for `launch`, or brings forward the one already showing its
 /// file (or, without a file, the library window).
 ///
 /// Every command that can get here must be `async`: a sync command runs on the
 /// main thread, and building a window there deadlocks on Windows.
-pub(crate) fn open_or_focus(app: &AppHandle, launch: Launch) -> tauri::Result<()> {
+pub fn open_or_focus(app: &AppHandle, launch: Launch) -> tauri::Result<()> {
     let focused = match launch.file.as_deref() {
         Some(file) => focus_showing(app, file, None),
         None => focus_window(app, app.state::<ReaderWindows>().library_window()),

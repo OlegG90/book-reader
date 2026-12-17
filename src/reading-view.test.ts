@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** What the backend answers: the window's book (null on the library screen). */
 let current: unknown = null
-vi.mock('@tauri-apps/api/core', () => ({
+vi.mock('./backend', () => ({
   invoke: vi.fn(async (command: string) => (command === 'current_book' ? current : command === 'read_book' ? new ArrayBuffer(0) : null)),
 }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }))
@@ -84,7 +84,7 @@ describe('open', () => {
     // The late book settling on its page is no move of the reader's.
     lateEvents.relocate({ fraction: 0.5, cfi: 'epubcfi(/6/2)' })
     await reading.flush()
-    const { invoke } = await import('@tauri-apps/api/core')
+    const { invoke } = await import('./backend')
     expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'save_position')).toBe(false)
     const destroy = vi.fn()
     late({ destroy })

@@ -331,30 +331,14 @@ dependencies = [
 name = "book-reader"
 version = "0.13.1"
 dependencies = [
- "base64 0.23.1",
- "encoding_rs",
- "keyring",
- "lopdf",
- "md-5 0.10.6",
- "quick-xml 0.41.0",
- "rand 0.9.5",
- "serde",
+ "plugin-books",
  "serde_json",
- "sha2 0.10.9",
- "synckit",
  "tauri",
  "tauri-build",
- "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
- "tempfile",
  "toml 0.9.12+spec-1.1.0",
- "trash",
- "ureq",
- "url",
  "windows-sys 0.61.2",
- "winreg 0.56.0",
- "zip",
 ]
 
 [[package]]
@@ -3066,6 +3050,34 @@ dependencies = [
  "quick-xml 0.42.0",
  "serde",
  "time",
+]
+
+[[package]]
+name = "plugin-books"
+version = "0.13.1"
+dependencies = [
+ "base64 0.23.1",
+ "encoding_rs",
+ "keyring",
+ "lopdf",
+ "md-5 0.10.6",
+ "quick-xml 0.41.0",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "synckit",
+ "tauri",
+ "tauri-plugin",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tempfile",
+ "trash",
+ "ureq",
+ "url",
+ "windows-sys 0.61.2",
+ "winreg 0.56.0",
+ "zip",
 ]
 
 [[package]]

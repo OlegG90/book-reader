@@ -1,6 +1,5 @@
 //! One-off system commands: file types, updates, outside books, the library screen.
 
-use crate::cli::Launch;
 use crate::cloud::CloudStore;
 use crate::formats;
 use crate::kit_stores;
@@ -9,7 +8,7 @@ use crate::platform::{Active, Platform};
 use crate::store::Store;
 use crate::register;
 use crate::updates;
-use crate::windows::{open_or_focus, show_book, show_here, ReaderWindows};
+use crate::windows::{open_or_focus, show_book, show_here, Launch, ReaderWindows};
 use crate::CmdResult;
 use serde::Serialize;
 use std::collections::HashMap;
