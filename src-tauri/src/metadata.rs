@@ -361,8 +361,8 @@ pub(crate) fn epub<R: Read + Seek>(file: R) -> io::Result<Metadata> {
 /// The metadata a PDF's Info dictionary states (title, author, subject).
 /// A PDF has no cover to take — rendering a page is the reader's work, not
 /// the scan's — so `cover` stays `None` and the library shows the title tile.
-/// The metadata-only loader reads just the trailer and the Info dictionary,
-/// so a large PDF costs a library scan no more than a small one.
+/// The loader reads the whole file into memory but parses only the trailer,
+/// the Info dictionary and the page count.
 pub(crate) fn pdf(path: &Path) -> io::Result<Metadata> {
     let info = lopdf::Document::load_metadata(path).map_err(|e| invalid(e.to_string()))?;
     let mut meta = Metadata::default();

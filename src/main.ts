@@ -10,6 +10,7 @@ import {
   suppressContextMenu,
   type BookStyle,
   type ResolvedTheme,
+  type Zoom,
 } from 'reader-core'
 import 'reader-core/book-view.css'
 // The interface fonts, bundled (offline-first): Latin and Cyrillic only.
@@ -23,11 +24,12 @@ import { commandFor, type Command } from './keys'
 import { createCatalogView } from './catalog-view'
 import { setFormats } from './catalog'
 import { createSeriesView } from './series-view'
+import { shownZoom, stepZoomFactor } from './page-zoom'
 import { closePopup, confirmDialog } from './book-menu'
 import { icon } from './icons'
 import { sidebarResizer } from './sidebar-resize'
 import { createSourcesPanel } from './sources-panel'
-import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, stepZoomFactor, type CloudConnection, type ModuleInfo, type QuietDevice, type SettingsSection } from './settings-panel'
+import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type QuietDevice, type SettingsSection } from './settings-panel'
 import { createRemovedView, type RemovedBook } from './removed-view'
 import { initBackButton, initBrightness, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, pollOauthAnswer, setNavigationBar, setReading } from './platform'
 import { createReadingView, type AddMode, type Offer } from './reading-view'
@@ -240,17 +242,10 @@ async function runCommand(command: Command) {
       return settingsOpen() ? closePanels() : openSettings()
     case 'cycleTheme':
       return changeSettings({ theme: nextTheme(settings.theme) })
-    case 'fontBigger': {
-      // On a fixed-layout page the size keys scale the page, not a font.
-      const book = reading.book
-      if (book?.fixedLayout) return void book.setZoom(stepZoomFactor(book.zoom, 1))
-      return changeSettings({ fontSize: stepFontSize(settings.fontSize, 1) })
-    }
-    case 'fontSmaller': {
-      const book = reading.book
-      if (book?.fixedLayout) return void book.setZoom(stepZoomFactor(book.zoom, -1))
-      return changeSettings({ fontSize: stepFontSize(settings.fontSize, -1) })
-    }
+    case 'fontBigger':
+      return stepSize(1)
+    case 'fontSmaller':
+      return stepSize(-1)
     case 'open':
       return invoke('pick_book')
     case 'library':
@@ -284,6 +279,23 @@ async function runCommand(command: Command) {
     case 'bookmark':
       return reading.toggleBookmark()
   }
+}
+
+/** The size keys: a bigger (1) or smaller (-1) font, or page in a fixed-layout book. */
+function stepSize(direction: 1 | -1) {
+  if (reading.book?.fixedLayout) return stepZoom(direction)
+  return changeSettings({ fontSize: stepFontSize(settings.fontSize, direction) })
+}
+
+/** Makes the fixed-layout page a step bigger or smaller than it is on screen now. */
+function stepZoom(direction: 1 | -1) {
+  if (reading.book) setZoom(stepZoomFactor(shownZoom(reading.book), direction))
+}
+
+/** Scales the fixed-layout page and shows the scale in Aa. */
+function setZoom(zoom: Zoom) {
+  reading.book?.setZoom(zoom)
+  appearancePanel.show(settings, reading.book)
 }
 
 /** A panel is open over the page. */
@@ -337,7 +349,7 @@ function updateFlowButton() {
   const fixed = reading.book?.fixedLayout ?? false
   $('flow-button').title = fixed ? `${mode} — fixed layout (page scale in Appearance)` : `${mode} — switch to ${scrolled ? 'paginated' : 'scrolled'} (M)`
   $('flow-button').setAttribute('aria-label', mode)
-  appearancePanel.show(settings, reading.book?.flow, fixed, reading.book?.zoom ?? 'fit-page')
+  appearancePanel.show(settings, reading.book)
   $('phone-flow').replaceChildren(modeIcon(), el('span', { textContent: mode }))
 }
 
@@ -513,7 +525,7 @@ function changeRemoved(command: 'sync_remove_from_clouds' | 'sync_restore_books'
 const cloudReady = () => connectedClouds.some(id => !settings.disabledModules.includes(cloudModuleId(id)))
 const appearancePanel = createAppearancePanel($('appearance'), settings, changes => void changeSettings(changes), {
   flow: flow => changeSettings({ flow }),
-  zoom: zoom => reading.book?.setZoom(zoom),
+  zoom: { fit: setZoom, step: stepZoom },
   allSettings: () => openSettings('reading'),
 })
 // The catalogs (OPDS servers), the key list and the version have their own sections in the settings.
@@ -532,7 +544,7 @@ settingsPage.about.append(
 /** Refreshes both: the settings page and Aa (with the open book's mode). */
 function showSettings() {
   settingsPage.show(settings)
-  appearancePanel.show(settings, reading.book?.flow, reading.book?.fixedLayout ?? false, reading.book?.zoom ?? 'fit-page')
+  appearancePanel.show(settings, reading.book)
 }
 const seriesView = createSeriesView({
   library: () => library.getBooks(),

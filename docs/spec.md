@@ -24,13 +24,13 @@ When something the reader asked for fails, a box says what failed (`Can't open �
 
 - `.fb2`, `.fb2.zip` and `.fbz` — encoding taken from the XML declaration (UTF-8, windows-1251 and others). A chapter longer than about 80k characters is laid out in parts (reader-core 0.4), so a book that is one long chapter opens as fast as any other; each part starts on a new page, and the page within the chapter counts within the part.
 - `.epub` — EPUB 2 and EPUB 3, reflowable
-- `.pdf` — fixed-layout: each page is shown whole, at the scale from the **Aa** pop-up (fit page, fit width, or a stepped factor; the size shortcuts scale the page), turned by taps on the sides or a sideways swipe. Pages keep their own layout and colors in every theme (the theme still dresses the library and the reading chrome around them), and a position or bookmark is a page, not a point in flowing text. Metadata comes from the Info dictionary (title, author, subject); a PDF has no cover to take, so its card is the title tile. Password-protected PDFs refuse to open.
+- `.pdf` — fixed-layout: pages show one at a time, also in a wide window, at the scale from the **Aa** pop-up (fit page, fit width, or a stepped factor; a step goes on from the scale the page has on screen, a fitted one too; the size shortcuts step it as well), turned by taps on the sides or a sideways swipe. The wheel and ↑ / ↓ scroll a page that is taller than the window to its end before they turn it. Pages keep their own layout and colors in every theme (the theme still dresses the library and the reading chrome around them), and a position or bookmark is a page, not a point in flowing text. A contents entry or a link that leads nowhere does nothing. In the library, metadata comes from the Info dictionary (title, author, subject); the open book shows the title and author of its XMP metadata first; a PDF has no cover to take, so its card is the title tile. Password-protected PDFs refuse to open.
 
 All three are layer-1 modules (`format:epub`, `format:fb2`, `format:pdf`) and can be turned off in Settings › Modules. A disabled format is refused by picking, opening, catalog and cloud downloads with a sentence, and left out of the file dialog; books in the library stay visible (dimmed, `turned off` in place of their progress, keeping their added date) but refuse to open.
 
 ### Out of scope
 
-Markdown, fixed-layout EPUB, DRM-protected books, MOBI/AZW3, TXT, highlights and notes, dictionary / translation, text-to-speech, format conversion, syncing bookmarks or appearance settings, more than one library folder. Full-text search comes later (second priority).
+Markdown, fixed-layout EPUB (one opens, but is not checked), DRM-protected books, MOBI/AZW3, TXT, highlights and notes, dictionary / translation, text-to-speech, format conversion, syncing bookmarks or appearance settings, more than one library folder. Full-text search comes later (second priority).
 
 ### Optional modules
 
@@ -57,11 +57,11 @@ No `reader-core` changes: the modules only switch the app's own areas on and off
 
 Inherited from Simple Reader unless noted:
 
-- **Modes:** paginated (default) and scrolled.
+- **Modes:** paginated (default) and scrolled. A PDF is always paginated.
 - **Appearance:** theme (light / dark / sepia, follows the system by default; chosen with page swatches), font, font size, line spacing, line length. In a book they are in the **Aa** pop-up (`S` / `Ctrl+,`, or the Aa button; a sheet from the bottom on the phone), with Paginated / Scrolled and **All settings…**; in the library, under Settings › Reading. Settings are per device and not synced. A PDF book has no font or flow settings there — its **Aa** pop-up offers the page scale instead (and the theme, which dresses the chrome around the page).
 - **Reading chrome:** a slim top bar (← Library, Contents · the book's title and author · Bookmark, Aa, the mode, ⋯ with Shortcuts, About, Full screen) and a bottom bar: the chapter · a track with a tick at each chapter and a knob (click or drag to go there) · `12%`, the book-wide position (no page number: pages exist only within the chapter on screen, and its page beside the book's percentage would read as a page of the book). Both come and go together: the mouse near the top or bottom edge, or a tap in the page's middle; while hidden, a hairline shows the progress. On the phone the top bar keeps ←, the title and the bookmark, and the bottom bar adds Contents / Appearance / Mode / More under the slider.
 - **Navigation:** a drawer with **Contents | Bookmarks (n)** (`T`; the current chapter in the accent; the last tab stays for the session), the reading chrome's progress row, footnotes in a pop-up, images.
-- **Bookmarks:** new. Local to each device. `B` (or the top bar's bookmark, filled when the page has one) bookmarks the page or removes the bookmark on it; the list is the drawer's Bookmarks tab. A bookmark is a point in the text, so it stays found when the font or window size changes the pages. Bookmarks, positions and synced positions saved before an FB2 book's long chapters were cut into parts still lead to the same place (or, when it can't be found, the start of its chapter); a window that saves rewrites the book's bookmarks for the parts when it opens the book, and the position is saved in the new form at the next page turn. `--no-save` windows keep none.
+- **Bookmarks:** new. Local to each device. `B` (or the top bar's bookmark, filled when the page has one) bookmarks the page or removes the bookmark on it; the list is the drawer's Bookmarks tab. A bookmark is a point in the text (in a PDF, a page), so it stays found when the font or window size changes the pages. Bookmarks, positions and synced positions saved before an FB2 book's long chapters were cut into parts still lead to the same place (or, when it can't be found, the start of its chapter); a window that saves rewrites the book's bookmarks for the parts when it opens the book, and the position is saved in the new form at the next page turn. `--no-save` windows keep none.
 - **Reading position:** saved automatically, synced between devices through the server or a cloud (see [Progress sync](#progress-sync)).
 
 ### Android interaction
@@ -252,6 +252,6 @@ The catalog (CWA, Calibre) is the big library to browse and download from. The *
 ## Testing
 
 - Automated tests for the app's own logic: config and data location, FB2 encodings, fingerprinting, the naming template (authors, series, invalid characters, collisions), library scanning, OPDS feed parsing (1.x and 2.0), finding a server's catalogs, merging the devices' lists of catalogs, KOSync client and conflict rule, Digest/Basic auth.
-- Rendering and touch interaction are checked by hand against sample files (EPUB, windows-1251 FB2, `.fb2.zip`) and a real CWA / Calibre instance.
+- Rendering and touch interaction are checked by hand against sample files (EPUB, windows-1251 FB2, `.fb2.zip`, PDF) and a real CWA / Calibre instance.
 
 See [roadmap.md](roadmap.md) for the stages and open questions.

@@ -14,9 +14,10 @@ const module = (over: Partial<ModuleInfo> & { id: string }): ModuleInfo => ({
 })
 
 describe('catalog', () => {
-  it('prefers EPUB, then FB2', () => {
+  it('prefers EPUB, then FB2, then PDF', () => {
     expect(preferredFile([{ href: 'a', format: 'fb2' }, { href: 'b', format: 'epub' }])?.href).toBe('b')
-    expect(preferredFile([{ href: 'a', format: 'fb2' }])?.href).toBe('a')
+    expect(preferredFile([{ href: 'a', format: 'pdf' }, { href: 'b', format: 'fb2' }])?.href).toBe('b')
+    expect(preferredFile([{ href: 'a', format: 'pdf' }])?.href).toBe('a')
     expect(preferredFile([])).toBeUndefined()
   })
 
