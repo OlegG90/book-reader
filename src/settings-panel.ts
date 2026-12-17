@@ -624,6 +624,9 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     ],
   }
 
+  // The app around the library has its own tray, updates and file types.
+  for (const own of [trayRow, fileTypesRow, updatesRow]) own.classList.add('own-app-only')
+
   const sections = SECTIONS.map(({ id, title }) =>
     el('section', { id: `settings-${id}`, className: 'section' }, el('h2', { textContent: title }), ...content[id]),
   )

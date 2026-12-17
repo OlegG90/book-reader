@@ -1,5 +1,6 @@
 //! The app's windows: which book each one shows, and opening new ones.
 
+use crate::host;
 use crate::paths;
 use crate::store::Store;
 #[cfg(desktop)]
@@ -79,6 +80,11 @@ impl ReaderWindows {
     /// to the tray instead of closing still counts as open.
     pub(crate) fn is_open(&self, label: &str) -> bool {
         self.0.lock().unwrap().get(label).is_some_and(|w| !w.closing)
+    }
+
+    /// Whether the window is the reader's, open or closing.
+    fn contains(&self, label: &str) -> bool {
+        self.0.lock().unwrap().contains_key(label)
     }
 
     /// Takes the window's "from the beginning" request: it holds for one load.
@@ -194,8 +200,16 @@ pub(crate) fn saving_window(windows: &ReaderWindows, window: &Window) -> Result<
     launch.file.ok_or_else(|| "No book is open".into())
 }
 
-/// What the shell tells the windows: a close, a move, a dropped book.
+/// What the app tells the windows: a close, a move, a dropped book.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    // Another app has windows of its own.
+    if !window.state::<ReaderWindows>().contains(window.label()) {
+        return;
+    }
+    #[cfg(desktop)]
+    if host::owns(window.app_handle(), window.label()) {
+        return on_host_event(window, event);
+    }
     match event {
         #[cfg(desktop)]
         WindowEvent::CloseRequested { .. } => {
@@ -224,12 +238,39 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
+/// The same for another app's window with the library in it: where it is and
+/// whether it goes to the tray is that app's business, so it passes on a close
+/// only when the window does close.
+#[cfg(desktop)]
+fn on_host_event(window: &Window, event: &WindowEvent) {
+    let windows = window.state::<ReaderWindows>();
+    match event {
+        // Its page still saves and syncs before the window is destroyed.
+        WindowEvent::CloseRequested { .. } => {
+            windows.mark_closing(window.label());
+            let _ = window.hide();
+        }
+        WindowEvent::Destroyed => windows.remove(window.label()),
+        // Other files dropped there aren't books.
+        WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) if windows.is_open(window.label()) => {
+            if let Some(path) = paths.iter().find(|path| crate::formats::of(path).is_some()) {
+                show_book(window, path.clone(), false);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Opens a window for `launch`, or brings forward the one already showing its
 /// file (or, without a file, the library window).
 ///
 /// Every command that can get here must be `async`: a sync command runs on the
 /// main thread, and building a window there deadlocks on Windows.
 pub fn open_or_focus(app: &AppHandle, launch: Launch) -> tauri::Result<()> {
+    if let Some(host) = host::of(app).filter(|_| launch.file.is_none()) {
+        (host.show)(app);
+        return Ok(());
+    }
     let focused = match launch.file.as_deref() {
         Some(file) => focus_showing(app, file, None),
         None => focus_window(app, app.state::<ReaderWindows>().library_window()),
@@ -254,6 +295,9 @@ const NO_CONTEXT_MENU_SCRIPT: &str =
 const QUIET_RESIZE_OBSERVER_SCRIPT: &str =
     "addEventListener('error', e => { if (String(e.message).includes('ResizeObserver loop')) { e.preventDefault(); e.stopImmediatePropagation(); } });";
 
+/// Tells a book's window that the app is another one (`src/host.ts`).
+const IN_OTHER_APP_SCRIPT: &str = "window.inOtherApp = true;";
+
 pub(crate) fn open_window(app: &AppHandle, launch: Launch) -> tauri::Result<()> {
     static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
     let label = format!("reader-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
@@ -261,8 +305,10 @@ pub(crate) fn open_window(app: &AppHandle, launch: Launch) -> tauri::Result<()> 
     app.state::<ReaderWindows>().insert(&label, launch);
 
     let theme = app.state::<Store>().read(|s| s.settings.get("theme").cloned());
-    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
+    let page = host::of(app).map_or_else(WebviewUrl::default, |host| WebviewUrl::App(host.page.into()));
+    let builder = WebviewWindowBuilder::new(app, &label, page)
         .initialization_script(theme_script(theme.as_ref().and_then(|t| t.as_str())))
+        .initialization_script(if host::of(app).is_some() { IN_OTHER_APP_SCRIPT } else { "" })
         .initialization_script_for_all_frames(NO_CONTEXT_MENU_SCRIPT)
         .initialization_script(QUIET_RESIZE_OBSERVER_SCRIPT);
     #[cfg(desktop)]

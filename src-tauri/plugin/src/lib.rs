@@ -14,10 +14,13 @@ mod data_dir;
 mod discover;
 mod fingerprint;
 mod formats;
+mod host;
 #[cfg_attr(not(feature = "sync"), path = "kit_stores_off.rs")]
 mod kit_stores;
 mod kosync;
 mod library;
+mod listing;
+mod lock;
 mod metadata;
 mod modules;
 mod naming;
@@ -45,10 +48,17 @@ mod system_cmds;
 mod tray;
 mod windows;
 
+pub use host::Host;
+pub use listing::Listing;
+pub use lock::{Holder, Taken};
+#[cfg(desktop)]
+pub use tray::quit;
 pub use windows::{on_window_event, open_or_focus, Launch};
 
+use lock::Lock;
 use platform::Platform;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use store::Store;
 use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, Builder, Emitter, Manager, Wry};
@@ -150,10 +160,26 @@ pub fn platform_plugins(builder: Builder<Wry>) -> Builder<Wry> {
     platform::Active::plugins(builder)
 }
 
+/// The settings and positions file: in `data_dir` when one is given, else
+/// this exe's.
+pub fn state_file(data_dir: Option<&Path>) -> PathBuf {
+    data_dir::resolve_state_file(data_dir, data_dir::exe_dir().as_deref())
+}
+
 /// Loads the settings and positions, from `data_dir` when one is given, and
-/// starts syncing. The first window may open after that.
-pub fn start(app: &AppHandle, data_dir: Option<&Path>) {
-    let store = Store::load(data_dir::resolve_state_file(data_dir));
+/// starts syncing. The first window may open after that. Fails while another
+/// app has the library.
+pub fn start(app: &AppHandle, data_dir: Option<&Path>) -> Result<(), Taken> {
+    let path = state_file(data_dir);
+    start_with(app, path)
+}
+
+fn start_with(app: &AppHandle, path: PathBuf) -> Result<(), Taken> {
+    let me = Holder { app: app.package_info().name.clone(), exe: std::env::current_exe().unwrap_or_default() };
+    // Held until the process ends. The state is read only now: the app that
+    // had it may have changed it until it closed.
+    app.manage(Lock::take(&path.with_extension("lock"), &me)?);
+    let store = Store::load(path);
     let app_handle = app.clone();
     store.on_write_change(move |reason| {
         let _ = app_handle.emit("state-write-changed", reason);
@@ -163,4 +189,30 @@ pub fn start(app: &AppHandle, data_dir: Option<&Path>) {
     sync_cmds::start_engine(app);
     #[cfg(windows)]
     watch::start(app);
+    app.manage(Started);
+    Ok(())
+}
+
+/// In place once the library is open, with all it needs.
+struct Started;
+
+/// Whether the library is open in this app.
+pub fn is_started(app: &AppHandle) -> bool {
+    app.try_state::<Started>().is_some()
+}
+
+/// Starts Book Reader inside another app, whose window `host` names; its page
+/// may load the library after that. Fails while another app has the library;
+/// it may be tried again then. Once started, this only tells that the window
+/// is there (again).
+pub fn start_in(app: &AppHandle, host: Host) -> Result<(), Taken> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap();
+    let window = host.window;
+    if !is_started(app) {
+        start_with(app, data_dir::resolve_state_file(None, host.reader_dir.as_deref()))?;
+        app.manage(host);
+    }
+    app.state::<windows::ReaderWindows>().insert(window, Launch::default());
+    Ok(())
 }

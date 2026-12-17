@@ -2,6 +2,17 @@
   "name": "book-reader",
   "private": true,
   "type": "module",
+  "files": [
+    "index.html",
+    "public",
+    "src",
+    "tsconfig.json",
+    "vite.config.ts"
+  ],
+  "exports": {
+    "./host": "./src/host.ts",
+    "./package.json": "./package.json"
+  },
   "scripts": {
     "dev": "vite",
     "build:web": "tsc --noEmit && vite build",

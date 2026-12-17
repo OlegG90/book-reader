@@ -1869,8 +1869,31 @@ body.library-mode #topbar {
 }
 
 #settings.embedded .page-header,
-#settings.embedded .sections {
+:root:not(.hosted) #settings.embedded .sections {
   display: none;
+}
+
+/* The library in another app's window (src/host.ts): that app has the
+   navigation and the window, so the settings' sections are tabs again. */
+.hosted #sidebar,
+.in-other-app .own-app-only {
+  display: none !important;
+}
+
+:root.hosted #start {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root.hosted #start-main {
+  margin-top: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.hosted #settings.embedded .sections {
+  display: flex;
+  flex-flow: row wrap;
+  padding-top: 0;
 }
 
 #settings.embedded .page-body {

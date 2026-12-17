@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import { formatLabel, formatOff, inLibrary, preferredFile, setFormats } from './catalog'
 import type { ModuleInfo } from './settings-panel'

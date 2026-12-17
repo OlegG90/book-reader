@@ -2,6 +2,7 @@
 //! library window hides it behind a tray icon instead, and the app keeps
 //! running (and syncing) until Quit.
 
+use crate::host;
 use crate::store::Store;
 use crate::windows::{focus_window, ReaderWindows};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +14,7 @@ use tauri::{AppHandle, Manager, Window};
 const TO_TRAY_SETTING: &str = "libraryToTray";
 const TRAY_ID: &str = "library";
 
-/// Set by the tray's Quit: from then on the library window closes like any other.
+/// Set by Quit, the tray's or `--quit`: from then on the library window closes like any other.
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// Hides the library window in the tray when it is asked to close and the
@@ -23,6 +24,10 @@ pub(crate) fn keep_library(window: &Window) -> bool {
         return false;
     }
     let app = window.app_handle();
+    // Another app's window has that app's tray.
+    if host::of(app).is_some() {
+        return false;
+    }
     let on = app.state::<Store>().read(|s| s.settings.get(TO_TRAY_SETTING).and_then(|v| v.as_bool())).unwrap_or(false);
     if !on || !app.state::<ReaderWindows>().is_library(window.label()) {
         return false;
@@ -75,9 +80,13 @@ fn show_library(app: &AppHandle) {
 
 /// Closes every window still open, the hidden library too; each saves on its
 /// way out, and the app ends with the last one.
-fn quit(app: &AppHandle) {
+pub fn quit(app: &AppHandle) {
     QUITTING.store(true, Ordering::Relaxed);
     let windows = app.state::<ReaderWindows>();
+    // Not a window yet: still asking about the library another app has.
+    if app.webview_windows().is_empty() {
+        return app.exit(0);
+    }
     for (label, window) in app.webview_windows() {
         if windows.is_open(&label) {
             let _ = window.close();

@@ -2,6 +2,7 @@
 
 use crate::cloud::CloudStore;
 use crate::formats;
+use crate::host;
 use crate::kit_stores;
 use crate::modules;
 use crate::platform::{Active, Platform};
@@ -19,14 +20,24 @@ use tauri_plugin_opener::OpenerExt;
 
 /// Registers the app for its book file types (see register::register).
 #[tauri::command(async)]
-pub(crate) fn register_file_types(store: State<Store>) -> CmdResult<()> {
+pub(crate) fn register_file_types(app: AppHandle, store: State<Store>) -> CmdResult<()> {
+    require_own_app(&app)?;
     store.read(|s| modules::require(s, modules::id::FILE_TYPES))?;
     std::env::current_exe().and_then(|exe| register::register(&exe)).map_err(|e| e.to_string())
 }
 
+/// Fails inside another app: file types belong to Book Reader's own exe.
+fn require_own_app(app: &AppHandle) -> CmdResult<()> {
+    match host::of(app) {
+        Some(_) => Err("Only Book Reader itself can be registered for book files.".into()),
+        None => Ok(()),
+    }
+}
+
 /// Removes the app's file associations again.
 #[tauri::command(async)]
-pub(crate) fn unregister_file_types(store: State<Store>) -> CmdResult<()> {
+pub(crate) fn unregister_file_types(app: AppHandle, store: State<Store>) -> CmdResult<()> {
+    require_own_app(&app)?;
     store.read(|s| modules::require(s, modules::id::FILE_TYPES))?;
     register::unregister().map_err(|e| e.to_string())
 }
