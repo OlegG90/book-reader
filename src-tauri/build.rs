@@ -9,9 +9,9 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().plugin("system", system)).expect("tauri build");
 }
 
-/// Writes `LIBRARIES` (name, version) for `--version`: the Tauri crates in
-/// Cargo.toml, foliate-js (from reader-core) and the npm dependencies in
-/// package.json, with versions from the lockfiles, so the list can't drift
+/// Writes `LIBRARIES` (name, version) for `--version`: the Tauri crates in the
+/// app's and the plugin's Cargo.toml, foliate-js (from reader-core) and the npm
+/// dependencies in package.json, with versions from the lockfiles, so the list can't drift
 /// from the build. (Watching the lockfiles reruns this script whenever a
 /// dependency changes; that is the price of the versions staying right.)
 fn write_libraries() {
@@ -25,11 +25,11 @@ fn write_libraries() {
     let mut rows = String::new();
     let mut row = |name: &str, version: &str| writeln!(rows, "    ({name:?}, {version:?}),").unwrap();
 
-    let manifest: toml::Table = read("Cargo.toml").parse().expect("parse Cargo.toml");
+    let manifests = ["Cargo.toml", "plugin/Cargo.toml"].map(|path| read(path).parse::<toml::Table>().expect("parse Cargo.toml"));
     let cargo_lock: toml::Table = read("Cargo.lock").parse().expect("parse Cargo.lock");
     // Platform-specific dependencies too (the dialog plugin is desktop-only).
-    let targets = manifest.get("target").and_then(|t| t.as_table()).into_iter().flat_map(|t| t.values());
-    let tables = std::iter::once(&manifest).chain(targets.filter_map(|t| t.as_table()));
+    let targets = manifests.iter().filter_map(|m| m.get("target")?.as_table()).flat_map(|t| t.values());
+    let tables = manifests.iter().chain(targets.filter_map(|t| t.as_table()));
     let mut names: Vec<&String> = tables
         .filter_map(|t| t.get("dependencies")?.as_table())
         .flat_map(|d| d.keys())

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './backend'
 import { fetchSources, formatLabel, inLibrary, needsPassword, preferredFile, saveSource, sourceFormat, versionLabel, type CatalogBook, type CatalogEntry, type Feed, type OpdsVersion, type Source } from './catalog'
 import { el } from 'reader-core'
 import { crumbs } from './crumbs'

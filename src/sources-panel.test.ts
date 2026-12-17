@@ -4,7 +4,7 @@ import { createSourcesPanel } from './sources-panel'
 import type { Source } from './catalog'
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }))
-vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }))
+vi.mock('./backend', () => ({ invoke: invokeMock }))
 
 const source = (over: Partial<Source> = {}): Source => ({
   id: '1',

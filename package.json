@@ -11,7 +11,7 @@
     "build:arm64": "npm run build -- --target aarch64-pc-windows-msvc",
     "build:win": "npm run build:x64",
     "clean": "node scripts/clean.mjs",
-    "test": "vitest run && cargo test --manifest-path src-tauri/Cargo.toml"
+    "test": "vitest run && cargo test --workspace --manifest-path src-tauri/Cargo.toml"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.11.5",

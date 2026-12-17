@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './backend'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
   bookCss,

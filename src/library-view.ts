@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './backend'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { el } from 'reader-core'
 import { confirmDialog, onLongPress, showMenu, type MenuItem } from './book-menu'

@@ -1,4 +1,5 @@
-import { addPluginListener, invoke } from '@tauri-apps/api/core'
+import { addPluginListener } from '@tauri-apps/api/core'
+import { invoke } from './backend'
 import { onBackButtonPress } from '@tauri-apps/api/app'
 import type { PanelValues } from './settings-panel'
 

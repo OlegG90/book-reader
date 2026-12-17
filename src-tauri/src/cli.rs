@@ -1,16 +1,5 @@
+use plugin_books::Launch;
 use std::path::{Path, PathBuf};
-
-/// A window to open.
-#[derive(Debug, Default, Clone, PartialEq)]
-pub struct Launch {
-    /// The book to open; `None` shows the start screen.
-    pub file: Option<PathBuf>,
-    /// Don't save the reading position (or the recent list) for this window.
-    pub no_save: bool,
-    /// Open the book at its beginning this once, not at the saved position
-    /// ("Start from the beginning" in the library).
-    pub from_start: bool,
-}
 
 /// What the app was asked to do.
 #[derive(Debug, PartialEq)]
