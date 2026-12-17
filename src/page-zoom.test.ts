@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest'
 import type { BookView } from 'reader-core'
 import { shownZoom, stepZoomFactor } from './page-zoom'
 
-/** A fixed-layout book at `zoom`, its page `stated` wide in the file and `shown` px wide on screen. */
-const book = (zoom: BookView['zoom'], stated?: number, shown = 0) => {
-  const doc = { querySelector: () => ({ getAttribute: () => `width=${stated}, height=792` }), defaultView: { innerWidth: shown } }
-  return { zoom, view: { renderer: { getContents: () => (stated ? [{ doc }] : []) } } } as unknown as BookView
-}
+/** A page `stated` wide in the file and `shown` px wide on screen. */
+const page = (stated: number, shown: number) => ({
+  doc: {
+    querySelector: () => ({ getAttribute: () => `width=${stated}, height=792` }),
+    defaultView: { frameElement: { getBoundingClientRect: () => ({ width: shown }) } },
+  },
+})
+const blank = { doc: { querySelector: () => null } }
+
+/** A fixed-layout book at `zoom` with these pages on screen. */
+const book = (zoom: BookView['zoom'], ...pages: object[]) => ({ zoom, view: { renderer: { getContents: () => pages } } }) as unknown as BookView
 
 describe('page zoom', () => {
   it('steps between the scales and stops at the ends', () => {
@@ -26,8 +32,9 @@ describe('page zoom', () => {
   })
 
   it('reads the scale a fitted page has on screen', () => {
-    expect(shownZoom(book('fit-page', 612, 918))).toBeCloseTo(1.5)
-    expect(shownZoom(book(2, 612, 918))).toBe(2)
-    expect(shownZoom(book('fit-width'))).toBe(1)
+    expect(shownZoom(book('fit-page', page(612, 918)))).toBeCloseTo(1.5)
+    expect(shownZoom(book('fit-page', blank, page(612, 918)))).toBeCloseTo(1.5)
+    expect(shownZoom(book(2, page(612, 918)))).toBe(2)
+    expect(shownZoom(book('fit-width', blank))).toBe(1)
   })
 })

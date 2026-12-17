@@ -14,12 +14,16 @@ export function stepZoomFactor(current: number, direction: 1 | -1): number {
 
 /**
  * The scale a fixed-layout book's page has on screen, also when it is fitted to
- * the window: the width it takes there against the width the page states.
+ * the window: the width it takes there against the width the page states. 1 when
+ * no page states one (it is still loading, or the book gives the size elsewhere).
  */
 export function shownZoom(book: BookView): number {
   if (typeof book.zoom === 'number') return book.zoom
-  const page = book.view.renderer.getContents()[0]?.doc
-  const stated = /width=([\d.]+)/.exec(page?.querySelector('meta[name="viewport"]')?.getAttribute('content') ?? '')
-  const shown = page?.defaultView?.innerWidth
-  return stated && shown ? shown / Number(stated[1]) : 1
+  // Two pages may show side by side, one of them blank.
+  for (const { doc } of book.view.renderer.getContents()) {
+    const stated = /width=([\d.]+)/.exec(doc?.querySelector('meta[name="viewport"]')?.getAttribute('content') ?? '')
+    const shown = doc?.defaultView?.frameElement?.getBoundingClientRect().width
+    if (stated && shown) return shown / Number(stated[1])
+  }
+  return 1
 }

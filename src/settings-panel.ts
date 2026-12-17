@@ -159,11 +159,10 @@ function range({ min, max, step }: Range) {
   return el('input', { type: 'range', min: String(min), max: String(max), step: String(step) })
 }
 
-/** The ways to fit a fixed-layout page into the window, with their names. */
-const ZOOM_FITS = [
-  ['fit-page', 'Fit page'],
-  ['fit-width', 'Fit width'],
-] as const
+/** A way to fit a fixed-layout page into the window. */
+type ZoomFit = Exclude<Zoom, number>
+const ZOOM_FITS: readonly ZoomFit[] = ['fit-page', 'fit-width']
+const ZOOM_FIT_LABELS: Record<ZoomFit, string> = { 'fit-page': 'Fit page', 'fit-width': 'Fit width' }
 
 /** What the appearance controls offer besides the appearance itself. */
 interface AppearanceExtras {
@@ -174,7 +173,7 @@ interface AppearanceExtras {
   /** Scales the open fixed-layout book; the Zoom row shows only with it. */
   zoom?: {
     /** Fits the page into the window. */
-    fit(zoom: Zoom): void
+    fit(fit: ZoomFit): void
     /** Makes the page a step bigger (1) or smaller (-1). */
     step(direction: 1 | -1): void
   }
@@ -230,7 +229,7 @@ export function createAppearancePanel(
   const zoomOutput = el('output')
   const zoomStep = (text: string, direction: 1 | -1, label: string) =>
     el('button', { type: 'button', textContent: text, ariaLabel: label, onclick: () => extras.zoom?.step(direction) })
-  const fitButtons = ZOOM_FITS.map(([fit, label]) => el('button', { type: 'button', textContent: label, onclick: () => extras.zoom?.fit(fit) }))
+  const fitButtons = ZOOM_FITS.map(fit => el('button', { type: 'button', textContent: ZOOM_FIT_LABELS[fit], onclick: () => extras.zoom?.fit(fit) }))
   const zoomRow = extras.zoom
     ? field('Zoom', el('div', { className: 'segmented' }, ...fitButtons), el('div', { className: 'stepper' }, zoomStep('−', -1, 'Zoom out'), zoomOutput, zoomStep('+', 1, 'Zoom in')))
     : null
@@ -267,8 +266,8 @@ export function createAppearancePanel(
     if (zoomRow) zoomRow.hidden = !fixedLayout
     if (book) {
       const { zoom } = book
-      fitButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(ZOOM_FITS[i][0] === zoom)))
-      zoomOutput.textContent = typeof zoom === 'number' ? `${Math.round(zoom * 100)}%` : ZOOM_FITS.find(([fit]) => fit === zoom)![1]
+      fitButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(ZOOM_FITS[i] === zoom)))
+      zoomOutput.textContent = typeof zoom === 'number' ? `${Math.round(zoom * 100)}%` : ZOOM_FIT_LABELS[zoom]
     }
     themeButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(THEMES[i] === values.theme)))
     font.value = values.font

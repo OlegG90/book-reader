@@ -287,9 +287,12 @@ function stepSize(direction: 1 | -1) {
   return changeSettings({ fontSize: stepFontSize(settings.fontSize, direction) })
 }
 
-/** Makes the fixed-layout page a step bigger or smaller than it is on screen now. */
+/** Makes the fixed-layout page a step bigger or smaller than it is on screen now; past the last step it stays, fitted too. */
 function stepZoom(direction: 1 | -1) {
-  if (reading.book) setZoom(stepZoomFactor(shownZoom(reading.book), direction))
+  if (!reading.book) return
+  const shown = shownZoom(reading.book)
+  const next = stepZoomFactor(shown, direction)
+  if (next !== shown) setZoom(next)
 }
 
 /** Scales the fixed-layout page and shows the scale in Aa. */
