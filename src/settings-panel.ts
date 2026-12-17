@@ -1,4 +1,4 @@
-import { FONTS, LINE_HEIGHT, LINE_LENGTH, THEMES, el, stepFontSize, type Appearance, type Flow, type Font, type Range, type Theme, type Zoom } from 'reader-core'
+import { FONTS, LINE_HEIGHT, LINE_LENGTH, THEMES, el, stepFontSize, type Appearance, type BookView, type Flow, type Font, type Range, type Theme, type Zoom } from 'reader-core'
 import { icon } from './icons'
 import { MODULE } from './modules'
 
@@ -159,15 +159,10 @@ function range({ min, max, step }: Range) {
   return el('input', { type: 'range', min: String(min), max: String(max), step: String(step) })
 }
 
-/** The zoom factors the stepper steps between (a fit mode counts as 100%). */
-export const ZOOM_FACTORS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3] as const
-
-/** The factor a zoom step in `direction` lands on from `zoom`. */
-export function stepZoomFactor(zoom: Zoom, direction: 1 | -1): number {
-  const current = typeof zoom === 'number' ? zoom : 1
-  const next = direction > 0 ? ZOOM_FACTORS.find(z => z > current + 0.01) : [...ZOOM_FACTORS].reverse().find(z => z < current - 0.01)
-  return next ?? current
-}
+/** A way to fit a fixed-layout page into the window. */
+type ZoomFit = Exclude<Zoom, number>
+const ZOOM_FITS: readonly ZoomFit[] = ['fit-page', 'fit-width']
+const ZOOM_FIT_LABELS: Record<ZoomFit, string> = { 'fit-page': 'Fit page', 'fit-width': 'Fit width' }
 
 /** What the appearance controls offer besides the appearance itself. */
 interface AppearanceExtras {
@@ -176,7 +171,12 @@ interface AppearanceExtras {
   /** Opens the settings page ("All settings…"). */
   allSettings?(): void
   /** Scales the open fixed-layout book; the Zoom row shows only with it. */
-  zoom?(zoom: Zoom): void
+  zoom?: {
+    /** Fits the page into the window. */
+    fit(fit: ZoomFit): void
+    /** Makes the page a step bigger (1) or smaller (-1). */
+    step(direction: 1 | -1): void
+  }
 }
 
 /**
@@ -226,27 +226,14 @@ export function createAppearancePanel(
   const lineLengthField = field('Line length', lineLength, lineLengthValue)
   host.append(field('Theme', el('div', { className: 'swatches' }, ...themeButtons)), fontRow, lineSpacingField, lineLengthField)
 
-  let currentZoom: Zoom = 'fit-page'
   const zoomOutput = el('output')
-  const applyZoom = (zoom: Zoom) => {
-    currentZoom = zoom
-    extras.zoom?.(zoom)
-    refreshZoom()
-  }
-  const zoomStep = (direction: 1 | -1, label: string) =>
-    el('button', { type: 'button', textContent: direction > 0 ? '+' : '−', ariaLabel: label, onclick: () => applyZoom(stepZoomFactor(currentZoom, direction)) })
-  const zoomModeButtons = (['fit-page', 'fit-width'] as const).map(mode =>
-    el('button', { type: 'button', textContent: mode === 'fit-page' ? 'Fit page' : 'Fit width', onclick: () => applyZoom(mode) }),
-  )
+  const zoomStep = (text: string, direction: 1 | -1, label: string) =>
+    el('button', { type: 'button', textContent: text, ariaLabel: label, onclick: () => extras.zoom?.step(direction) })
+  const fitButtons = ZOOM_FITS.map(fit => el('button', { type: 'button', textContent: ZOOM_FIT_LABELS[fit], onclick: () => extras.zoom?.fit(fit) }))
   const zoomRow = extras.zoom
-    ? field('Zoom', el('div', { className: 'segmented' }, ...zoomModeButtons), el('div', { className: 'stepper' }, zoomStep(-1, 'Zoom out'), zoomOutput, zoomStep(1, 'Zoom in')))
+    ? field('Zoom', el('div', { className: 'segmented' }, ...fitButtons), el('div', { className: 'stepper' }, zoomStep('−', -1, 'Zoom out'), zoomOutput, zoomStep('+', 1, 'Zoom in')))
     : null
   if (zoomRow) host.append(zoomRow)
-
-  function refreshZoom() {
-    zoomModeButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(currentZoom === (['fit-page', 'fit-width'] as const)[i])))
-    zoomOutput.textContent = typeof currentZoom === 'number' ? `${Math.round(currentZoom * 100)}%` : currentZoom === 'fit-page' ? 'Fit page' : 'Fit width'
-  }
 
   const flows = ['paginated', 'scrolled'] as const
   const flowButtons = flows.map(flow =>
@@ -266,19 +253,22 @@ export function createAppearancePanel(
   }
 
   /**
-   * Refreshes the controls; `flow` is the open book's (none in the library) and
-   * `fixedLayout`/`zoom` describe a fixed-layout book, whose pages have a scale
-   * instead of a font and a flow.
+   * Refreshes the controls for the open book (none in the library): a
+   * fixed-layout one has the scale of its pages instead of a font and a flow.
    */
-  function show(values: Appearance, flow?: Flow, fixedLayout = false, zoom: Zoom = 'fit-page') {
+  function show(values: Appearance, book?: Pick<BookView, 'flow' | 'fixedLayout' | 'zoom'> | null) {
     current = values
-    currentZoom = zoom
+    const fixedLayout = book?.fixedLayout ?? false
     fontRow.hidden = fixedLayout
     lineSpacingField.hidden = fixedLayout
     lineLengthField.hidden = fixedLayout
     if (flowsRow) flowsRow.hidden = fixedLayout
     if (zoomRow) zoomRow.hidden = !fixedLayout
-    refreshZoom()
+    if (book) {
+      const { zoom } = book
+      fitButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(ZOOM_FITS[i] === zoom)))
+      zoomOutput.textContent = typeof zoom === 'number' ? `${Math.round(zoom * 100)}%` : ZOOM_FIT_LABELS[zoom]
+    }
     themeButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(THEMES[i] === values.theme)))
     font.value = values.font
     size.textContent = String(values.fontSize)
@@ -286,8 +276,8 @@ export function createAppearancePanel(
     lineHeightValue.textContent = values.lineHeight.toFixed(1)
     lineLength.value = String(values.lineLength)
     lineLengthValue.textContent = `≈${values.lineLength} chars`
-    flowButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(flows[i] === flow)))
-    flowButtons.forEach(b => (b.disabled = !flow))
+    flowButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(flows[i] === book?.flow)))
+    flowButtons.forEach(b => (b.disabled = !book))
   }
 
   show(initial)

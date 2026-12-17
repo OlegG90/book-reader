@@ -7,6 +7,7 @@ pages = [
 objs = []
 
 def content_stream(text):
+    """The drawing commands that put the text on a page, a line under a line."""
     lines = []
     y = 750
     for part in text.split("\n"):
@@ -24,6 +25,7 @@ outline_id = info_id + 1
 item_ids = [outline_id + 1 + i for i in range(n_pages)]
 
 def add(body):
+    """Adds an object to the file and returns its number."""
     objs.append(body if isinstance(body, bytes) else body.encode("cp1252"))
     return len(objs)
 

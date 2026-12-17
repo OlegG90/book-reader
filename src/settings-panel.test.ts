@@ -70,7 +70,7 @@ describe('appearance panel (Aa)', () => {
     const flow = vi.fn()
     const allSettings = vi.fn()
     const { panel, button } = appearance({ flow, allSettings })
-    panel.show(initial, 'paginated')
+    panel.show(initial, { flow: 'paginated', fixedLayout: false, zoom: 'fit-page' })
     expect(button('Paginated').getAttribute('aria-pressed')).toBe('true')
     button('Scrolled').click()
     expect(flow).toHaveBeenCalledWith('scrolled')
@@ -85,12 +85,12 @@ describe('appearance panel (Aa)', () => {
   })
 
   it('scales a fixed-layout book instead of offering font, spacing and flow', () => {
-    const zoom = vi.fn()
+    const zoom = { fit: vi.fn(), step: vi.fn() }
     const { host, panel, button } = appearance({ flow: vi.fn(), zoom })
     const fieldOf = (label: string) => [...host.querySelectorAll('.field')].find(f => f.querySelector('.label')?.textContent === label)
     const fontRow = host.querySelector('.font-row') as HTMLElement
 
-    panel.show(initial, 'paginated', true, 'fit-page')
+    panel.show(initial, { flow: 'paginated', fixedLayout: true, zoom: 'fit-page' })
     expect(fontRow.hidden).toBe(true)
     expect((fieldOf('Line spacing') as HTMLElement).hidden).toBe(true)
     expect((fieldOf('Line length') as HTMLElement).hidden).toBe(true)
@@ -98,11 +98,17 @@ describe('appearance panel (Aa)', () => {
     expect(button('Fit page').getAttribute('aria-pressed')).toBe('true')
 
     button('Fit width').click()
-    expect(zoom).toHaveBeenCalledWith('fit-width')
+    expect(zoom.fit).toHaveBeenCalledWith('fit-width')
     button('+').click()
-    expect(zoom).toHaveBeenCalledWith(1.25)
+    expect(zoom.step).toHaveBeenCalledWith(1)
+    button('−').click()
+    expect(zoom.step).toHaveBeenCalledWith(-1)
 
-    panel.show(initial, 'paginated', false)
+    panel.show(initial, { flow: 'paginated', fixedLayout: true, zoom: 1.25 })
+    expect(button('Fit page').getAttribute('aria-pressed')).toBe('false')
+    expect(fieldOf('Zoom')?.querySelector('output')?.textContent).toBe('125%')
+
+    panel.show(initial, { flow: 'paginated', fixedLayout: false, zoom: 'fit-page' })
     expect(fontRow.hidden).toBe(false)
     expect((fieldOf('Zoom') as HTMLElement).hidden).toBe(true)
   })
