@@ -6,7 +6,7 @@ The design for roadmap stage 6 (UI refresh). **Where this proposal and the spec 
 
 Settled when the proposal was taken into the roadmap (22.11.2026):
 
-1. **Progress label (finding 3):** pages count within the chapter, as the spec has it ("the book-wide position stays the progress bar's %"): `p. 14 of 30 · 12%`, not `p. 14 of 212`. foliate-js doesn't know a book's page count without laying out every chapter. Chapter ticks on the track are fine (the TOC's sections and their fractions are known).
+1. **Progress label (finding 3):** pages count within the chapter, as the spec has it ("the book-wide position stays the progress bar's %"): `p. 14 of 30 · 12%`, not `p. 14 of 212`. foliate-js doesn't know a book's page count without laying out every chapter. Chapter ticks on the track are fine (the TOC's sections and their fractions are known). Superseded in 12.2026: neither the bar nor the page shows a chapter's page, only the book's percentage.
 2. **Continue-reading cards (finding 4):** no synced device / time on the cards. That would ask the sync server for every recent book whenever the library opens; the sync offer stays where it is, on the open book (M2).
 3. **Fonts (finding 11):** bundled as woff2 in `src/fonts/` with their OFL licence, never loaded from Google Fonts (`reference/classical.css` imports them from there only for the design tool). Two families × two weights; keep only the subsets the UI needs (Latin, Cyrillic) to stay small.
 4. **Shortcuts:** `S` and `Ctrl+,` open the Aa popover while reading and the Settings page in the library, so neither loses a meaning it has now.
