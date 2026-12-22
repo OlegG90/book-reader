@@ -145,6 +145,8 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
           flow: deps.getSettings().flow,
           lastLocation: info.position?.cfi,
           style: deps.currentBookStyle(),
+          // They count the chapter's pages, and read as pages of the book.
+          pageNumbers: false,
         },
         {
           // An overtaken book's moves are not the reader's: nothing is saved for them.
