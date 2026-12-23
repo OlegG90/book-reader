@@ -22,6 +22,8 @@ updates:
       # so that is decided there first.
       - dependency-name: ureq
         update-types: ['version-update:semver-minor', 'version-update:semver-major']
+      # Tried v0.6.1 for an app on v0.6.2 and failed; its tags are raised by hand.
+      - dependency-name: synckit
 
   - package-ecosystem: npm
     directory: /
