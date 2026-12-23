@@ -22,7 +22,7 @@ pub fn state_file(exe_dir: Option<&Path>, app_data: Option<&Path>) -> PathBuf {
 }
 
 /// Resolves the state file: in `data_dir` when one is given (`--data-dir`),
-/// otherwise next to the running exe or in %APPDATA%.
+/// otherwise where `state_file` puts it for the running exe.
 pub fn resolve_state_file(data_dir: Option<&Path>) -> PathBuf {
     if let Some(dir) = data_dir {
         return dir.join(FILE_NAME);
