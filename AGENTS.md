@@ -75,7 +75,8 @@ Every change goes through a branch and a pull request; nothing is committed to `
    the merge, sync `main`, delete the branch and set the ticket to `done`.
 
 Pull requests of Dependabot need no ticket. The maintainer merges them once the checks are green; one that
-needs changes in the code gets a ticket first. They have no APK: their runs don't get the signing key.
+needs changes in the code gets a ticket first. On their branches
+the Android app is only compiled, without the signing key, so there is no APK to install.
 
 A milestone closes when the maintainer has walked its scenario in a real build, not when the tests pass. A
 change of concept stops new tasks and goes back to the spec.
@@ -122,7 +123,7 @@ npm run clean            # removes dist and src-tauri/target
   Android compile errors show up in CI. Watch the run that the push started; don't dispatch another.
 - The APK is a release build **signed with the personal release key** (repository secrets
   `ANDROID_KEYSTORE`, base64 of the `.jks` with alias `book-reader`, and `ANDROID_KEYSTORE_PASSWORD`). The
-  workflow fails without them. **Never generate a new key:** an APK signed with another key won't install
+  workflow fails without them, except on Dependabot's branches, which never get the key. **Never generate a new key:** an APK signed with another key won't install
   over the app, and uninstalling wipes the app's data on the phone.
 - Install with `adb install -r <apk>` (the artifact `book-reader-apk`).
 - On the phone the library is `Documents/Books`, reached through *All files access*. The minimum is

@@ -26,5 +26,5 @@
 The project's notes are beside the board, in `40 Проєкти/Book Reader/`:
 
 - `Book Reader.md` is the overview and describes the current state only. After a stage or a notable change
-  (a merge, a release), update its «Стан» section, which lists the stages and pull requests.
+  (a PR opened or merged, a release), update its «Стан» section, which lists the stages and pull requests.
 - `Doc/` is a junction to this repository's `docs/`. Never edit the spec through it.
