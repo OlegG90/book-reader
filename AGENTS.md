@@ -131,9 +131,15 @@ npm run clean            # removes dist and src-tauri/target
 
 ### Tauri
 
-The crates (`tauri*` in `src-tauri/Cargo.toml`) and the npm packages (`@tauri-apps/*`) must have the same
-minor version, or the build stops. Dependabot doesn't offer their minor updates; raise both sides in one
-pull request: `cargo update -p tauri -p tauri-build` with the plugins, and `npm install` of the packages.
+The crate `tauri` and `@tauri-apps/api` must have the same minor version, and so must a plugin's crate and
+its npm package (`tauri-plugin-opener` and `@tauri-apps/plugin-opener`), or the build stops. Dependabot
+doesn't offer their minor updates; raise both sides in one pull request:
+
+```
+cd src-tauri && cargo update -p tauri -p tauri-build -p tauri-plugin-opener -p tauri-plugin-single-instance -p tauri-plugin-dialog
+npm install @tauri-apps/api@^X.Y.Z @tauri-apps/plugin-opener@^X.Y.Z
+npm install -D @tauri-apps/cli@^X.Y.Z
+```
 
 ### reader-core
 

@@ -18,6 +18,10 @@ updates:
       # They are raised together by hand, see AGENTS.md.
       - dependency-name: 'tauri*'
         update-types: ['version-update:semver-minor', 'version-update:semver-major']
+      # 3.6 changes the TLS library from ring to aws-lc-rs. SyncKit uses ureq too,
+      # so that is decided there first.
+      - dependency-name: ureq
+        update-types: ['version-update:semver-minor', 'version-update:semver-major']
 
   - package-ecosystem: npm
     directory: /
