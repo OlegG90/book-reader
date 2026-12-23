@@ -41,8 +41,10 @@ encoding_rs = "0.8.35"
 base64 = "0.23.1"
 url = "2.5.9"
 md-5 = "0.11"
-# Below 3.6, whose `rustls` feature brings aws-lc-rs; the app and SyncKit use ring.
-ureq = { version = ">=3.5, <3.6", default-features = false, features = ["rustls", "gzip"] }
+# TLS is rustls on ring, as in SyncKit. ureq's `rustls` feature would bring
+# aws-lc-rs, so the app takes ureq without a provider and gives it ring.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 # The sync engine; its stores come with the `sync` feature.
 synckit = { git = "https://github.com/OlegG90/synckit", tag = "v0.6.2", default-features = false }
 lopdf = { version = "0.48.0", default-features = false }

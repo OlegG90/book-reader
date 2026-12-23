@@ -4,9 +4,10 @@
 use md5::{Digest, Md5};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use ureq::config::RedirectAuthHeaders;
+use ureq::tls::TlsConfig;
 use ureq::{Agent, ResponseExt};
 
 /// A server login.
@@ -62,6 +63,14 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 /// How long to wait for a server to pick up: one that is off says nothing at all.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// TLS for the app's requests: rustls on ring, whatever provider the process has.
+// ring's provider is deprecated for lacking post-quantum key exchange; the app
+// stays on it with SyncKit, as aws-lc-rs would add a C build with cmake.
+#[allow(deprecated)]
+fn tls() -> TlsConfig {
+    TlsConfig::builder().unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider())).build()
+}
+
 /// One client for the app, so connections to a server are reused.
 fn agent() -> &'static Agent {
     static AGENT: OnceLock<Agent> = OnceLock::new();
@@ -73,6 +82,7 @@ fn agent() -> &'static Agent {
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .user_agent(concat!("BookReader/", env!("CARGO_PKG_VERSION")))
             .redirect_auth_headers(RedirectAuthHeaders::SameHost)
+            .tls_config(tls())
             .build()
             .into()
     })
@@ -314,6 +324,22 @@ fn split_params(text: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without a TLS provider ureq would panic here instead of greeting the server.
+    #[test]
+    fn an_https_request_starts_a_tls_handshake() {
+        use std::io::Read;
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}/", server.local_addr().unwrap());
+        let greeted = std::thread::spawn(move || {
+            let mut first = [0; 1];
+            server.accept().unwrap().0.read_exact(&mut first).unwrap();
+            first[0]
+        });
+        assert!(get(&url, None, Auth::Basic, "*/*").is_err());
+        // 22 is a TLS handshake record: the client's hello.
+        assert_eq!(greeted.join().unwrap(), 22);
+    }
 
     #[test]
     fn a_home_server_is_told_from_one_away() {
