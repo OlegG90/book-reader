@@ -40,6 +40,9 @@ npm run build            # this machine's architecture: src-tauri/target/release
 npm run clean            # remove build outputs (dist, src-tauri/target)
 ```
 
+A build started from `src-tauri/target` keeps its settings, positions and first library folder in
+`src-tauri/.dev-data`, which `npm run clean` leaves.
+
 ### Windows builds and releases
 
 GitHub Actions builds `breader.exe` for x64 and ARM64 on every push that touches the app
