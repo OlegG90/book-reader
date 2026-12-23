@@ -1,6 +1,6 @@
-# Builds breader.exe for x64 and ARM64 (portable, no installer) and runs the
-# tests, on every push that touches the app or what it is built from. The exes
-# are kept as the `book-reader-windows` artifact; releases come from
+# Builds breader.exe for x64 and ARM64 (portable, no installer) on every push
+# that touches the app or what it is built from. The exes are kept as the
+# `book-reader-windows` artifact; the tests are in ci.yml, releases come from
 # release.yml.
 name: Windows
 
@@ -35,7 +35,6 @@ jobs:
           targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc
           cache-key: windows
 
-      - run: npm test
       - run: npm run build:x64
       - run: npm run build:arm64
 

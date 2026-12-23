@@ -20,6 +20,8 @@ concurrency:
 
 jobs:
   apk:
+    # Dependabot's runs don't get the secrets, so there is no key to sign with.
+    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     env:
       # Baked into google::CLIENT_ID at compile time. Empty when the

@@ -1,0 +1,39 @@
+# Checks the dependencies against known vulnerabilities: Rust crates against the
+# RustSec database, npm packages against npm's. Also runs weekly, so a newly
+# published advisory shows up without a change in the code. A vulnerability fails
+# the run; a warning (unmaintained, unsound, yanked) is only shown.
+name: Audit
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  cargo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      # Reads Cargo.lock only: nothing is built.
+      - run: cargo audit
+        working-directory: src-tauri
+
+  npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # What ships in the app; build tools are left out.
+      - run: npm audit --omit=dev

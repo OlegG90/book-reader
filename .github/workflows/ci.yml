@@ -1,0 +1,70 @@
+# Checks every pull request and push to main. `test` runs the types, the page,
+# vitest, cargo test and clippy. `clean` shows that `npm run clean` removes the
+# build outputs and nothing else, and that the page builds again after it. The
+# exes and the APK are built by windows.yml and android.yml.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request makes its older run moot. Every other run is
+# in a group of its own: it is the record of a state main was in.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+          cache-key: ci
+
+      # Fails when Cargo.lock doesn't match; cargo test would quietly rewrite it.
+      - run: cargo fetch --locked
+        working-directory: src-tauri
+      # Checks the types too.
+      - run: npm run build:web
+      - run: npm test
+      - run: cargo clippy --all-targets
+        working-directory: src-tauri
+
+  # A job of its own: in `test` it would delete what rust-cache is about to save.
+  clean:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build:web
+      # A stand-in for what cargo builds.
+      - run: |
+          mkdir -p src-tauri/target
+          touch src-tauri/target/built
+      - run: npm run clean
+      - name: The outputs are gone, the sources and node_modules are not
+        run: |
+          test ! -e dist
+          test ! -e src-tauri/target
+          test -d node_modules
+          test -z "$(git status --porcelain)"
+      - run: npm run build:web
