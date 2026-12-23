@@ -12,6 +12,12 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # Tauri's build stops when the crates and the npm packages differ in their
+      # minor version, and Dependabot would raise them in two pull requests.
+      # They are raised together by hand, see AGENTS.md.
+      - dependency-name: 'tauri*'
+        update-types: ['version-update:semver-minor', 'version-update:semver-major']
 
   - package-ecosystem: npm
     directory: /
@@ -22,6 +28,12 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # As for the crates above.
+      - dependency-name: '@tauri-apps/*'
+        update-types: ['version-update:semver-minor', 'version-update:semver-major']
+      # Offered v0.5.0 to an app on v0.5.3; its tags are raised by hand too.
+      - dependency-name: reader-core
 
   - package-ecosystem: github-actions
     directory: /

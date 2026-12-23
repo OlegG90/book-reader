@@ -52,11 +52,10 @@ pub fn walk_xml(xml: &str, mut on: impl FnMut(Xml)) -> io::Result<()> {
                     on(Xml::End(&stack, &name));
                 }
             }
-            Event::Text(t) => text.push_str(&t.decode().map_err(invalid)?),
-            Event::CData(t) => text.push_str(&t.decode().map_err(invalid)?),
+            Event::Text(t) => text.push_str(&t),
+            Event::CData(t) => text.push_str(&t),
             Event::GeneralRef(r) => {
-                let named = r.decode().map_err(invalid)?;
-                let c = r.resolve_char_ref().ok().flatten().or(match named.as_ref() {
+                let c = r.resolve_char_ref().ok().flatten().or(match &*r {
                     "amp" => Some('&'),
                     "lt" => Some('<'),
                     "gt" => Some('>'),
@@ -78,14 +77,14 @@ pub fn walk_xml(xml: &str, mut on: impl FnMut(Xml)) -> io::Result<()> {
 }
 
 pub fn local_name(e: &BytesStart) -> String {
-    String::from_utf8_lossy(e.local_name().as_ref()).into_owned()
+    e.local_name().as_ref().to_string()
 }
 
 /// An attribute by local name (any namespace prefix).
 pub fn attr(e: &BytesStart, name: &str) -> Option<String> {
     e.attributes()
         .flatten()
-        .find(|a| a.key.local_name().as_ref() == name.as_bytes())
+        .find(|a| a.key.local_name().as_ref() == name)
         .and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok().map(|v| v.into_owned()))
 }
 

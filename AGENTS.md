@@ -129,6 +129,12 @@ npm run clean            # removes dist and src-tauri/target
 - On the phone the library is `Documents/Books`, reached through *All files access*. The minimum is
   Android 11, so `minSdk` is 30.
 
+### Tauri
+
+The crates (`tauri*` in `src-tauri/Cargo.toml`) and the npm packages (`@tauri-apps/*`) must have the same
+minor version, or the build stops. Dependabot doesn't offer their minor updates; raise both sides in one
+pull request: `cargo update -p tauri -p tauri-build` with the plugins, and `npm install` of the packages.
+
 ### reader-core
 
 reader-core is consumed as `git+https://github.com/OlegG90/reader-core.git#vX.Y.Z`. To change it:

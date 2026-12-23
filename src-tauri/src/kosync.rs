@@ -32,7 +32,7 @@ pub fn document_id(path: &Path) -> io::Result<String> {
         }
         md5.update(&buffer);
     }
-    Ok(format!("{:x}", md5.finalize()))
+    Ok(net::hex(&md5.finalize()))
 }
 
 const ACCEPT: &str = "application/vnd.koreader.v1+json";
@@ -128,7 +128,7 @@ mod tests {
             }
             md5.update(&bytes[offset..(offset + 1024).min(bytes.len())]);
         }
-        format!("{:x}", md5.finalize())
+        net::hex(&md5.finalize())
     }
 
     #[test]
