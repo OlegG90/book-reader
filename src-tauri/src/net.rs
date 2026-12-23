@@ -227,7 +227,12 @@ fn basic_header(login: &Login) -> String {
 }
 
 fn md5_hex(text: &str) -> String {
-    format!("{:x}", Md5::digest(text.as_bytes()))
+    hex(&Md5::digest(text.as_bytes()))
+}
+
+/// Bytes as lowercase hex digits, the way KOSync and catalogs expect an MD5.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// A client nonce: unique per request, needn't be secret.
