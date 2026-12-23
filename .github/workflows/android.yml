@@ -22,6 +22,10 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
+      # A branch of Dependabot is only compiled, whoever pushed to it: the key
+      # must not meet dependencies nobody has looked at. Its APK is unsigned and
+      # not kept.
+      SIGNED: ${{ !startsWith(github.ref, 'refs/heads/dependabot/') }}
       # Baked into google::CLIENT_ID at compile time. Empty when the
       # repository secret is missing: Google Drive then refuses with setup
       # help instead of failing the build. The phone uses its own Android
@@ -42,6 +46,7 @@ jobs:
       # with any other key wouldn't install over it, so without the secrets the
       # build fails.
       - name: Release key
+        if: env.SIGNED == 'true'
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
         run: |
@@ -54,9 +59,10 @@ jobs:
 
       - run: npx tauri android build --apk --target aarch64 --ci
         env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ env.SIGNED == 'true' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
 
       - uses: actions/upload-artifact@v7
+        if: env.SIGNED == 'true'
         with:
           name: book-reader-apk
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
