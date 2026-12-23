@@ -34,6 +34,16 @@ jobs:
       # Fails when Cargo.lock doesn't match; cargo test would quietly rewrite it.
       - run: cargo fetch --locked
         working-directory: src-tauri
+      - name: TLS is rustls on ring only, on every platform
+        shell: bash
+        working-directory: src-tauri
+        run: |
+          tree=$(cargo tree --locked --target all --prefix none)
+          grep -q '^ring ' <<< "$tree"
+          if grep '^aws-lc' <<< "$tree"; then
+            echo "::error::A dependency brings aws-lc-rs, see ureq in Cargo.toml"
+            exit 1
+          fi
       # Checks the types too.
       - run: npm run build:web
       - run: npm test
