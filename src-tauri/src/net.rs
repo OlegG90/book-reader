@@ -230,7 +230,7 @@ fn md5_hex(text: &str) -> String {
     hex(&Md5::digest(text.as_bytes()))
 }
 
-/// Bytes as lowercase hex digits, the way KOSync and catalogs expect an MD5.
+/// Bytes as lowercase hex digits, the usual form of an MD5 or a SHA-256.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
