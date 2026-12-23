@@ -331,14 +331,15 @@ mod tests {
         use std::io::Read;
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("https://{}/", server.local_addr().unwrap());
-        let greeted = std::thread::spawn(move || {
+        let (greeted, greeting) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
             let mut first = [0; 1];
             server.accept().unwrap().0.read_exact(&mut first).unwrap();
-            first[0]
+            let _ = greeted.send(first[0]);
         });
         assert!(get(&url, None, Auth::Basic, "*/*").is_err());
         // 22 is a TLS handshake record: the client's hello.
-        assert_eq!(greeted.join().unwrap(), 22);
+        assert_eq!(greeting.recv_timeout(Duration::from_secs(10)), Ok(22));
     }
 
     #[test]
