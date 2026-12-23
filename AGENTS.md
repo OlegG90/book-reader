@@ -40,7 +40,7 @@ The reading part of the frontend (BookView, touch, appearance, layout, page labe
   fingerprint, a window's current book. The backend resolves them, so book content can't make the app
   read arbitrary files.
 - **Keyboard shortcuts must work in any keyboard layout.** Use `e.key` when it is a printable ASCII
-  character, else `e.code` (see `src/keys.ts`).
+  character, else, for a letter or the comma, `e.code` (see `src/keys.ts`).
 - Icons come from the sprite in `index.html` via `icon(name)` (`src/icons.ts`).
 - Colours, fonts and radii are tokens on `:root` in `style.css`, defined per theme (light, sepia,
   dark). Don't hard-code colours in rules.

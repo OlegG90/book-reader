@@ -22,21 +22,17 @@ export type Command =
 
 type Key = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey'> & Partial<Pick<KeyboardEvent, 'code'>>
 
-/** Keys named by where they sit (a US keyboard), so shortcuts work in any layout. */
-const BY_POSITION: Record<string, string> = { Comma: ',', Equal: '=', Minus: '-' }
-
 /**
  * The key as the shortcuts name it: what it types when that is Latin (so
- * AZERTY's or QWERTZ's letters stay theirs), else its place on a US keyboard
- * (T is T in a Ukrainian layout too); letters in lower case; other keys
- * (arrows, Space, F11, numpad +) by what they are.
+ * AZERTY's or QWERTZ's letters stay theirs), else, for a letter or the comma,
+ * its place on a US keyboard (T is T in a Ukrainian layout too); letters in
+ * lower case; other keys (arrows, F11, dead keys) by what they are.
  */
 function shortcutKey(e: Key) {
-  if (/^[\x20-\x7e]$/.test(e.key)) return e.key.toLowerCase()
-  const code = e.code ?? ''
-  if (code.startsWith('Key')) return code.slice(3).toLowerCase()
-  if (code in BY_POSITION) return BY_POSITION[code]
-  return e.key.length === 1 ? e.key.toLowerCase() : e.key
+  if (e.key.length > 1) return e.key
+  if (/[\x20-\x7e]/.test(e.key)) return e.key.toLowerCase()
+  if (e.code?.startsWith('Key')) return e.code.slice(3).toLowerCase()
+  return e.code === 'Comma' ? ',' : e.key
 }
 
 /** Maps a key press to a reader command; `null` leaves it to the browser. */
