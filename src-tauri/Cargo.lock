@@ -335,7 +335,7 @@ dependencies = [
  "encoding_rs",
  "keyring",
  "lopdf",
- "md-5 0.10.6",
+ "md-5 0.11.0",
  "quick-xml 0.41.0",
  "rand 0.9.5",
  "serde",
