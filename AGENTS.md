@@ -75,8 +75,8 @@ Every change goes through a branch and a pull request; nothing is committed to `
    the merge, sync `main`, delete the branch and set the ticket to `done`.
 
 Pull requests of Dependabot need no ticket. The maintainer merges them once the checks are green; one that
-needs changes in the code gets a ticket first. On their branches
-the Android app is only compiled, without the signing key, so there is no APK to install.
+needs changes in the code gets a ticket first. On their branches the Android app is only compiled, without
+the signing key, so there is no APK to install.
 
 A milestone closes when the maintainer has walked its scenario in a real build, not when the tests pass. A
 change of concept stops new tasks and goes back to the spec.
@@ -104,9 +104,10 @@ npm run clean            # removes dist and src-tauri/target
 - **Toolchain:** Node.js, Rust (MSVC), and Visual Studio Build Tools with the C++ workload. For ARM64,
   also LLVM (`winget install LLVM.LLVM`): the TLS library (ring, under rustls) compiles C with clang, and
   `src-tauri/.cargo/config.toml` points at `C:/Program Files/LLVM`.
-- **Dev profile:** the dev app keeps its settings and positions in `src-tauri/target/debug/breader.json`.
-  A release exe keeps them in `breader.json` next to itself, or in `%APPDATA%` if that folder is
-  read-only. `npm run clean` deletes the dev app's settings and positions with the build.
+- **Dev profile:** the dev app keeps its settings, positions and first library folder in
+  `src-tauri/.dev-data/debug`, and another build from `target` in a folder of its own there; `npm run clean`
+  leaves them. An exe copied elsewhere keeps `breader.json` next to itself, or in `%APPDATA%` if that
+  folder is read-only.
 - **CI** runs on every pull request: types, both test suites, clippy, `clean` with a new build of the page,
   and an audit of the dependencies.
 - **Vite** watches only the page: `vite.config.ts` ignores `src-tauri`, `docs` and `samples`, and limits

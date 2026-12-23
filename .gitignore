@@ -6,7 +6,8 @@ dist/
 target/
 src-tauri/gen/schemas/
 
-# Local app data written next to the exe during development
+# Local app data of a development build
+.dev-data/
 breader.json
 
 # Editors / OS
