@@ -42,8 +42,12 @@ describe('commandFor', () => {
     expect(at('б', 'Comma', { ctrlKey: true })).toBe('settings')
     expect(at('щ', 'KeyO', { ctrlKey: true })).toBe('open')
     expect(at(' ', 'Space')).toBe('next')
-    // A Latin layout keeps its letters: AZERTY's "m" (where US has ",") is M.
+    // A Latin layout keeps its letters: AZERTY's "m" (where US has ";") is M.
     expect(at('m', 'Semicolon')).toBe('toggleFlow')
     expect(at('a', 'KeyQ')).toBeNull()
+    // German keys where US has "-" and "=", and a key an input method took.
+    expect(at('ß', 'Minus', { ctrlKey: true })).toBeNull()
+    expect(at('Dead', 'Equal', { ctrlKey: true })).toBeNull()
+    expect(at('Process', 'KeyT')).toBeNull()
   })
 })
