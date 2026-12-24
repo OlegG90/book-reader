@@ -66,6 +66,8 @@ export interface ReadingView {
   open(): Promise<void>
   /** Writes an unsaved position, if any. Never throws. */
   flush(): Promise<void>
+  /** `Remember reading position` went on: saves the place on screen, without waiting for a page turn. */
+  rememberPlace(): void
   close(): void
   relocated(location: Relocation): void
   /** Bookmarks the current page, or removes the bookmark that is there. */
@@ -91,12 +93,21 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
   let pendingSave: PendingSave | null = null
   let saveTimer: number | undefined
 
+  /** Whether this window remembers where the reader is: not with the setting off, nor with `--no-save`. */
+  const remembers = () => deps.getSettings().savePositions && !noSave
+
   /** Saves the position after a short pause, so turning pages quickly writes once. */
-  function scheduleSave(save: PendingSave) {
-    if (!deps.getSettings().savePositions || noSave) return
-    pendingSave = save
+  function scheduleSave({ cfi, fraction }: Position) {
+    if (!remembers()) return
+    pendingSave = { fingerprint, position: { cfi, fraction } }
     clearTimeout(saveTimer)
     saveTimer = window.setTimeout(flushSave, SAVE_DELAY_MS)
+  }
+
+  /** Saves the place on screen, as a page turn would. */
+  function rememberPlace() {
+    const location = book?.view.lastLocation
+    if (location) scheduleSave(location)
   }
 
   /** Writes a waiting position now (before closing, or when the pause ends). */
@@ -111,6 +122,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     book: () => book,
     fingerprint: () => fingerprint,
     syncOff: () => deps.getSettings().disabledModules.includes(MODULE.progressSync),
+    remembers,
   })
 
   /** Reads the window's book as a file for foliate-js. */
@@ -239,7 +251,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
 
   /** Follows a page turn: the progress row, the chapter, the bookmark button, and a save of the new position. */
   function relocated(location: Relocation) {
-    const { fraction, cfi, tocItem } = location
+    const { fraction, tocItem } = location
     const percent = Math.round(fraction * 100)
     $('progress-fill').style.width = `${fraction * 100}%`
     showTrackAt(fraction)
@@ -251,8 +263,8 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     highlightToc(tocItem?.href)
     updateBookmarkButton()
     if (restoring) return
-    scheduleSave({ fingerprint, position: { cfi, fraction } })
-    if (!noSave) sync.markDirty()
+    scheduleSave(location)
+    sync.markDirty()
   }
 
   let currentTocHref: string | undefined
@@ -331,6 +343,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
   return {
     sync,
     flush: flushSave,
+    rememberPlace,
     get book() {
       return book
     },

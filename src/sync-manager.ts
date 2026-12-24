@@ -20,12 +20,14 @@ export interface SyncDeps {
   fingerprint: () => string
   /** The progress-sync module is turned off: never touch the network. */
   syncOff: () => boolean
+  /** The window remembers where the reader is; when it doesn't, the place stays out of sync too. */
+  remembers: () => boolean
 }
 
 export interface SyncManager {
   /** Asks the sync server whether another device read on, and offers to jump there. */
   pull(): Promise<void>
-  /** Hands the position to the sync engine if it moved; the engine sends it
+  /** Hands the position to the sync engine if it moved and the window remembers it; the engine sends it
   and retries each transport that fails on its own. */
   push(): Promise<void>
   /** Jumps to the offered position, falling back to its share read. */
@@ -80,7 +82,7 @@ export function createSyncManager(deps: SyncDeps): SyncManager {
   }
 
   async function push() {
-    if (deps.syncOff()) return
+    if (deps.syncOff() || !deps.remembers()) return
     const location = deps.book()?.view.lastLocation
     const synced = document
     const fingerprint = deps.fingerprint()

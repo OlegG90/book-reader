@@ -4,10 +4,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 /** What the backend answers: the window's book (null on the library screen). */
 let current: unknown = null
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: vi.fn(async (command: string) => (command === 'current_book' ? current : command === 'read_book' ? new ArrayBuffer(0) : null)),
+  invoke: vi.fn(async (command: string) => {
+    if (command === 'current_book') return current
+    if (command === 'read_book') return new ArrayBuffer(0)
+    if (command === 'get_bookmarks') return []
+    if (command === 'sync_document') return 'doc'
+    return command === 'sync_pull' ? { offer: null, push: false } : null
+  }),
 }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }))
-vi.mock('reader-core/foliate-js/ui/tree.js', () => ({ createTOCView: vi.fn() }))
+vi.mock('reader-core/foliate-js/ui/tree.js', () => ({ createTOCView: vi.fn(() => ({ element: document.createElement('div'), setCurrentHref: vi.fn() })) }))
 vi.mock('./platform', () => ({ setReading: vi.fn() }))
 /** The book being laid out: settles when the test says so; its events go to `events`. */
 let settle: (view: unknown) => void = () => {}
@@ -27,13 +33,13 @@ const { createReadingView } = await import('./reading-view')
 const IDS = 'bookmark-button bookmark-count bookmark-list bookmarks-empty bottombar error progress progress-chapter progress-done progress-fill progress-knob progress-ticks progress-where stage start toc-author toc-title toc-tree topbar-author topbar-book sync-bar sync-text'
 
 /** A reading view over the page's elements, recording when it shows the library. */
-function setup() {
+function setup(settings: { savePositions?: boolean } = {}) {
   document.body.innerHTML = IDS.split(' ')
     .map(id => `<div id="${id}"></div>`)
     .join('')
   const library = vi.fn(async () => {})
   const reading = createReadingView({
-    getSettings: () => ({ flow: 'paginated', swipePages: true, savePositions: true, offerLibrary: false, disabledModules: [] }) as never,
+    getSettings: () => ({ flow: 'paginated', swipePages: true, savePositions: true, offerLibrary: false, disabledModules: [], ...settings }) as never,
     settingsReady: Promise.resolve(),
     currentBookStyle: () => ({}) as never,
     showLibraryScreen: library,
@@ -92,5 +98,35 @@ describe('open', () => {
     expect(destroy).toHaveBeenCalled()
     expect(reading.book).toBeNull()
     expect(reading.opening).toBe(false)
+  })
+})
+
+describe('Remember reading position', () => {
+  it('off, keeps the place from this device and from sync; on again, saves the one on screen', async () => {
+    current = { fileName: 'a.fb2', fingerprint: 'fp', position: null, noSave: false, offer: null }
+    const { invoke } = await import('@tauri-apps/api/core')
+    const calls = (name: string) => vi.mocked(invoke).mock.calls.filter(([command]) => command === name).map(([, args]) => args)
+    vi.mocked(invoke).mockClear()
+    const settings = { savePositions: false }
+    const { reading } = setup(settings)
+    const opened = reading.open()
+    await tick()
+    const place = { cfi: 'epubcfi(/6/4)', fraction: 0.6 }
+    settle({ view: { lastLocation: place }, title: 'A', author: '', toc: [], chapterStarts: () => [], setSwipe: vi.fn(), destroy: vi.fn() })
+    await opened
+    await tick()
+
+    events.relocate(place)
+    await reading.flush()
+    await reading.sync.push()
+    expect(calls('save_position')).toEqual([])
+    expect(calls('sync_queue_position')).toEqual([])
+
+    settings.savePositions = true
+    reading.rememberPlace()
+    await reading.flush()
+    await reading.sync.push()
+    expect(calls('save_position')).toEqual([{ fingerprint: 'fp', position: place }])
+    expect(calls('sync_queue_position')).toEqual([{ document: 'doc', fingerprint: 'fp', ...place }])
   })
 })
