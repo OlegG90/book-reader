@@ -116,7 +116,7 @@ Inherited from Simple Reader unless noted:
   - Both off: nothing syncs, which the status line says; a cloud that isn't connected hides (it would carry nothing), and a connected one stays only to be disconnected.
   - With no row left to show, the Sync tab and its navigation item hide, and the page on it moves to Modules.
 - Settings › System groups its rows: **Library** (the library folder with **Change…** and **Organize…**, the offer for books from elsewhere, and on Windows closing the library to the tray), **History** (how many books Continue reading shows, clearing the history); file types and the interface font (Classical — Lora with Cormorant Garamond headings — or System, or Georgia, Cambria, Segoe UI, Calibri on Windows) stand on their own.
-- Desktop: each book opens in its own window (as in Simple Reader); the settings there are a page over the window (from Aa's **All settings…**).
+- Desktop: each book opens in its own window (as in Simple Reader), also when it is launched while the app is still starting; a book already open comes forward instead, and a message says why if a window can't be opened. The settings there are a page over the window (from Aa's **All settings…**).
 - **Close the library to the tray** (a setting, off by default, in Settings › System, Windows only): closing the library window hides it behind an icon in the notification area, and the app keeps running and syncing even with no window on screen. Book windows close as usual. A click on the icon (or its **Show library**), opening the library from a book window, or launching the exe again without a book brings the window back and takes the icon away; the icon's **Quit** closes every window, each saving as it goes.
 
 ### File naming

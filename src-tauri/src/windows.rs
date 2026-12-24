@@ -8,10 +8,12 @@ use crate::store::WindowGeometry;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 #[cfg(desktop)]
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Window};
+#[cfg(desktop)]
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 #[cfg(desktop)]
 const DEFAULT_WIDTH: f64 = 1100.0;
@@ -138,6 +140,7 @@ pub(crate) fn focus_showing(app: &AppHandle, path: &Path, except: Option<&str>) 
 /// shows that book; then that window comes forward instead (and, from the
 /// start, reads it again). The library window stays the library: the book gets
 /// a window of its own. A phone has one window, so there the book opens in it.
+/// Never on the main thread, as for `open_or_focus`.
 pub(crate) fn show_book(window: &Window, path: PathBuf, from_start: bool) {
     if cfg!(mobile) {
         return show_here(window, Some(path), from_start);
@@ -156,7 +159,7 @@ pub(crate) fn show_book(window: &Window, path: PathBuf, from_start: bool) {
     // A `--no-save` library window passes that on to the books it opens.
     let launch = Launch { file: Some(path), no_save: current.no_save, from_start };
     if current.file.is_none() {
-        let _ = open_window(window.app_handle(), launch);
+        open_or_tell(window.app_handle(), launch);
         return;
     }
     windows.insert(window.label(), launch);
@@ -184,9 +187,12 @@ pub(crate) fn saving_window(windows: &ReaderWindows, window: &Window) -> Result<
 /// Opens a window for `launch`, or brings forward the one already showing its
 /// file (or, without a file, the library window).
 ///
-/// Every command that can get here must be `async`: a sync command runs on the
-/// main thread, and building a window there deadlocks on Windows.
+/// Never on the main thread, where building a window deadlocks on Windows: a
+/// command that can get here must be `async`, and an event handler starts a thread.
 pub(crate) fn open_or_focus(app: &AppHandle, launch: Launch) -> tauri::Result<()> {
+    // One at a time, so a book asked for twice in a row finds its first window.
+    static OPENING: Mutex<()> = Mutex::new(());
+    let _opening = OPENING.lock().unwrap();
     let focused = match launch.file.as_deref() {
         Some(file) => focus_showing(app, file, None),
         None => focus_window(app, app.state::<ReaderWindows>().library_window()),
@@ -195,6 +201,40 @@ pub(crate) fn open_or_focus(app: &AppHandle, launch: Launch) -> tauri::Result<()
         return Ok(());
     }
     open_window(app, launch)
+}
+
+/// Opens a window as `open_or_focus` does, and says so in a message when it can't.
+fn open_or_tell(app: &AppHandle, launch: Launch) {
+    #[cfg(desktop)]
+    let name = launch.file.as_deref().map_or("The library".into(), paths::file_name);
+    if let Err(e) = open_or_focus(app, launch) {
+        #[cfg(desktop)]
+        app.dialog().message(format!("{name} could not be opened: {e}")).title("Book Reader").kind(MessageDialogKind::Error).show(|_| {});
+        #[cfg(mobile)]
+        eprintln!("The window could not be opened: {e}");
+    }
+}
+
+/// Set once the app's first window is there.
+static STARTED: OnceLock<()> = OnceLock::new();
+
+/// Opens the app's first window, as the app starts.
+pub(crate) fn open_first(app: &AppHandle, launch: Launch) -> tauri::Result<()> {
+    open_window(app, launch)?;
+    let _ = STARTED.set(());
+    Ok(())
+}
+
+/// Opens what a second launch of the app asked for. Its message can arrive
+/// while the first window is still being built, so this waits for that window
+/// on a thread of its own.
+#[cfg(desktop)]
+pub(crate) fn open_forwarded(app: &AppHandle, launch: Launch) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        STARTED.wait();
+        open_or_tell(&app, launch);
+    });
 }
 
 /// Blocks the WebView context menu in every frame (the app has no editing),
@@ -211,7 +251,8 @@ const NO_CONTEXT_MENU_SCRIPT: &str =
 const QUIET_RESIZE_OBSERVER_SCRIPT: &str =
     "addEventListener('error', e => { if (String(e.message).includes('ResizeObserver loop')) { e.preventDefault(); e.stopImmediatePropagation(); } });";
 
-pub(crate) fn open_window(app: &AppHandle, launch: Launch) -> tauri::Result<()> {
+/// Builds a window for `launch`; one that can't be built doesn't count as open.
+fn open_window(app: &AppHandle, launch: Launch) -> tauri::Result<()> {
     static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
     let label = format!("reader-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
     let first = app.webview_windows().is_empty();
@@ -223,13 +264,14 @@ pub(crate) fn open_window(app: &AppHandle, launch: Launch) -> tauri::Result<()> 
         .initialization_script_for_all_frames(NO_CONTEXT_MENU_SCRIPT)
         .initialization_script(QUIET_RESIZE_OBSERVER_SCRIPT);
     #[cfg(desktop)]
-    return place_on_desktop(app, builder, first);
+    let opened = place_on_desktop(app, builder, first);
     // A phone has one full-screen window.
     #[cfg(mobile)]
-    {
+    let opened = {
         let _ = first;
         builder.build().map(|_| ())
-    }
+    };
+    opened.inspect_err(|_| app.state::<ReaderWindows>().remove(&label))
 }
 
 /// Sizes and places a desktop window: the first one where the last window
