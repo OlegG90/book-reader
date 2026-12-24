@@ -192,7 +192,8 @@ pub(crate) fn saving_window(windows: &ReaderWindows, window: &Window) -> Result<
 pub(crate) fn open_or_focus(app: &AppHandle, launch: Launch) -> tauri::Result<()> {
     // One at a time, so a book asked for twice in a row finds its first window.
     static OPENING: Mutex<()> = Mutex::new(());
-    let _opening = OPENING.lock().unwrap();
+    // It guards no data, so a panic while a window opened doesn't stop later ones.
+    let _opening = OPENING.lock().unwrap_or_else(|e| e.into_inner());
     let focused = match launch.file.as_deref() {
         Some(file) => focus_showing(app, file, None),
         None => focus_window(app, app.state::<ReaderWindows>().library_window()),
@@ -205,13 +206,13 @@ pub(crate) fn open_or_focus(app: &AppHandle, launch: Launch) -> tauri::Result<()
 
 /// Opens a window as `open_or_focus` does, and says so in a message when it can't.
 fn open_or_tell(app: &AppHandle, launch: Launch) {
-    #[cfg(desktop)]
     let name = launch.file.as_deref().map_or("The library".into(), paths::file_name);
     if let Err(e) = open_or_focus(app, launch) {
+        let message = format!("{name} could not be opened: {e}");
         #[cfg(desktop)]
-        app.dialog().message(format!("{name} could not be opened: {e}")).title("Book Reader").kind(MessageDialogKind::Error).show(|_| {});
+        app.dialog().message(message).title("Book Reader").kind(MessageDialogKind::Error).show(|_| {});
         #[cfg(mobile)]
-        eprintln!("The window could not be opened: {e}");
+        eprintln!("{message}");
     }
 }
 
@@ -255,7 +256,6 @@ const QUIET_RESIZE_OBSERVER_SCRIPT: &str =
 fn open_window(app: &AppHandle, launch: Launch) -> tauri::Result<()> {
     static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
     let label = format!("reader-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
-    let first = app.webview_windows().is_empty();
     app.state::<ReaderWindows>().insert(&label, launch);
 
     let theme = app.state::<Store>().read(|s| s.settings.get("theme").cloned());
@@ -264,20 +264,18 @@ fn open_window(app: &AppHandle, launch: Launch) -> tauri::Result<()> {
         .initialization_script_for_all_frames(NO_CONTEXT_MENU_SCRIPT)
         .initialization_script(QUIET_RESIZE_OBSERVER_SCRIPT);
     #[cfg(desktop)]
-    let opened = place_on_desktop(app, builder, first);
+    let opened = place_on_desktop(app, builder);
     // A phone has one full-screen window.
     #[cfg(mobile)]
-    let opened = {
-        let _ = first;
-        builder.build().map(|_| ())
-    };
+    let opened = builder.build().map(|_| ());
     opened.inspect_err(|_| app.state::<ReaderWindows>().remove(&label))
 }
 
 /// Sizes and places a desktop window: the first one where the last window
 /// was (if that is still on a screen), later ones cascaded by Windows.
 #[cfg(desktop)]
-fn place_on_desktop(app: &AppHandle, builder: WebviewWindowBuilder<tauri::Wry, AppHandle>, first: bool) -> tauri::Result<()> {
+fn place_on_desktop(app: &AppHandle, builder: WebviewWindowBuilder<tauri::Wry, AppHandle>) -> tauri::Result<()> {
+    let first = app.webview_windows().is_empty();
     let geometry = app.state::<Store>().read(|s| s.window.clone());
     let mut builder = builder.title("Book Reader").min_inner_size(400.0, 300.0).visible(false);
     builder = match &geometry {
