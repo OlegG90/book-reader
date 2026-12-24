@@ -27,14 +27,14 @@ export interface SyncDeps {
 export interface SyncManager {
   /** Asks the sync server whether another device read on, and offers to jump there. */
   pull(): Promise<void>
-  /** Hands the position to the sync engine if it moved; the engine sends it
+  /** Hands the position to the sync engine if it moved and the window remembers it; the engine sends it
   and retries each transport that fails on its own. */
   push(): Promise<void>
   /** Jumps to the offered position, falling back to its share read. */
   jump(): Promise<void>
   /** Hides the offer without jumping. */
   hide(): void
-  /** The position moved: the next push sends it. */
+  /** The position moved: the next push sends it, if the window remembers it. */
   markDirty(): void
   /** Forgets the book: no offer, nothing to push. */
   reset(): void

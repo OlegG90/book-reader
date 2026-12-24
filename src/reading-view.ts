@@ -66,6 +66,8 @@ export interface ReadingView {
   open(): Promise<void>
   /** Writes an unsaved position, if any. Never throws. */
   flush(): Promise<void>
+  /** `Remember reading position` went on: saves the place on screen, without waiting for a page turn. */
+  rememberPlace(): void
   close(): void
   relocated(location: Relocation): void
   /** Bookmarks the current page, or removes the bookmark that is there. */
@@ -100,6 +102,12 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     pendingSave = save
     clearTimeout(saveTimer)
     saveTimer = window.setTimeout(flushSave, SAVE_DELAY_MS)
+  }
+
+  /** `Remember reading position` went on: the place on screen is saved, as sync sends it too. */
+  function rememberPlace() {
+    const location = book?.view.lastLocation
+    if (location) scheduleSave({ fingerprint, position: { cfi: location.cfi, fraction: location.fraction } })
   }
 
   /** Writes a waiting position now (before closing, or when the pause ends). */
@@ -335,6 +343,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
   return {
     sync,
     flush: flushSave,
+    rememberPlace,
     get book() {
       return book
     },

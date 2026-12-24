@@ -685,6 +685,7 @@ function applySettings(changes: Partial<Settings>) {
   }
   if ('volumeKeys' in changes || 'brightnessSwipe' in changes) setReading(!!open, settings)
   if ('swipePages' in changes) open?.setSwipe(settings.swipePages)
+  if (changes.savePositions) reading.rememberPlace()
   if ('historyLength' in changes && !open) void library.refreshRecent()
   if ('uiFont' in changes) applyTheme()
   applyCapabilities()
