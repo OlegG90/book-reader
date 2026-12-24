@@ -97,17 +97,17 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
   const remembers = () => deps.getSettings().savePositions && !noSave
 
   /** Saves the position after a short pause, so turning pages quickly writes once. */
-  function scheduleSave(save: PendingSave) {
+  function scheduleSave({ cfi, fraction }: Position) {
     if (!remembers()) return
-    pendingSave = save
+    pendingSave = { fingerprint, position: { cfi, fraction } }
     clearTimeout(saveTimer)
     saveTimer = window.setTimeout(flushSave, SAVE_DELAY_MS)
   }
 
-  /** `Remember reading position` went on: the place on screen is saved, as sync sends it too. */
+  /** Saves the place on screen, as a page turn would. */
   function rememberPlace() {
     const location = book?.view.lastLocation
-    if (location) scheduleSave({ fingerprint, position: { cfi: location.cfi, fraction: location.fraction } })
+    if (location) scheduleSave(location)
   }
 
   /** Writes a waiting position now (before closing, or when the pause ends). */
@@ -251,7 +251,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
 
   /** Follows a page turn: the progress row, the chapter, the bookmark button, and a save of the new position. */
   function relocated(location: Relocation) {
-    const { fraction, cfi, tocItem } = location
+    const { fraction, tocItem } = location
     const percent = Math.round(fraction * 100)
     $('progress-fill').style.width = `${fraction * 100}%`
     showTrackAt(fraction)
@@ -263,7 +263,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     highlightToc(tocItem?.href)
     updateBookmarkButton()
     if (restoring) return
-    scheduleSave({ fingerprint, position: { cfi, fraction } })
+    scheduleSave(location)
     sync.markDirty()
   }
 

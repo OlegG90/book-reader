@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 /** What the backend answers: the window's book (null on the library screen). */
 let current: unknown = null
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: vi.fn(async (command: string) => (command === 'current_book' ? current : command === 'read_book' ? new ArrayBuffer(0) : null)),
+  invoke: vi.fn(async (command: string) => {
+    if (command === 'current_book') return current
+    if (command === 'read_book') return new ArrayBuffer(0)
+    if (command === 'get_bookmarks') return []
+    if (command === 'sync_document') return 'doc'
+    return command === 'sync_pull' ? { offer: null, push: false } : null
+  }),
 }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }))
 vi.mock('reader-core/foliate-js/ui/tree.js', () => ({ createTOCView: vi.fn(() => ({ element: document.createElement('div'), setCurrentHref: vi.fn() })) }))
@@ -101,13 +107,6 @@ describe('Remember reading position', () => {
     const { invoke } = await import('@tauri-apps/api/core')
     const calls = (name: string) => vi.mocked(invoke).mock.calls.filter(([command]) => command === name).map(([, args]) => args)
     vi.mocked(invoke).mockClear()
-    vi.mocked(invoke).mockImplementation(async (command: string) => {
-      if (command === 'current_book') return current
-      if (command === 'read_book') return new ArrayBuffer(0)
-      if (command === 'get_bookmarks') return []
-      if (command === 'sync_document') return 'doc'
-      return command === 'sync_pull' ? { offer: null, push: false } : null
-    })
     const settings = { savePositions: false }
     const { reading } = setup(settings)
     const opened = reading.open()

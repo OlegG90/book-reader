@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BookView } from 'reader-core'
-import { createSyncManager, timeAgo } from './sync-manager'
+import { createSyncManager, timeAgo, type SyncDeps } from './sync-manager'
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }))
@@ -25,13 +25,9 @@ describe('createSyncManager', () => {
     invokeMock.mockImplementation(() => Promise.reject(new Error('no backend')))
   })
 
-  const manager = (syncOff = false) =>
-    createSyncManager({
-      book: () => null,
-      fingerprint: () => 'fp',
-      syncOff: () => syncOff,
-      remembers: () => true,
-    })
+  const manager = (deps: Partial<SyncDeps> = {}) =>
+    createSyncManager({ book: () => null, fingerprint: () => 'fp', syncOff: () => false, remembers: () => true, ...deps })
+  const book = { view: { lastLocation: { cfi: 'a', fraction: 0.5 } } } as unknown as BookView
 
   it('hides the offer bar', () => {
     document.getElementById('sync-bar')!.hidden = false
@@ -50,8 +46,7 @@ describe('createSyncManager', () => {
   })
 
   it('hands a moved position to the engine once', async () => {
-    const book = { view: { lastLocation: { cfi: 'a', fraction: 0.5 } } } as unknown as BookView
-    const sync = createSyncManager({ book: () => book, fingerprint: () => 'fp', syncOff: () => false, remembers: () => true })
+    const sync = manager({ book: () => book })
     invokeMock.mockImplementation((command: string) => {
       if (command === 'sync_document') return Promise.resolve('doc1')
       if (command === 'sync_pull') return Promise.resolve({ offer: null, push: false })
@@ -69,8 +64,7 @@ describe('createSyncManager', () => {
 
   it('hands the position over again when the engine could not take it', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const book = { view: { lastLocation: { cfi: 'a', fraction: 0.5 } } } as unknown as BookView
-    const sync = createSyncManager({ book: () => book, fingerprint: () => 'fp', syncOff: () => false, remembers: () => true })
+    const sync = manager({ book: () => book })
     let refuse = true
     invokeMock.mockImplementation((command: string) => {
       if (command === 'sync_document') return Promise.resolve('doc1')
@@ -88,9 +82,8 @@ describe('createSyncManager', () => {
   })
 
   it('sends no position while the window remembers none, but still offers another device\'s', async () => {
-    const book = { view: { lastLocation: { cfi: 'a', fraction: 0.5 } } } as unknown as BookView
     let remembers = false
-    const sync = createSyncManager({ book: () => book, fingerprint: () => 'fp', syncOff: () => false, remembers: () => remembers })
+    const sync = manager({ book: () => book, remembers: () => remembers })
     invokeMock.mockImplementation((command: string) => {
       if (command === 'sync_document') return Promise.resolve('doc1')
       // The place saved here before the setting went off is newer than the server's.
@@ -111,7 +104,7 @@ describe('createSyncManager', () => {
 
   it('stays quiet when progress sync is turned off', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const sync = manager(true)
+    const sync = manager({ syncOff: () => true })
     sync.markDirty()
     await expect(sync.pull()).resolves.toBeUndefined()
     await expect(sync.push()).resolves.toBeUndefined()

@@ -34,7 +34,7 @@ export interface SyncManager {
   jump(): Promise<void>
   /** Hides the offer without jumping. */
   hide(): void
-  /** The position moved: the next push sends it, if the window remembers it. */
+  /** The position moved: the next push sends it. */
   markDirty(): void
   /** Forgets the book: no offer, nothing to push. */
   reset(): void
