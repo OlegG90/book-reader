@@ -82,7 +82,7 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
         if let Command::Open { launch, .. } = cli::parse(argv.into_iter().skip(1), Path::new(&cwd)) {
-            let _ = windows::open_or_focus(app, launch);
+            windows::open_forwarded(app, launch);
         }
     }));
     platform::Active::plugins(builder)
@@ -183,8 +183,10 @@ pub fn run() {
             }
             #[cfg(desktop)]
             WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
-                if let Some(path) = paths.first() {
-                    windows::show_book(window, path.clone(), false);
+                if let Some(path) = paths.first().cloned() {
+                    // The book may need a window, which can't be built in an event handler.
+                    let window = window.clone();
+                    std::thread::spawn(move || windows::show_book(&window, path, false));
                 }
             }
             _ => {}
@@ -205,7 +207,7 @@ pub fn run() {
             sync_cmds::start_engine(app.handle());
             #[cfg(windows)]
             watch::start(app.handle());
-            windows::open_window(app.handle(), launch)?;
+            windows::open_first(app.handle(), launch)?;
             Ok(())
         })
         .run(tauri::generate_context!())
