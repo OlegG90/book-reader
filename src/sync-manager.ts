@@ -20,6 +20,8 @@ export interface SyncDeps {
   fingerprint: () => string
   /** The progress-sync module is turned off: never touch the network. */
   syncOff: () => boolean
+  /** The window remembers where the reader is; when it doesn't, the place stays out of sync too. */
+  remembers: () => boolean
 }
 
 export interface SyncManager {
@@ -80,7 +82,7 @@ export function createSyncManager(deps: SyncDeps): SyncManager {
   }
 
   async function push() {
-    if (deps.syncOff()) return
+    if (deps.syncOff() || !deps.remembers()) return
     const location = deps.book()?.view.lastLocation
     const synced = document
     const fingerprint = deps.fingerprint()

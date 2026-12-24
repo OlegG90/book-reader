@@ -30,6 +30,7 @@ describe('createSyncManager', () => {
       book: () => null,
       fingerprint: () => 'fp',
       syncOff: () => syncOff,
+      remembers: () => true,
     })
 
   it('hides the offer bar', () => {
@@ -50,7 +51,7 @@ describe('createSyncManager', () => {
 
   it('hands a moved position to the engine once', async () => {
     const book = { view: { lastLocation: { cfi: 'a', fraction: 0.5 } } } as unknown as BookView
-    const sync = createSyncManager({ book: () => book, fingerprint: () => 'fp', syncOff: () => false })
+    const sync = createSyncManager({ book: () => book, fingerprint: () => 'fp', syncOff: () => false, remembers: () => true })
     invokeMock.mockImplementation((command: string) => {
       if (command === 'sync_document') return Promise.resolve('doc1')
       if (command === 'sync_pull') return Promise.resolve({ offer: null, push: false })
@@ -69,7 +70,7 @@ describe('createSyncManager', () => {
   it('hands the position over again when the engine could not take it', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const book = { view: { lastLocation: { cfi: 'a', fraction: 0.5 } } } as unknown as BookView
-    const sync = createSyncManager({ book: () => book, fingerprint: () => 'fp', syncOff: () => false })
+    const sync = createSyncManager({ book: () => book, fingerprint: () => 'fp', syncOff: () => false, remembers: () => true })
     let refuse = true
     invokeMock.mockImplementation((command: string) => {
       if (command === 'sync_document') return Promise.resolve('doc1')
@@ -84,6 +85,28 @@ describe('createSyncManager', () => {
     await sync.push()
     expect(invokeMock.mock.calls.filter(call => call[0] === 'sync_queue_position')).toHaveLength(2)
     warn.mockRestore()
+  })
+
+  it('sends no position while the window remembers none, but still offers another device\'s', async () => {
+    const book = { view: { lastLocation: { cfi: 'a', fraction: 0.5 } } } as unknown as BookView
+    let remembers = false
+    const sync = createSyncManager({ book: () => book, fingerprint: () => 'fp', syncOff: () => false, remembers: () => remembers })
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'sync_document') return Promise.resolve('doc1')
+      // The place saved here before the setting went off is newer than the server's.
+      if (command === 'sync_pull') return Promise.resolve({ offer: { cfi: 'b', fraction: 0.7, device: 'Phone', time: Date.now() }, push: true })
+      if (command === 'sync_queue_position') return Promise.resolve()
+      throw new Error(`unexpected ${command}`)
+    })
+    const queued = () => invokeMock.mock.calls.filter(call => call[0] === 'sync_queue_position').length
+    await sync.pull()
+    expect(document.getElementById('sync-bar')!.hidden).toBe(false)
+    sync.markDirty()
+    await sync.push()
+    expect(queued()).toBe(0)
+    remembers = true
+    await sync.push()
+    expect(queued()).toBe(1)
   })
 
   it('stays quiet when progress sync is turned off', async () => {

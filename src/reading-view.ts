@@ -91,9 +91,12 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
   let pendingSave: PendingSave | null = null
   let saveTimer: number | undefined
 
+  /** Whether this window remembers where the reader is: not with the setting off, nor with `--no-save`. */
+  const remembers = () => deps.getSettings().savePositions && !noSave
+
   /** Saves the position after a short pause, so turning pages quickly writes once. */
   function scheduleSave(save: PendingSave) {
-    if (!deps.getSettings().savePositions || noSave) return
+    if (!remembers()) return
     pendingSave = save
     clearTimeout(saveTimer)
     saveTimer = window.setTimeout(flushSave, SAVE_DELAY_MS)
@@ -111,6 +114,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     book: () => book,
     fingerprint: () => fingerprint,
     syncOff: () => deps.getSettings().disabledModules.includes(MODULE.progressSync),
+    remembers,
   })
 
   /** Reads the window's book as a file for foliate-js. */
@@ -252,7 +256,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     updateBookmarkButton()
     if (restoring) return
     scheduleSave({ fingerprint, position: { cfi, fraction } })
-    if (!noSave) sync.markDirty()
+    sync.markDirty()
   }
 
   let currentTocHref: string | undefined
