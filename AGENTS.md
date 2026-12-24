@@ -103,7 +103,8 @@ npm run clean            # removes dist and src-tauri/target
 
 - **Toolchain:** Node.js, Rust (MSVC), and Visual Studio Build Tools with the C++ workload. For ARM64,
   also LLVM (`winget install LLVM.LLVM`): the TLS library (ring, under rustls) compiles C with clang, and
-  `src-tauri/.cargo/config.toml` points at `C:/Program Files/LLVM`.
+  `src-tauri/.cargo/config.toml` points at `C:/Program Files/LLVM`. Cargo reads that file only when it runs
+  in `src-tauri`; with `--manifest-path` from the root it doesn't find clang.
 - **Dev profile:** the dev app keeps its settings, positions and first library folder in
   `src-tauri/.dev-data/debug`, and another build from `target` in a folder of its own there; `npm run clean`
   leaves them. An exe copied elsewhere keeps `breader.json` next to itself, or in `%APPDATA%` if that
