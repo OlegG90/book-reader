@@ -98,6 +98,7 @@ cd src-tauri && cargo clippy --all-targets
 npm run build:x64        # src-tauri/target/x86_64-pc-windows-msvc/release/breader.exe
 npm run build:arm64      # src-tauri/target/aarch64-pc-windows-msvc/release/breader.exe
 npm run build            # this machine's architecture
+npm run build:fast       # without LTO, to try a change: src-tauri/target/fast/breader.exe
 npm run clean            # removes dist and src-tauri/target
 ```
 
@@ -109,6 +110,8 @@ npm run clean            # removes dist and src-tauri/target
   `src-tauri/.dev-data/debug`, and another build from `target` in a folder of its own there; `npm run clean`
   leaves them. An exe copied elsewhere keeps `breader.json` next to itself, or in `%APPDATA%` if that
   folder is read-only.
+- `npm run build:fast` rebuilds in seconds after an edit, `npm run build` in minutes. Try changes in the fast
+  build; releases come from the full one.
 - **CI** runs on every pull request: types, both test suites, clippy, `clean` with a new build of the page,
   and an audit of the dependencies.
 - **Vite** watches only the page: `vite.config.ts` ignores `src-tauri`, `docs` and `samples`, and limits

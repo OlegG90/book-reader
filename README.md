@@ -37,6 +37,7 @@ npx tauri dev -- -- samples/alice-in-wonderland.epub  # dev mode with a sample b
 npm test                 # frontend (vitest) and backend unit tests
 npm run build:win        # portable x64 exe: src-tauri/target/x86_64-pc-windows-msvc/release/breader.exe
 npm run build            # this machine's architecture: src-tauri/target/release/breader.exe
+npm run build:fast       # the same without LTO, quick to rebuild, to try a change: src-tauri/target/fast/breader.exe
 npm run clean            # remove build outputs (dist, src-tauri/target)
 ```
 
