@@ -495,6 +495,12 @@ body.library-mode .reader-only {
   text-align: center;
 }
 
+/* A book is being replaced: its places are looked for */
+.book-grid[aria-busy='true'] {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
 .book-grid .cover:has(img) {
   padding: 0;
 }
@@ -2310,6 +2316,12 @@ dialog.confirm::backdrop {
 dialog.confirm h2 {
   margin: 0 0 8px;
   font-size: 20px;
+}
+
+dialog.confirm label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 
 dialog.confirm .buttons {

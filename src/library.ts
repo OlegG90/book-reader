@@ -94,6 +94,21 @@ export function sortBooks(books: LibraryBook[], sort: Sort): LibraryBook[] {
   return [...books].sort(COMPARE[sort])
 }
 
+/** What a book and its repaired copy have in common: the title, the authors in any order, and the place in a series. */
+const nameOf = (book: LibraryBook) =>
+  fold([book.title.trim(), book.series ?? '', book.seriesIndex ?? '', ...[...book.authors].sort()].join('\n'))
+
+/** The library's repaired copies, for `fixedCopyOf`: the newest of each book. */
+export function fixedCopies(books: LibraryBook[]): Map<string, LibraryBook> {
+  // Oldest first, so the newest stays.
+  return new Map(sortBooks(books.filter(b => b.repaired), 'added').reverse().map(b => [nameOf(b), b]))
+}
+
+/** The repaired copy that can take the place of an EPUB, unless the book is one itself. */
+export function fixedCopyOf(book: LibraryBook, copies: Map<string, LibraryBook>): LibraryBook | undefined {
+  return copies.size && !book.repaired && book.format === 'EPUB' ? copies.get(nameOf(book)) : undefined
+}
+
 /** "Discworld #3", "Discworld", or "". */
 export function seriesLabel(book: LibraryBook): string {
   if (!book.series) return ''

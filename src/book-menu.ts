@@ -78,22 +78,37 @@ export function closePopup() {
 /** The open question, if any. */
 let asking: HTMLDialogElement | null = null
 
+/** A question's words: its title, what will happen, the button that does it, and a choice to tick (off at first). */
+interface Question {
+  title: string
+  text: string
+  confirm: string
+  option?: string
+}
+
 /**
  * Asks before something that can't be taken back from inside the app:
  * resolves true for `confirm`, false for Cancel or Esc.
  */
-export function confirmDialog({ title, text, confirm }: { title: string; text: string; confirm: string }): Promise<boolean> {
+export async function confirmDialog(question: Question): Promise<boolean> {
+  return (await confirmWithOption(question)) !== null
+}
+
+/** Asks like `confirmDialog`: resolves whether the option was ticked, or null for Cancel or Esc. */
+export function confirmWithOption({ title, text, confirm, option }: Question): Promise<boolean | null> {
   return new Promise(resolve => {
     const dialog = el('dialog', { className: 'confirm' })
+    const tick = el('input', { type: 'checkbox' })
     const done = (yes: boolean) => {
       asking = null
       dialog.close()
       dialog.remove()
-      resolve(yes)
+      resolve(yes ? tick.checked : null)
     }
     dialog.append(
       el('h2', { textContent: title }),
       el('p', { className: 'muted', textContent: text }),
+      option ? el('label', {}, tick, option) : '',
       el(
         'p',
         { className: 'buttons' },

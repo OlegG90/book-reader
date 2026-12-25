@@ -278,6 +278,12 @@ fn pull_all_clouds(store: &Store, books: &LibraryBooks, transports: &[&dyn Trans
     merge_cloud_positions(store, &enabled_now, &library)
 }
 
+/// Takes what other devices read meanwhile from the clouds. Offline, the
+/// positions stay as they are.
+pub(crate) fn freshen_positions(store: &Store, books: &LibraryBooks) {
+    let _ = pull_all_clouds(store, books, &transports());
+}
+
 /// Merges these clouds' positions files into the local positions; books in
 /// `library` never opened here take the cloud's place too. Returns how many
 /// books changed.
@@ -671,6 +677,12 @@ fn position_jobs<'a>(
         cfi: cfi.into(),
         fraction,
     })
+}
+
+/// A position as a job for each cloud. KOSync, which knows a book by its
+/// file, hears of it when the book is read on.
+pub(crate) fn cloud_position_jobs(store: &Store, fingerprint: &str, position: &Position) -> Vec<Job> {
+    position_jobs(&enabled_ids(store), fingerprint, None, &position.cfi, position.fraction).collect()
 }
 
 /// Marks books as read to the end: each one's position becomes 100% (its place

@@ -229,7 +229,7 @@ fn follow_reading(store: &Store, library: &LibraryBooks) -> CmdResult<()> {
 }
 
 /// A library book as the history keeps it, when it joins from another device.
-fn history_entry(entry: &Entry, root: &Path) -> RecentBook {
+pub(crate) fn history_entry(entry: &Entry, root: &Path) -> RecentBook {
     RecentBook {
         path: entry.absolute(root),
         title: entry.book.title.clone(),
