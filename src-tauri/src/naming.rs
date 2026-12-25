@@ -170,6 +170,7 @@ mod tests {
             series_index: index.map(Into::into),
             language: None,
             annotation: None,
+            repaired: false,
         };
         template_path(&book, extension)
     }

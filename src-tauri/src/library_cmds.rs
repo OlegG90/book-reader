@@ -251,6 +251,8 @@ pub(crate) struct LibraryBook {
     /// When the book came into the library (ms), for "recently added".
     added: u64,
     has_cover: bool,
+    /// A copy the EPUB repair tool made (see `metadata::Book`).
+    repaired: bool,
     /// Its format is turned off in Modules: shown, but it won't open.
     disabled: bool,
 }
@@ -304,6 +306,7 @@ pub(crate) fn scan_library(
                     fraction: s.positions.get(&e.fingerprint).map(|p| p.fraction),
                     added: e.added,
                     has_cover: e.cover.is_some(),
+                    repaired: e.book.repaired,
                 }
             })
             .collect()
@@ -387,6 +390,7 @@ pub(crate) struct BookDetails {
     series_index: Option<String>,
     language: Option<String>,
     annotation: Option<String>,
+    repaired: bool,
     path: String,
     size: u64,
     format: String,
@@ -423,6 +427,7 @@ fn book_details_for(store: &Store, books: &LibraryBooks, fingerprint: &str) -> C
         series: entry.book.series.clone(),
         series_index: entry.book.series_index.clone(),
         language: entry.book.language.clone(),
+        repaired: entry.book.repaired,
         annotation,
         path: entry.path.clone(),
         size: entry.size,
@@ -506,6 +511,7 @@ mod tests {
                     series_index: Some("1".into()),
                     language: Some("en".into()),
                     annotation: annotation.map(str::to_string),
+                    repaired: true,
                 },
                 cover: Some("fp1.jpg".into()),
                 added: 0,
@@ -537,6 +543,7 @@ mod tests {
         assert_eq!(d.series.as_deref(), Some("S"));
         assert_eq!(d.series_index.as_deref(), Some("1"));
         assert_eq!(d.language.as_deref(), Some("en"));
+        assert!(d.repaired);
         assert_eq!(d.annotation.as_deref(), Some("Blurb."));
         assert_eq!(d.path, "Author/Book.epub");
         assert_eq!(d.size, 10);

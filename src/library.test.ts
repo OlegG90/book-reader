@@ -13,6 +13,7 @@ const book = (overrides: Partial<LibraryBook>): LibraryBook => ({
   fraction: null,
   added: 0,
   hasCover: false,
+  repaired: false,
   disabled: false,
   ...overrides,
 })

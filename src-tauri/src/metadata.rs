@@ -121,6 +121,9 @@ pub struct Book {
     /// The book's own blurb, when the file carries one.
     #[serde(default)]
     pub annotation: Option<String>,
+    /// The file is a copy that `tools/epub_repair.py` made and marked "Fixed".
+    #[serde(default)]
+    pub repaired: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -309,6 +312,7 @@ pub(crate) fn epub<R: Read + Seek>(file: R) -> io::Result<Metadata> {
                         (Some("calibre:series"), Some(v)) => meta.book.series = Some(clean(&v)).filter(|s| !s.is_empty()),
                         (Some("calibre:series_index"), Some(v)) => meta.book.series_index = Some(series_number(&v)),
                         (Some("cover"), Some(v)) => cover_id = Some(v),
+                        (Some("book-reader:repair"), Some(v)) => meta.book.repaired = v == "Fixed",
                         _ => {}
                     }
                     in_collection = attr(e, "property").as_deref() == Some("belongs-to-collection") && attr(e, "refines").is_none();
@@ -576,6 +580,17 @@ mod tests {
         assert_eq!(meta.book.series.as_deref(), Some("Discworld"));
         assert_eq!(meta.book.series_index.as_deref(), Some("3"));
         assert_eq!(meta.cover, Some(Cover { bytes: b"JPEG".to_vec(), ext: "jpg".into() }));
+    }
+
+    #[test]
+    fn epub_repair_mark() {
+        let repaired = |meta: &str| {
+            let opf = format!("<package><metadata>{meta}</metadata><manifest/></package>");
+            epub(Cursor::new(make_epub(&opf, &[]))).unwrap().book.repaired
+        };
+        assert!(repaired(r#"<meta name="book-reader:repair" content="Fixed"/>"#));
+        assert!(!repaired(r#"<meta name="book-reader:repair" content=""/>"#));
+        assert!(!repaired(""));
     }
 
     #[test]

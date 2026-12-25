@@ -318,7 +318,7 @@ mod tests {
                 size: 1,
                 modified: 0,
                 fingerprint: name.to_string(),
-                book: crate::metadata::Book { title: name.to_string(), authors: Vec::new(), series: None, series_index: None, language: None, annotation: None },
+                book: crate::metadata::Book { title: name.to_string(), authors: Vec::new(), series: None, series_index: None, language: None, annotation: None, repaired: false },
                 cover: None,
                 added: 0,
             })

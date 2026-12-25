@@ -14,6 +14,8 @@ export interface LibraryBook {
   /** When the book came into the library (ms). */
   added: number
   hasCover: boolean
+  /** A copy the EPUB repair tool made: its broken paragraphs are joined. */
+  repaired: boolean
   /** Its format is turned off in Settings › Modules: listed, but it won't open. */
   disabled: boolean
 }

@@ -89,7 +89,7 @@ pub fn organize_plan(root: &Path, books: &[Entry]) -> io::Result<Vec<(Entry, Str
 
 /// Bumped when `Entry` gains fields, so old caches rescan once instead of
 /// serving stale metadata.
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 
 #[derive(Default, Serialize, Deserialize)]
 struct CacheFile {
@@ -117,15 +117,17 @@ impl Cache {
         self.dir.join("covers")
     }
 
+    /// What the last scan of `root` saved, by any version of the app
+    /// (nothing for another folder).
+    fn read(&self, root: &Path) -> Option<CacheFile> {
+        let bytes = fs::read(self.index()).ok()?;
+        serde_json::from_slice::<CacheFile>(&bytes).ok().filter(|c| c.root == root)
+    }
+
     /// The books found by the last scan of `root` (empty for another folder,
     /// or for a cache written before the current entry shape).
     pub fn load(&self, root: &Path) -> Vec<Entry> {
-        fs::read(self.index())
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<CacheFile>(&bytes).ok())
-            .filter(|c| c.root == root && c.version == CACHE_VERSION)
-            .map(|c| c.books)
-            .unwrap_or_default()
+        self.read(root).filter(|c| c.version == CACHE_VERSION).map(|c| c.books).unwrap_or_default()
     }
 
     fn save(&self, root: &Path, books: &[Entry]) -> io::Result<()> {
@@ -142,12 +144,14 @@ impl Cache {
 /// listed, also one whose format is turned off in Modules: it stays visible
 /// (and keeps its added date) but refuses to open.
 pub fn scan(root: &Path, cache: &Cache, progress: &mut dyn FnMut(usize)) -> io::Result<Vec<Entry>> {
-    let cached = cache.load(root);
-    let unchanged = |books: &[Entry]| books == cached.as_slice();
+    let saved = cache.read(root).unwrap_or_default();
+    // An older cache still knows when each book came; the rest is read anew.
+    let cached: &[Entry] = if saved.version == CACHE_VERSION { &saved.books } else { &[] };
+    let unchanged = |books: &[Entry]| books == cached;
     // A book seen before (even under another name, after Organize) keeps its
     // date; on the very first scan the files' own dates are all there is.
-    let first_scan = cached.is_empty();
-    let added_before: HashMap<&str, u64> = cached.iter().map(|e| (e.fingerprint.as_str(), e.added)).collect();
+    let first_scan = saved.books.is_empty();
+    let added_before: HashMap<&str, u64> = saved.books.iter().map(|e| (e.fingerprint.as_str(), e.added)).collect();
     let previous: HashMap<&str, &Entry> = cached.iter().map(|e| (e.path.as_str(), e)).collect();
     let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let mut files = Vec::new();
@@ -278,6 +282,20 @@ mod tests {
         let books = scan(&root, &cache, &mut |_| {}).unwrap();
         assert!(!books.is_empty());
         assert!(!cache.load(&root).is_empty(), "the rescan sticks");
+    }
+
+    #[test]
+    fn an_older_cache_is_read_anew_but_keeps_the_dates() {
+        let (dir, root) = library_with_samples();
+        let cache = Cache::new(dir.path().join("cache"));
+        let mut old = scan(&root, &cache, &mut |_| {}).unwrap();
+        old[0].added = 1_234;
+        old[0].book.title = "Stale".into();
+        let file = CacheFile { version: CACHE_VERSION - 1, root: root.clone(), books: old };
+        fs::write(cache.index(), serde_json::to_vec(&file).unwrap()).unwrap();
+        let books = scan(&root, &cache, &mut |_| {}).unwrap();
+        assert_eq!(books[0].added, 1_234);
+        assert!(books[0].book.title.contains("Alice"));
     }
 
     #[test]

@@ -66,6 +66,7 @@ interface BookDetails {
   seriesIndex: string | null
   language: string | null
   annotation: string | null
+  repaired: boolean
   path: string
   size: number
   format: string
@@ -163,15 +164,24 @@ interface Card {
   menu: MenuItem[]
 }
 
+/** A small picture in a card's last line that says something about its book. */
+function cardMark(name: string, label: string, ...classes: string[]): HTMLElement {
+  const mark = icon(name)
+  mark.classList.add('card-mark', ...classes)
+  mark.title = label
+  mark.setAttribute('role', 'img')
+  mark.setAttribute('aria-label', label)
+  return mark
+}
+
 /** A small cloud mark for a book's card; nothing without a state. */
 export function cloudMark(place: CloudPlace | undefined): HTMLElement | string {
-  if (!place) return ''
-  const mark = icon(CLOUD_MARKS[place].icon)
-  mark.classList.add('cloud-mark', place)
-  mark.title = CLOUD_MARKS[place].label
-  mark.setAttribute('role', 'img')
-  mark.setAttribute('aria-label', CLOUD_MARKS[place].label)
-  return mark
+  return place ? cardMark(CLOUD_MARKS[place].icon, CLOUD_MARKS[place].label, 'cloud-mark', place) : ''
+}
+
+/** The mark of a copy the EPUB repair tool made; nothing for any other book. */
+export function fixedMark(repaired: boolean): HTMLElement | string {
+  return repaired ? cardMark('wrench', 'Fixed: a repaired copy') : ''
 }
 
 /** The library window: Continue reading, the book grid with its search and filters, Organize, book details and the cloud download offer. */
@@ -543,6 +553,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
         'span',
         { className: 'meta' },
         cloudMark(cloudStates[book.fingerprint]),
+        fixedMark(book.repaired),
         [book.format, book.disabled ? 'turned off' : progress].filter(Boolean).join(' · '),
       ),
     )
@@ -846,6 +857,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     if (details.series) row('Series', details.series + (details.seriesIndex ? ` #${details.seriesIndex}` : ''))
     if (details.language) row('Language', details.language)
     row('Format', details.format || '—')
+    if (details.repaired) row('Repair', 'Fixed')
     row('File', details.path)
     row('Size', formatSize(details.size))
     row('Fingerprint', details.fingerprint)
