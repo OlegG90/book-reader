@@ -124,10 +124,11 @@ impl Cache {
         serde_json::from_slice::<CacheFile>(&bytes).ok().filter(|c| c.root == root)
     }
 
-    /// The books found by the last scan of `root` (empty for another folder,
-    /// or for a cache written before the current entry shape).
+    /// The books found by the last scan of `root` (empty for another folder).
+    /// An older version's list counts too: right after an update the app must
+    /// not take the library for empty, or a cloud would send its books again.
     pub fn load(&self, root: &Path) -> Vec<Entry> {
-        self.read(root).filter(|c| c.version == CACHE_VERSION).map(|c| c.books).unwrap_or_default()
+        self.read(root).map(|c| c.books).unwrap_or_default()
     }
 
     fn save(&self, root: &Path, books: &[Entry]) -> io::Result<()> {
@@ -278,7 +279,7 @@ mod tests {
         std::fs::create_dir_all(cache.dir.join("covers")).unwrap();
         let old = serde_json::json!({ "root": root, "books": [] });
         std::fs::write(cache.index(), serde_json::to_vec(&old).unwrap()).unwrap();
-        assert!(cache.load(&root).is_empty(), "unknown versions rescan");
+        assert!(cache.load(&root).is_empty());
         let books = scan(&root, &cache, &mut |_| {}).unwrap();
         assert!(!books.is_empty());
         assert!(!cache.load(&root).is_empty(), "the rescan sticks");
@@ -293,6 +294,7 @@ mod tests {
         old[0].book.title = "Stale".into();
         let file = CacheFile { version: CACHE_VERSION - 1, root: root.clone(), books: old };
         fs::write(cache.index(), serde_json::to_vec(&file).unwrap()).unwrap();
+        assert_eq!(cache.load(&root).len(), 2, "until the scan the old list stands");
         let books = scan(&root, &cache, &mut |_| {}).unwrap();
         assert_eq!(books[0].added, 1_234);
         assert!(books[0].book.title.contains("Alice"));
