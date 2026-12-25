@@ -127,6 +127,12 @@ pub fn refused(server: &str) -> String {
     format!("{server} didn't accept the user name or password")
 }
 
+/// What a server that limits requests reads as. CWA does after three logins in
+/// a minute, and then turns down the right password too.
+pub fn too_many(server: &str) -> String {
+    format!("{server} takes no more requests for now: wait a minute, then try again")
+}
+
 /// GET from the source's server, with its login; failures read as sentences.
 fn fetch(source: &Source, url: &str, accept: &str) -> Result<Reply, String> {
     if !on_server(source, url) {
@@ -136,6 +142,7 @@ fn fetch(source: &Source, url: &str, accept: &str) -> Result<Reply, String> {
     match reply.status {
         200..=299 => Ok(reply),
         401 | 403 => Err(refused(&source.name)),
+        429 => Err(too_many(&source.name)),
         404 => Err(format!("{} has nothing at {url}", source.name)),
         status => Err(format!("{} answered with an error ({status})", source.name)),
     }
