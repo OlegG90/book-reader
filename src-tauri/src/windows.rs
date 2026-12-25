@@ -294,8 +294,9 @@ fn place_on_desktop(app: &AppHandle, builder: WebviewWindowBuilder<tauri::Wry, A
     window.show()
 }
 
-/// Sets the saved theme (and its black page, if chosen) before the first paint so the window never flashes
-/// the wrong colours; the frontend takes over once its settings load.
+/// Sets the saved theme (and its black page, if chosen) before the first
+/// paint so the window never flashes the wrong colours; the frontend takes
+/// over once its settings load.
 fn theme_script(theme: Option<&str>, pure_black: bool) -> String {
     let resolved = match theme {
         Some(t @ ("light" | "dark" | "sepia")) => format!("'{t}'"),

@@ -11,7 +11,7 @@ export interface PanelValues extends Appearance {
   offerLibrary: boolean
   /** Desktop: closing the library window hides it in the tray (read by the backend, tray.rs). */
   libraryToTray: boolean
-  /** Android: the dark theme's page is black, which an OLED screen shows with its pixels off. */
+  /** Android: the dark theme's page is black, which an OLED screen shows with its pixels off (also read by the backend, windows.rs). */
   pureBlack: boolean
   /** Android: the volume keys turn pages. */
   volumeKeys: boolean
@@ -185,10 +185,11 @@ interface AppearanceExtras {
 }
 
 /**
- * The appearance controls: theme swatches (on a phone also "Pure black"), font and size, line spacing and
- * length, and (with `extras`) the book's flow and a way to all settings. Used
- * in the Aa pop-up while reading and on the settings page. Every change goes
- * to `onChange` with just the changed values; `show` refreshes the controls.
+ * The appearance controls: theme swatches (on a phone also "Pure black"),
+ * font and size, line spacing and length, and (with `extras`) the book's flow
+ * and a way to all settings. Used in the Aa pop-up while reading and on the
+ * settings page. Every change goes to `onChange` with just the changed values;
+ * `show` refreshes the controls.
  */
 export function createAppearancePanel(
   host: HTMLElement,

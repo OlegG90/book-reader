@@ -78,8 +78,9 @@
 }
 
 :root[data-theme='dark'][data-pure-black] {
-  --surface: #1e1c1c;
   --panel: #141313;
+  /* The softer text leaves less for the muted one */
+  --muted: color-mix(in srgb, var(--fg) 64%, transparent);
   /* Shadows don't show on black: a line marks a panel's edge instead */
   --line: color-mix(in srgb, var(--fg) 20%, transparent);
   --shadow: 0 0 0 1px #ffffff24;
@@ -2299,6 +2300,11 @@ dialog.confirm {
 
 dialog.confirm::backdrop {
   background: color-mix(in srgb, #2d2b2b 30%, transparent);
+}
+
+/* The grey above would light a black page up */
+:root[data-theme='dark'][data-pure-black] dialog.confirm::backdrop {
+  background: #00000080;
 }
 
 dialog.confirm h2 {
