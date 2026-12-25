@@ -132,7 +132,8 @@ mod tests {
 
     #[test]
     fn no_app_data_keeps_exe_dir() {
-        let gone = Path::new(r"Z:\does\not\exist");
-        assert_eq!(state_file(Some(gone), None), gone.join(FILE_NAME));
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("does-not-exist");
+        assert_eq!(state_file(Some(&gone), None), gone.join(FILE_NAME));
     }
 }
