@@ -79,12 +79,18 @@ class Rules(unittest.TestCase):
 
     def test_a_short_line_before_a_capital_stands_alone(self):
         for before, after in (('3 травня 1901-го', 'За останній рік він'), ('Марта', 'Марта зачинила двері'),
-                              ('Рада - збори міста', 'Рух - газета'), ('Того самого дня', '— Ви прийшли')):
+                              ('Рада - збори міста', 'Рух - газета'), ('Того самого дня', '— Ви прийшли'),
+                              ('Генріх IV', 'Король вийшов'), ('Вітамін C', 'Його знайшли')):
             self.assertFalse(er.goes_on(before, after, width=50), (before, after))
         for before, after in (('Того ранку вони разом із сусідами вирушили', 'Дніпром на південь'),
                               ('сказала', 'вона.'), ('і поїхали до', 'Києва.'), ('Він кликав Марту,', 'Івана.'),
-                              ('Він сказав: «', 'Ходімо».')):
+                              ('Він сказав: «', 'Ходімо».'), ('Він гукнув "', 'Ходімо".'), ('Вони жили (у', 'Києві).')):
             self.assertTrue(er.goes_on(before, after, width=50), (before, after))
+
+    def test_line_width(self):
+        self.assertEqual(er.line_width([50] * 5 + [60] * 95), 60)
+        self.assertEqual(er.line_width([8] * 12 + [58] * 88), 29)
+        self.assertEqual(er.line_width([300] * 100), er.LONG_LINE)
 
     def test_verse(self):
         self.assertEqual(er.verse_lines(['далі.', 'Реве та стогне Дніпр широкий,', 'Сердитий вітер завива.',

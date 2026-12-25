@@ -31,6 +31,8 @@ BROKEN_SHARE = 0.10
 BROKEN_COUNT = 20
 # Wrapped prose has longer lines than this; shorter ones are verse.
 PROSE_LINE = 35
+# A line as long as this is no title, date or entry of a list, however long the others are.
+LONG_LINE = 90
 # A file longer than this (in characters) is split between paragraphs, or the reader opens it slowly.
 FILE_CHARS = 200_000
 
@@ -103,14 +105,23 @@ def verse_lines(lines):
     return found
 
 
-def was_full(before, after, width):
-    """Whether a printed line had no room for the next word, or stops where no line of its own can end."""
-    return (len(before) + 1 + len(after.split()[0]) >= width
-            or bool(re.search(r'(?:[,«“„(—–-]|(?:^|\s)[^\W\d_]{1,2})$', before)))
+def line_width(cut):
+    """How long nearly all of the broken lines are at least, from their lengths; a few scraps don't count."""
+    return min(LONG_LINE, max(sorted(cut)[len(cut) // 10], statistics.median(cut) / 2))
+
+
+def was_cut(before, after, width):
+    """Whether a line ends only because the next word had no room in it, or where no title or entry ends."""
+    if len(before) + 1 + len(after.split()[0]) >= width or re.search(r'(?:[,«“„(—–-]|(?:^|\s)["\'])$', before):
+        return True
+    # A small word such as "in" or "of" waits for the next one.
+    word = re.search(r'(?:^|[\s«“„"\'(])([^\W\d_]{1,2})$', before)
+    return word is not None and word[1].islower()
 
 
 def goes_on(before, after, in_verse=False, width=0):
-    """Whether the paragraph `after` is the rest of `before`, in a book whose broken lines are `width` long."""
+    """Whether the paragraph `after` is the rest of `before`, in a book whose broken lines are at least `width` long
+    (0: not known, any line may be a broken one)."""
     if CHAPTER.match(before) or CHAPTER.match(after) or is_caps(after):
         return False
     # A line with no letters is a number or a sign between two scenes, unless it is a piece of a sentence.
@@ -124,7 +135,7 @@ def goes_on(before, after, in_verse=False, width=0):
     if re.search(r'(?::|[:;,.!?][—–-]|\*)$', before):
         return False
     # A short line before a capital is one of its own: a date or a place over a scene, an entry of a list.
-    if not was_full(before, after, width):
+    if not was_cut(before, after, width):
         return False
     return not re.match(r'[—–-]\s', after) or before.endswith((',', '—'))
 
@@ -404,8 +415,8 @@ def runs(node):
 
 
 def survey(pages):
-    """How many paragraphs the book has, how many of them go on from another, and how long nearly all of the
-    broken lines are at least; stops when the book is sound."""
+    """How many paragraphs the book has, how many of them go on from another, and the width of its broken
+    lines; stops when the book is sound."""
     total, cut = 0, []
     for page in pages:
         for run in runs(page.body):
@@ -417,7 +428,7 @@ def survey(pages):
         raise NothingToRepair(f'its paragraphs are whole ({len(cut)} of {total} look broken)', result)
     if statistics.median(cut) < PROSE_LINE:
         raise NothingToRepair('its lines are short, this looks like verse', result)
-    return result, sorted(cut)[len(cut) // 10]
+    return result, line_width(cut)
 
 
 class Repair:
