@@ -188,6 +188,7 @@ When the app needs something SyncKit doesn't give:
 - To release:
   1. Bump the version on a branch, open a PR, and wait for the maintainer to merge it.
   2. Tag `main` with `vX.Y.Z` (annotated) and push the tag.
-  3. *Release* (`release.yml`) checks that the tag matches the version, then publishes
-     `breader-x64.exe`, `breader-arm64.exe` and the signed `book-reader-android.apk` to a GitHub Release.
+  3. *Release* (`release.yml`) checks that the tag matches the version, runs the tests and the builds side
+     by side, and once all of them pass publishes `breader-x64.exe`, `breader-arm64.exe` and the signed
+     `book-reader-android.apk` to a GitHub Release. No other workflow builds a tag.
 - Tags are cut from `main` only, after the merge.

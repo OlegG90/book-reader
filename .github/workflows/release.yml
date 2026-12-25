@@ -1,7 +1,8 @@
 # A pushed `v*` tag (cut from main after a merge) publishes a GitHub Release
 # with breader.exe for x64 and ARM64 and the signed Android APK. The tag must
-# match the version in src-tauri/Cargo.toml. A manual run ("Run workflow")
-# only uploads the files as artifacts.
+# match the version in src-tauri/Cargo.toml. The checks and the builds run side
+# by side, and `publish` waits for all of them, so a release is never partial.
+# A manual run ("Run workflow") only leaves the files as artifacts.
 name: Release
 
 on:
@@ -10,14 +11,12 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  windows:
-    # One x64 runner builds both: MSVC cross-compiles to ARM64.
+  test:
     runs-on: windows-latest
     env:
-      # Baked into google::CLIENT_ID/CLIENT_SECRET, as in windows.yml.
       GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
     steps:
@@ -39,42 +38,47 @@ jobs:
 
       - uses: ./.github/actions/setup
         with:
-          targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc
+          targets: x86_64-pc-windows-msvc
 
       - run: npm test
-      - run: npm run build:x64
-      - run: npm run build:arm64
 
-      - name: Collect the exes
+  exe:
+    # Both on x64 runners: MSVC cross-compiles to ARM64.
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+    runs-on: windows-latest
+    env:
+      # Baked into google::CLIENT_ID/CLIENT_SECRET, as in windows.yml.
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup
+        with:
+          targets: ${{ matrix.target }}
+
+      - run: npm run build:${{ matrix.arch }}
+
+      - name: Name the exe
         shell: pwsh
         run: |
           New-Item -ItemType Directory release -Force | Out-Null
-          Copy-Item src-tauri/target/x86_64-pc-windows-msvc/release/breader.exe release/breader-x64.exe
-          Copy-Item src-tauri/target/aarch64-pc-windows-msvc/release/breader.exe release/breader-arm64.exe
+          Copy-Item src-tauri/target/${{ matrix.target }}/release/breader.exe release/breader-${{ matrix.arch }}.exe
 
-      # Only a pushed tag publishes; a manual run never does, even from a tag.
-      - name: Publish the release
-        if: github.event_name == 'push'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: >
-          gh release create $env:TAG
-          release/breader-x64.exe release/breader-arm64.exe
-          --title "Book Reader $env:TAG"
-          --generate-notes
-
-      - name: Keep the exes (manual runs)
-        if: github.event_name != 'push'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
-          name: book-reader-windows
+          name: release-${{ matrix.arch }}
           path: release/
+          if-no-files-found: error
 
-  # The Android app, signed with the release key, added to the same release.
+  # The Android app, signed with the release key.
   android:
-    needs: windows
     runs-on: ubuntu-latest
     env:
       # Baked into google::CLIENT_ID, as in android.yml (the Android client has no secret).
@@ -114,16 +118,34 @@ jobs:
           if [ -z "$apk" ]; then echo "::error::No signed release APK was built"; exit 1; fi
           cp "$apk" release/book-reader-android.apk
 
-      - name: Add it to the release
-        if: github.event_name == 'push'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-android
+          path: release/
+          if-no-files-found: error
+
+  # Only a pushed tag publishes; a manual run never does, even from a tag.
+  publish:
+    if: github.event_name == 'push'
+    needs: [test, exe, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" release/book-reader-android.apk --clobber
-
-      - name: Keep the APK (manual runs)
-        if: github.event_name != 'push'
-        uses: actions/upload-artifact@v7
-        with:
-          name: book-reader-apk
-          path: release/
+        run: >
+          gh release create "$TAG"
+          release/breader-x64.exe release/breader-arm64.exe release/book-reader-android.apk
+          --verify-tag
+          --title "Book Reader $TAG"
+          --generate-notes

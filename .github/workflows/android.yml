@@ -5,9 +5,11 @@
 # repo, changed by hand from there (SystemPlugin.kt, the manifest, signing).
 name: Android
 
-# Every push that touches the app or what it is built from, on any branch.
+# Every push that touches the app or what it is built from, on any branch. A
+# tag is built by release.yml.
 on:
   push:
+    branches: ['**']
     paths: ['src/**', 'src-tauri/**', 'index.html', 'package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', '.github/workflows/android.yml']
   workflow_dispatch:
 
