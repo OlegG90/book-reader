@@ -154,10 +154,14 @@ fn find_with(
                     trouble = Some(Failure::answered(refused(server)));
                     break 'search;
                 }
-                // Asking on would only keep the limit up, and the version still
-                // looked for may be there.
-                429 if found.is_empty() || chosen.is_some() => return Err(Failure::answered(too_many(server))),
-                429 => break 'search,
+                // Asking on would only keep the limit up. A catalog already
+                // found will do, unless another version was chosen.
+                429 if !found.is_empty() && chosen.is_none() => break 'search,
+                429 => {
+                    // A login that is missing is the reason to tell, as waiting won't help.
+                    let refusal = trouble.filter(|t| found.is_empty() && t.message == refused(server));
+                    return Err(refusal.unwrap_or_else(|| Failure::answered(too_many(server))));
+                }
                 // Says more than a server out of order at another address.
                 401 | 403 => {
                     if trouble.as_ref().is_none_or(|t| t.offline) {
@@ -325,17 +329,28 @@ mod tests {
     #[test]
     fn a_server_that_limits_requests_is_asked_no_more() {
         let limited = "books.example takes no more requests for now: wait a minute, then try again";
-        for has_login in [false, true] {
+        for chosen in [None, Some(&[Version::V1][..])] {
             let asked = std::cell::Cell::new(0);
-            let error = find_with(&url("https://books.example/opds"), Some(&[Version::V1]), has_login, |_, _| {
+            let error = look(chosen, |_, _| {
                 asked.set(asked.get() + 1);
-                Ok(Reply::for_test(429, b""))
+                (429, "")
             });
-            assert_eq!((error.unwrap_err(), asked.get()), (Failure::answered(limited.into()), 1));
+            assert_eq!((error.unwrap_err().as_str(), asked.get()), (limited, 1));
         }
-        let one_then_limited = |path: &str, asked| if path == "/opds" && asked == Version::V2 { (200, JSON) } else if path == "/" { (404, "") } else { (429, "") };
+        let asked = std::cell::Cell::new(0);
+        let one_then_limited = |path: &str, version| match (path, version) {
+            ("/opds", Version::V2) => (200, JSON),
+            ("/", _) => (404, ""),
+            _ => {
+                asked.set(asked.get() + 1);
+                (429, "")
+            }
+        };
         assert_eq!(look(None, one_then_limited), Ok(vec![found(Version::V2, "/opds")]), "what was found is kept");
+        assert_eq!(asked.get(), 1);
         assert_eq!(look(Some(&[Version::V1]), one_then_limited).unwrap_err(), limited, "not that the server lacks it");
+        let refused_then_limited = look(None, |path, _| if path == "/" { (401, "") } else { (429, "") });
+        assert_eq!(refused_then_limited.unwrap_err(), "books.example didn't accept the user name or password");
     }
 
     #[test]
