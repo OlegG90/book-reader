@@ -23,7 +23,7 @@ breader --help
 ```
 
 Settings and reading positions are stored in `breader.json` next to the exe
-(or in `%APPDATA%ook-reader` if that folder is read-only).
+(or in `%APPDATA%\book-reader` if that folder is read-only).
 
 ## Development
 

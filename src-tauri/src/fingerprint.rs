@@ -115,6 +115,7 @@ mod tests {
 
     #[test]
     fn missing_file_is_an_error() {
-        assert!(fingerprint(Path::new(r"Z:\no\such\book.epub")).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        assert!(fingerprint(&dir.path().join("missing.epub")).is_err());
     }
 }
