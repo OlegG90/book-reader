@@ -523,14 +523,14 @@ body.library-mode .reader-only {
   font-size: 12px;
 }
 
-/* Where the book is in the clouds, before its format and progress. */
-.book-grid .meta .cloud-mark {
+/* Where the book is in the clouds and whether it is a repaired copy, before its format and progress. */
+.book-grid .meta .card-mark {
   display: inline-flex;
   margin-inline-end: 4px;
   vertical-align: -2px;
 }
 
-.book-grid .meta .cloud-mark .icon {
+.book-grid .meta .card-mark .icon {
   width: 12px;
   height: 12px;
 }

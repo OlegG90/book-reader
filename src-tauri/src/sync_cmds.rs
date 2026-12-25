@@ -1316,7 +1316,7 @@ mod tests {
                 size: content.len() as u64,
                 modified: 0,
                 fingerprint: crate::fingerprint::fingerprint(&path).unwrap(),
-                book: crate::metadata::Book { title: name.to_string(), authors: Vec::new(), series: None, series_index: None, language: None, annotation: None },
+                book: crate::metadata::Book { title: name.to_string(), authors: Vec::new(), series: None, series_index: None, language: None, annotation: None, repaired: false },
                 cover: None,
                 added: 0,
             });
@@ -1450,7 +1450,7 @@ mod tests {
             size: 1,
             modified: 0,
             fingerprint: fingerprint.into(),
-            book: crate::metadata::Book { title: fingerprint.into(), authors: Vec::new(), series: None, series_index: None, language: None, annotation: None },
+            book: crate::metadata::Book { title: fingerprint.into(), authors: Vec::new(), series: None, series_index: None, language: None, annotation: None, repaired: false },
             cover: None,
             added,
         }

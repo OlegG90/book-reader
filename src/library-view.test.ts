@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { cloudMark, createLibraryView, type LibraryDeps, type View } from './library-view'
+import { cloudMark, createLibraryView, fixedMark, type LibraryDeps, type View } from './library-view'
 import type { Settings } from './settings'
 
 function setup(view: View | null, catalogsBack = false, seriesBack = false, hasBook = false) {
@@ -78,7 +78,7 @@ describe('selection', () => {
 
   it('chooses the cards with a click while it lasts', () => {
     const { library } = setup('books')
-    const book = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, disabled: false }
+    const book = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, disabled: false }
     const card = library.bookCard(book, 'books')
     document.getElementById('library-books')!.append(card)
     document.getElementById('library-select')!.click()
@@ -99,5 +99,14 @@ describe('cloudMark', () => {
     expect(mark.title).toBe("Doesn't fit in the cloud")
     expect(mark.classList.contains('nofit')).toBe(true)
     expect((cloudMark('cloud') as HTMLElement).innerHTML).toContain('#i-cloud-check')
+  })
+})
+
+describe('fixedMark', () => {
+  it('marks only a repaired copy', () => {
+    expect(fixedMark(false)).toBe('')
+    const mark = fixedMark(true) as HTMLElement
+    expect(mark.getAttribute('aria-label')).toBe('Fixed: a repaired copy')
+    expect(mark.innerHTML).toContain('#i-wrench')
   })
 })
