@@ -7,11 +7,15 @@ use crate::modules;
 use crate::naming;
 use crate::paths;
 use crate::platform::{Active, Platform};
-use crate::store::Store;
+use crate::books::history_entry;
+use crate::clock::now_ms;
+use crate::store::{Job, Position, RecentBook, State as Kept, Store};
+use crate::sync_cmds::{cloud_position_jobs, SyncEngine};
 use crate::system_cmds::Originals;
 use crate::windows::{saving_window, show_book, ReaderWindows};
 use crate::CmdResult;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -521,6 +525,38 @@ mod tests {
         (dir, store, books)
     }
 
+    /// A history entry named by its fingerprint.
+    fn recent(fingerprint: &str, opened: u64) -> RecentBook {
+        RecentBook { path: format!("{fingerprint}.epub").into(), title: fingerprint.into(), author: String::new(), fingerprint: fingerprint.into(), opened }
+    }
+
+    fn at(cfi: &str, fraction: f64) -> Position {
+        Position { cfi: cfi.into(), fraction, time: 5, by: None }
+    }
+
+    #[test]
+    fn a_repaired_copy_takes_over_from_the_old_book() {
+        let mut s = Kept { recent: vec![recent("other", 9), recent("old", 7)], ..Default::default() };
+        s.positions.insert("old".into(), at("old place", 0.3));
+        let taken = take_over(&mut s, "old", recent("new", 0), Some(at("place", 0.31)), vec!["mark".into()]).unwrap();
+        assert_eq!((taken.cfi.as_str(), taken.fraction), ("place", 0.31));
+        assert!(taken.time > 5, "the copy's position is new to the clouds");
+        assert_eq!(s.positions["new"], taken);
+        assert_eq!(s.bookmarks["new"], serde_json::json!(["mark"]));
+        // Continue reading goes on with the copy, where the old book stood.
+        assert_eq!(s.recent, [recent("other", 9), recent("new", 7)]);
+    }
+
+    #[test]
+    fn a_repaired_copy_already_read_keeps_its_own_place() {
+        let mut s = Kept { recent: vec![recent("new", 9), recent("old", 7)], ..Default::default() };
+        s.positions.insert("new".into(), at("own", 0.6));
+        assert_eq!(take_over(&mut s, "old", recent("new", 0), Some(at("place", 0.31)), vec![]), None);
+        assert_eq!(s.positions["new"].cfi, "own");
+        assert!(s.bookmarks.is_empty());
+        assert_eq!(s.recent, [recent("new", 9), recent("old", 7)], "the old one leaves when its file is deleted");
+    }
+
     #[test]
     fn cloud_state_names_every_case() {
         let books: HashMap<String, crate::cloud::BookRecord> =
@@ -640,13 +676,29 @@ pub(crate) fn delete_library_books(
             }
         }
     }
+    delete_entries(&store, &books, &root, entries, &mut gone, &mut failed)?;
+    let _ = app.emit("library-updated", ());
+    if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
+}
+
+/// Deletes library books' files and takes them, and the books already `gone`,
+/// out of the history. Adds the deleted ones to `gone` and a sentence to
+/// `failed` for each file that stays.
+fn delete_entries(
+    store: &Store,
+    books: &LibraryBooks,
+    root: &Path,
+    entries: Vec<library::Entry>,
+    gone: &mut HashSet<String>,
+    failed: &mut Vec<String>,
+) -> CmdResult<()> {
     // The clouds keep the books until they are removed from them too (Removed
     // books); noted first, so the engine never downloads one back in between.
     store.update(|s| s.removed_here.extend(entries.iter().map(|e| e.fingerprint.clone()))).map_err(|e| e.to_string())?;
     let mut kept = HashSet::new();
     for entry in entries {
-        let path = entry.absolute(&root);
-        match delete_library_file(&root, &path) {
+        let path = entry.absolute(root);
+        match delete_library_file(root, &path) {
             Ok(()) => {
                 books.forget(&entry.path);
                 gone.insert(entry.fingerprint);
@@ -662,9 +714,94 @@ pub(crate) fn delete_library_books(
             s.removed_here.retain(|f| !kept.contains(f));
             s.recent.retain(|r| !gone.contains(&r.fingerprint));
         })
+        .map_err(|e| e.to_string())
+}
+
+/// A library book's file, for finding its places in another copy of it.
+#[tauri::command(async)]
+pub(crate) fn read_library_book(store: State<Store>, books: State<LibraryBooks>, key: String) -> CmdResult<Response> {
+    std::fs::read(books.path_of(&store, &key)?).map(Response::new).map_err(|e| e.to_string())
+}
+
+/// Where a book was left and what is bookmarked in it on this device.
+#[derive(Serialize)]
+pub(crate) struct Places {
+    position: Option<Position>,
+    bookmarks: Value,
+}
+
+#[tauri::command(async)]
+pub(crate) fn book_places(store: State<Store>, fingerprint: String) -> Places {
+    store.read(|s| Places {
+        position: s.positions.get(&fingerprint).cloned(),
+        bookmarks: s.bookmarks.get(&fingerprint).cloned().unwrap_or_else(|| Value::Array(vec![])),
+    })
+}
+
+/// Puts the repaired copy `new` in the place of the library book `old` (both
+/// by key): it takes over the reading position, unless it has one of its own,
+/// the bookmarks, and the place in Continue reading; then the old file is
+/// deleted like any library book, from the clouds too when `clouds` says so.
+/// The frontend found `position` and `bookmarks` in the copy's own text.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn replace_with_fixed(
+    app: AppHandle,
+    store: State<Store>,
+    books: State<LibraryBooks>,
+    windows: State<ReaderWindows>,
+    engine: State<SyncEngine>,
+    old: String,
+    new: String,
+    position: Option<Position>,
+    bookmarks: Vec<Value>,
+    clouds: bool,
+) -> CmdResult<()> {
+    let root = library_root(&store)?;
+    let (old, new) = (books.entry(&old)?, books.entry(&new)?);
+    if !new.book.repaired || old.fingerprint == new.fingerprint {
+        return Err("That is not a repaired copy of the book".into());
+    }
+    if !new.absolute(&root).is_file() {
+        return Err("The repaired copy is no longer in the library".into());
+    }
+    // An open window would go on saving places of its own.
+    if [&old, &new].iter().any(|entry| windows.showing(&entry.absolute(&root), None).is_some()) {
+        return Err("Close the book first".into());
+    }
+    let mut taken = None;
+    store
+        .update(|s| taken = take_over(s, &old.fingerprint, history_entry(&new, &root), position, bookmarks))
         .map_err(|e| e.to_string())?;
+    let mut jobs = taken.map_or_else(Vec::new, |p| cloud_position_jobs(&store, &new.fingerprint, &p));
+    let (mut gone, mut failed) = (HashSet::new(), Vec::new());
+    let fingerprint = old.fingerprint.clone();
+    let deleted = delete_entries(&store, &books, &root, vec![old], &mut gone, &mut failed);
+    if clouds && gone.contains(&fingerprint) {
+        jobs.push(Job::Remove { fingerprint });
+    }
+    engine.queue(&store, jobs);
     let _ = app.emit("library-updated", ());
+    deleted?;
     if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
+}
+
+/// Gives a book's position, bookmarks and place in the history to the copy
+/// that replaces it. A copy that was read already keeps its own position.
+/// Returns the position it took.
+fn take_over(s: &mut Kept, old: &str, new: RecentBook, position: Option<Position>, bookmarks: Vec<Value>) -> Option<Position> {
+    let fingerprint = new.fingerprint.clone();
+    if !bookmarks.is_empty() {
+        s.bookmarks.insert(fingerprint.clone(), Value::Array(bookmarks));
+    }
+    let known = s.in_history(&fingerprint);
+    if let Some(book) = s.recent.iter_mut().find(|r| r.fingerprint == old).filter(|_| !known) {
+        *book = RecentBook { opened: book.opened, ..new };
+    }
+    let position = position.filter(|_| !s.positions.contains_key(&fingerprint))?;
+    let position = Position { time: now_ms(), by: None, ..position };
+    s.positions.insert(fingerprint, position.clone());
+    Some(position)
 }
 
 #[derive(Serialize, Default)]

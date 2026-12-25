@@ -1,19 +1,21 @@
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { el } from 'reader-core'
-import { confirmDialog, onLongPress, showMenu, type MenuItem } from './book-menu'
+import { confirmDialog, confirmWithOption, onLongPress, showMenu, type MenuItem } from './book-menu'
 import {
   SORTS,
   SORT_LABELS,
   STATUSES,
   STATUS_LABELS,
   filterBooks,
+  fixedCopyOf,
   seriesLabel,
   sortBooks,
   statusOf,
   type LibraryBook,
   type Status,
 } from './library'
+import { placesInFile, type Places } from './carry-over'
 import { deleteFileNote, isAndroid } from './platform'
 import { Selection } from './selection'
 import type { Settings } from './settings'
@@ -519,6 +521,8 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
       void invoke('open_library_book', { key: book.key, fromStart }).catch(e => deps.showOpenError(book.title, e))
     // A book read before: continue where it was, or start over (asked); a new one just opens.
     const details = { label: 'Book details', action: () => void showBookDetails(book.fingerprint, book.title) }
+    const fixed = fixedCopyOf(book, libraryBooks)
+    const replace = fixed ? [{ label: 'Replace with fixed copy…', action: () => void replaceWithFixed(book, fixed) }] : []
     const choices: MenuItem[] =
       status === 'new'
         ? [{ label: 'Open', action: () => open() }, details]
@@ -530,7 +534,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     const card = {
       title: book.title,
       fingerprint: book.fingerprint,
-      menu: [...choices.filter(c => c !== details), details, ...bulkChoices(page, book.key, book.fingerprint, book.title, status !== 'finished')],
+      menu: [...choices.filter(c => c !== details), details, ...replace, ...bulkChoices(page, book.key, book.fingerprint, book.title, status !== 'finished')],
     }
     if (page) cards[page].set(book.key, card)
     const button = el(
@@ -828,6 +832,35 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     // The library redraws on "library-updated".
     const books = fromRecent ? { keys: [], recent: keys } : { keys, recent: [] }
     await invoke('delete_library_books', books).catch(e => deps.showError(one ? `Can't delete “${title}”` : "Can't delete the books", e))
+  }
+
+  /**
+   * Puts a repaired copy in the place of its original, after asking: the
+   * position and bookmarks go over to the same text in the copy, and the
+   * original's file is deleted (from the clouds too, if the reader ticks it).
+   */
+  async function replaceWithFixed(book: LibraryBook, fixed: LibraryBook) {
+    const clouds = await confirmWithOption({
+      title: `Replace “${book.title}” with its fixed copy?`,
+      text: `The reading position and bookmarks on this device go over to the copy${fixed.fraction ? ', which keeps its own position' : ''}. Then the old copy is deleted. ${deleteFileNote()}`,
+      confirm: 'Replace',
+      option: cloudStates[book.fingerprint] ? 'Also remove the old copy from the clouds and other devices' : undefined,
+    })
+    if (clouds === null) return
+    endSelection()
+    try {
+      const [from, to, old, own] = await Promise.all([
+        invoke<ArrayBuffer>('read_library_book', { key: book.key }),
+        invoke<ArrayBuffer>('read_library_book', { key: fixed.key }),
+        invoke<Places>('book_places', { fingerprint: book.fingerprint }),
+        invoke<Places>('book_places', { fingerprint: fixed.fingerprint }),
+      ])
+      const places = await placesInFile(from, to, old, own.bookmarks)
+      // The library redraws on "library-updated".
+      await invoke('replace_with_fixed', { old: book.key, new: fixed.key, ...places, clouds })
+    } catch (e) {
+      deps.showError(`Can't replace “${book.title}”`, e)
+    }
   }
 
   /** The dialog key it shows, to ignore late cloud answers after a switch. */

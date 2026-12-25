@@ -2312,6 +2312,12 @@ dialog.confirm h2 {
   font-size: 20px;
 }
 
+dialog.confirm label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
 dialog.confirm .buttons {
   display: flex;
   gap: 8px;

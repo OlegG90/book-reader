@@ -1,6 +1,33 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { closePopup, onLongPress, showMenu } from './book-menu'
+import { closePopup, confirmDialog, confirmWithOption, onLongPress, showMenu } from './book-menu'
+
+describe('confirmWithOption', () => {
+  const question = { title: 'Replace?', text: 'It goes.', confirm: 'Replace', option: 'Everywhere' }
+  // jsdom has no modal dialogs.
+  beforeEach(() => Object.assign(HTMLDialogElement.prototype, { showModal: vi.fn(), close: vi.fn() }))
+  const press = (index: number) => document.querySelectorAll<HTMLButtonElement>('dialog.confirm button')[index].click()
+
+  it('tells whether the option was ticked, off at first', async () => {
+    const plain = confirmWithOption(question)
+    press(0)
+    expect(await plain).toBe(false)
+    const ticked = confirmWithOption(question)
+    document.querySelector<HTMLInputElement>('dialog.confirm input')!.click()
+    press(0)
+    expect(await ticked).toBe(true)
+  })
+
+  it('is null for Cancel, and asks without a box when there is no option', async () => {
+    const answer = confirmWithOption(question)
+    press(1)
+    expect(await answer).toBeNull()
+    const simple = confirmDialog({ ...question, option: undefined })
+    expect(document.querySelector('dialog.confirm input')).toBeNull()
+    press(0)
+    expect(await simple).toBe(true)
+  })
+})
 
 describe('showMenu', () => {
   it('checks the chosen one of a set, with a count at the end', () => {

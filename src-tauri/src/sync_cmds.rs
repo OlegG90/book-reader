@@ -673,6 +673,12 @@ fn position_jobs<'a>(
     })
 }
 
+/// A position as a job for each cloud. KOSync, which knows a book by its
+/// file, hears of it when the book is read on.
+pub(crate) fn cloud_position_jobs(store: &Store, fingerprint: &str, position: &Position) -> Vec<Job> {
+    position_jobs(&enabled_ids(store), fingerprint, None, &position.cfi, position.fraction).collect()
+}
+
 /// Marks books as read to the end: each one's position becomes 100% (its place
 /// in the text, if it had one, stays), the history forgets them, and the new
 /// positions go to every sync transport like a page turned in the book. KOSync

@@ -94,6 +94,17 @@ export function sortBooks(books: LibraryBook[], sort: Sort): LibraryBook[] {
   return [...books].sort(COMPARE[sort])
 }
 
+/**
+ * The repaired copy the library holds of an EPUB that isn't one itself (the
+ * newest, by the same title and authors), which can take its place.
+ */
+export function fixedCopyOf(book: LibraryBook, books: LibraryBook[]): LibraryBook | undefined {
+  if (book.repaired || book.format !== 'EPUB') return undefined
+  const name = (b: LibraryBook) => fold([b.title.trim(), ...[...b.authors].sort()].join('\n'))
+  const own = name(book)
+  return sortBooks(books.filter(b => b.repaired && name(b) === own), 'added')[0]
+}
+
 /** "Discworld #3", "Discworld", or "". */
 export function seriesLabel(book: LibraryBook): string {
   if (!book.series) return ''
