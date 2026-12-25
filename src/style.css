@@ -69,6 +69,22 @@
   --shadow: 0 0 0 1px #ffffff14, 0 12px 32px #00000080;
 }
 
+/* "Pure black" (Android): the dark page is black, so an OLED screen turns its
+   pixels off. The first rule stands in every theme, for the swatches. */
+:root[data-pure-black] {
+  --dark-bg: #000000;
+  /* Softer than on the grey page: full white glares on black */
+  --dark-fg: #c8c4c0;
+}
+
+:root[data-theme='dark'][data-pure-black] {
+  --surface: #1e1c1c;
+  --panel: #141313;
+  /* Shadows don't show on black: a line marks a panel's edge instead */
+  --line: color-mix(in srgb, var(--fg) 20%, transparent);
+  --shadow: 0 0 0 1px #ffffff24;
+}
+
 :root[data-theme='sepia'] {
   --bg: var(--sepia-bg);
   --fg: var(--sepia-fg);
@@ -154,6 +170,10 @@ input[type='range'] {
   #phone-actions button {
     min-height: 44px;
     min-width: 44px;
+  }
+
+  :is(#appearance, #settings) .check {
+    min-height: 44px;
   }
 }
 

@@ -258,9 +258,12 @@ fn open_window(app: &AppHandle, launch: Launch) -> tauri::Result<()> {
     let label = format!("reader-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
     app.state::<ReaderWindows>().insert(&label, launch);
 
-    let theme = app.state::<Store>().read(|s| s.settings.get("theme").cloned());
+    let (theme, pure_black) = app.state::<Store>().read(|s| {
+        let pure_black = s.settings.get("pureBlack").and_then(|b| b.as_bool()).unwrap_or(false);
+        (s.settings.get("theme").cloned(), pure_black)
+    });
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
-        .initialization_script(theme_script(theme.as_ref().and_then(|t| t.as_str())))
+        .initialization_script(theme_script(theme.as_ref().and_then(|t| t.as_str()), pure_black))
         .initialization_script_for_all_frames(NO_CONTEXT_MENU_SCRIPT)
         .initialization_script(QUIET_RESIZE_OBSERVER_SCRIPT);
     #[cfg(desktop)]
@@ -291,9 +294,9 @@ fn place_on_desktop(app: &AppHandle, builder: WebviewWindowBuilder<tauri::Wry, A
     window.show()
 }
 
-/// Sets the saved theme before the first paint so the window never flashes
+/// Sets the saved theme (and its black page, if chosen) before the first paint so the window never flashes
 /// the wrong colours; the frontend takes over once its settings load.
-fn theme_script(theme: Option<&str>) -> String {
+fn theme_script(theme: Option<&str>, pure_black: bool) -> String {
     let resolved = match theme {
         Some(t @ ("light" | "dark" | "sepia")) => format!("'{t}'"),
         _ => "matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'".into(),
@@ -301,7 +304,13 @@ fn theme_script(theme: Option<&str>) -> String {
     // The script may run before <html> exists; then wait for it.
     format!(
         "(() => {{
-            const apply = () => !!document.documentElement && !!(document.documentElement.dataset.theme = {resolved});
+            const apply = () => {{
+                const root = document.documentElement;
+                if (!root) return false;
+                root.dataset.theme = {resolved};
+                root.toggleAttribute('data-pure-black', {pure_black});
+                return true;
+            }};
             if (!apply()) new MutationObserver((_, o) => apply() && o.disconnect()).observe(document, {{ childList: true }});
         }})();"
     )
@@ -355,13 +364,19 @@ mod tests {
 
     #[test]
     fn theme_script_uses_known_themes() {
-        assert!(theme_script(Some("sepia")).contains("dataset.theme = 'sepia'"));
+        assert!(theme_script(Some("sepia"), false).contains("dataset.theme = 'sepia'"));
+    }
+
+    #[test]
+    fn theme_script_sets_the_black_page() {
+        assert!(theme_script(Some("dark"), true).contains("'data-pure-black', true"));
+        assert!(theme_script(Some("dark"), false).contains("'data-pure-black', false"));
     }
 
     #[test]
     fn theme_script_falls_back_to_the_system_theme() {
         for theme in [None, Some("system"), Some("'; alert(1); '")] {
-            let script = theme_script(theme);
+            let script = theme_script(theme, false);
             assert!(script.contains("prefers-color-scheme"), "{script}");
             assert!(!script.contains("alert"), "{script}");
         }

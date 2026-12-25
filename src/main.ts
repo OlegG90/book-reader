@@ -639,9 +639,10 @@ function showTab(tab: 'books' | 'series' | 'removed' | 'catalogs') {
 const resolvedTheme = (): ResolvedTheme =>
   settings.theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : settings.theme
 
-/** Sets the app theme (style.css defines the colours per data-theme). */
+/** Sets the app theme (style.css defines the colours per data-theme, and data-pure-black for a black dark page). */
 function applyTheme() {
   document.documentElement.dataset.theme = resolvedTheme()
+  document.documentElement.toggleAttribute('data-pure-black', settings.pureBlack)
   // The interface font: the bundled pair by default (style.css), or one font everywhere.
   const root = document.documentElement.style
   if (settings.uiFont === 'classic') {
@@ -676,7 +677,7 @@ let settingsTimer: number | undefined
 /** Applies settings in this window: the book's look and mode, and the panel. */
 function applySettings(changes: Partial<Settings>) {
   settings = { ...settings, ...changes }
-  if (Object.keys(changes).some(isAppearanceKey)) restyle()
+  if ('pureBlack' in changes || Object.keys(changes).some(isAppearanceKey)) restyle()
   showSettings()
   const open = reading.book
   if (open && open.flow !== settings.flow) {

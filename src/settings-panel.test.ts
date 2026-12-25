@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_APPEARANCE } from 'reader-core'
 import { createAppearancePanel, createSettingsPage, type ModuleInfo, type PanelValues } from './settings-panel'
 
-const initial: PanelValues = { ...DEFAULT_APPEARANCE, disabledModules: [], savePositions: true, offerLibrary: true, libraryToTray: false, volumeKeys: false, brightnessSwipe: true, swipePanels: true, swipePages: true, booksWifiOnly: true, historyLength: 3, uiFont: 'classic' }
+const initial: PanelValues = { ...DEFAULT_APPEARANCE, disabledModules: [], savePositions: true, offerLibrary: true, libraryToTray: false, pureBlack: false, volumeKeys: false, brightnessSwipe: true, swipePanels: true, swipePages: true, booksWifiOnly: true, historyLength: 3, uiFont: 'classic' }
 
 const buttonIn = (host: HTMLElement) => (text: string) => {
   const found = [...host.querySelectorAll('button')].find(b => b.textContent === text)
@@ -64,6 +64,22 @@ describe('appearance panel (Aa)', () => {
     panel.show({ ...initial, theme: 'sepia' })
     expect(button('Sepia').getAttribute('aria-pressed')).toBe('true')
     expect(button('Dark').getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('offers a black page with the themes that can be dark', () => {
+    const { host, onChange, panel } = appearance()
+    const box = host.querySelector<HTMLInputElement>('.check input')
+    const row = box?.closest<HTMLElement>('.check')
+    if (!box || !row) throw new Error('no "Pure black"')
+    for (const [theme, hidden] of [['dark', false], ['system', false], ['light', true], ['sepia', true]] as const) {
+      panel.show({ ...initial, theme })
+      expect(row.hidden).toBe(hidden)
+    }
+    box.checked = true
+    box.dispatchEvent(new Event('change'))
+    expect(onChange).toHaveBeenCalledWith({ pureBlack: true })
+    panel.show({ ...initial, pureBlack: true })
+    expect(box.checked).toBe(true)
   })
 
   it("offers the book's mode and all settings when asked to", () => {
