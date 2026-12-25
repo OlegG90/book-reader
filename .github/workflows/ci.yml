@@ -47,6 +47,7 @@ jobs:
       # Checks the types too.
       - run: npm run build:web
       - run: npm test
+      - run: python -m unittest discover tools
       - run: cargo clippy --all-targets
         working-directory: src-tauri
 

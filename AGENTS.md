@@ -20,6 +20,7 @@ questions). The UI design and its decisions are in [docs/design/ui-refresh.md](d
 | `docs` | Spec, roadmap, design |
 | `samples` | Sample books for development (binary in git) |
 | `scripts` | `clean.mjs`, the FB2 and PDF sample generators |
+| `tools` | Programs for the reader's books, run apart from the app: `epub_repair.py` (Python, no packages) and its tests |
 | `.github/workflows` | `ci.yml` (tests and checks), `audit.yml` (known vulnerabilities), `windows.yml` (exes), `android.yml` (APK), `release.yml` (releases) |
 
 The reading part of the frontend (BookView, touch, appearance, layout, page labels, DOM helpers such as
@@ -94,6 +95,7 @@ npm install
 npx tauri dev -- -- ../samples/alice-in-wonderland.epub   # dev app (Vite on port 1420) with a sample book; the app runs in src-tauri, so the path starts with ../
 npm test                 # vitest, then cargo test
 npx tsc --noEmit         # types
+python -m unittest discover tools   # the tools' tests
 cd src-tauri && cargo clippy --all-targets
 npm run build:x64        # src-tauri/target/x86_64-pc-windows-msvc/release/breader.exe
 npm run build:arm64      # src-tauri/target/aarch64-pc-windows-msvc/release/breader.exe
