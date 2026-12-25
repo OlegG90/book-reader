@@ -31,6 +31,8 @@ BROKEN_SHARE = 0.10
 BROKEN_COUNT = 20
 # Wrapped prose has longer lines than this; shorter ones are verse.
 PROSE_LINE = 35
+# A line as long as this is no title, date or entry of a list, however long the others are.
+LONG_LINE = 90
 # A file longer than this (in characters) is split between paragraphs, or the reader opens it slowly.
 FILE_CHARS = 200_000
 
@@ -103,8 +105,23 @@ def verse_lines(lines):
     return found
 
 
-def goes_on(before, after, in_verse=False):
-    """Whether the paragraph `after` is the rest of `before`."""
+def line_width(cut):
+    """How long nearly all of the broken lines are at least, from their lengths; a few scraps don't count."""
+    return min(LONG_LINE, max(sorted(cut)[len(cut) // 10], statistics.median(cut) / 2))
+
+
+def was_cut(before, after, width):
+    """Whether a line ends only because the next word had no room in it, or where no title or entry ends."""
+    if len(before) + 1 + len(after.split()[0]) >= width or re.search(r'(?:[,«“„(—–-]|(?:^|\s)["\'])$', before):
+        return True
+    # A small word such as "in" or "of" waits for the next one.
+    word = re.search(r'(?:^|[\s«“„"\'(])([^\W\d_]{1,2})$', before)
+    return word is not None and word[1].islower()
+
+
+def goes_on(before, after, in_verse=False, width=0):
+    """Whether the paragraph `after` is the rest of `before`, in a book whose broken lines are at least `width` long
+    (0: not known, any line may be a broken one)."""
     if CHAPTER.match(before) or CHAPTER.match(after) or is_caps(after):
         return False
     # A line with no letters is a number or a sign between two scenes, unless it is a piece of a sentence.
@@ -116,6 +133,9 @@ def goes_on(before, after, in_verse=False):
         return False
     # Speech or a quotation after "he said:" starts a paragraph of its own.
     if re.search(r'(?::|[:;,.!?][—–-]|\*)$', before):
+        return False
+    # A short line before a capital is one of its own: a date or a place over a scene, an entry of a list.
+    if not was_cut(before, after, width):
         return False
     return not re.match(r'[—–-]\s', after) or before.endswith((',', '—'))
 
@@ -395,7 +415,8 @@ def runs(node):
 
 
 def survey(pages):
-    """How many paragraphs the book has and how many of them go on from another; stops when it is sound."""
+    """How many paragraphs the book has, how many of them go on from another, and the width of its broken
+    lines; stops when the book is sound."""
     total, cut = 0, []
     for page in pages:
         for run in runs(page.body):
@@ -407,7 +428,7 @@ def survey(pages):
         raise NothingToRepair(f'its paragraphs are whole ({len(cut)} of {total} look broken)', result)
     if statistics.median(cut) < PROSE_LINE:
         raise NothingToRepair('its lines are short, this looks like verse', result)
-    return result
+    return result, line_width(cut)
 
 
 class Repair:
@@ -417,7 +438,7 @@ class Repair:
         """Looks the book through; raises NothingToRepair for a sound one."""
         self.book = book
         self.pages = book.pages
-        self.report = survey(self.pages)
+        self.report, self.width = survey(self.pages)
         self.words = {w.lower() for p in self.pages for w in re.findall(r'[^\W\d_]+', text_of(p.body))}
         titles = [text_of(h) for p in self.pages for h in every(p.body, *HEADINGS)]
         self.false = false_headings(titles)
@@ -504,7 +525,7 @@ class Repair:
             last = elements(before.content)[-1:] if before else []
             fits = (first is not None and last and is_text(last[0]) and page.number == number + 1
                     and not {page.path, before.path} & self.book.contents.keys())
-            cut = fits and is_text(first) and goes_on(text_of(last[0]), text_of(first))
+            cut = fits and is_text(first) and goes_on(text_of(last[0]), text_of(first), width=self.width)
             number = page.number
             if (fits and (cut or page.path in opened) and before.look() == page.look()
                     and self.share_namespaces(before, page)):
@@ -626,7 +647,7 @@ class Repair:
         verse = verse_lines(lines)
         joined, target = 0, run[0]
         for i in range(1, len(run)):
-            if goes_on(lines[i - 1], lines[i], i - 1 in verse):
+            if goes_on(lines[i - 1], lines[i], i - 1 in verse, self.width):
                 self.join(page, target, run[i], lines[i])
                 joined += 1
             else:
