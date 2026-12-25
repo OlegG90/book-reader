@@ -8,6 +8,7 @@ import {
   STATUSES,
   STATUS_LABELS,
   filterBooks,
+  fixedCopies,
   fixedCopyOf,
   seriesLabel,
   sortBooks,
@@ -15,6 +16,7 @@ import {
   type LibraryBook,
   type Status,
 } from './library'
+import type { Bookmark } from './bookmarks'
 import { placesInFile, type Places } from './carry-over'
 import { deleteFileNote, isAndroid } from './platform'
 import { Selection } from './selection'
@@ -192,6 +194,8 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
   let libraryReady = false
   let libraryFolder: string | null = null
   let libraryBooks: LibraryBook[] = []
+  /** The repaired copies among them (see `fixedCopies`). */
+  let copies = new Map<string, LibraryBook>()
   /** Each book's place in the clouds, by fingerprint (see `sync_book_states`). */
   let cloudStates: Record<string, CloudPlace> = {}
   let scanning: Promise<void> | null = null
@@ -294,6 +298,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
   /** Forgets the books: the next scan reads the folder anew. */
   function clearBooks() {
     libraryBooks = []
+    copies.clear()
     shownScan = ''
   }
 
@@ -370,6 +375,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
         if (quiet && found === shownScan) return
         shownScan = found
         libraryBooks = books
+        copies = fixedCopies(books)
         cloudStates = states
         renderLibrary()
         void offerCloudBooks()
@@ -521,7 +527,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
       void invoke('open_library_book', { key: book.key, fromStart }).catch(e => deps.showOpenError(book.title, e))
     // A book read before: continue where it was, or start over (asked); a new one just opens.
     const details = { label: 'Book details', action: () => void showBookDetails(book.fingerprint, book.title) }
-    const fixed = fixedCopyOf(book, libraryBooks)
+    const fixed = fixedCopyOf(book, copies)
     const replace = fixed ? [{ label: 'Replace with fixed copy…', action: () => void replaceWithFixed(book, fixed) }] : []
     const choices: MenuItem[] =
       status === 'new'
@@ -838,28 +844,38 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
    * Puts a repaired copy in the place of its original, after asking: the
    * position and bookmarks go over to the same text in the copy, and the
    * original's file is deleted (from the clouds too, if the reader ticks it).
+   * The tick is offered once the clouds hold the copy, since the other devices
+   * then delete the original, and not while another file of the library is the
+   * same original.
    */
   async function replaceWithFixed(book: LibraryBook, fixed: LibraryBook) {
+    const everywhere =
+      cloudStates[book.fingerprint] &&
+      cloudStates[fixed.fingerprint] === 'cloud' &&
+      libraryBooks.filter(b => b.fingerprint === book.fingerprint).length === 1
     const clouds = await confirmWithOption({
       title: `Replace “${book.title}” with its fixed copy?`,
       text: `The reading position and bookmarks on this device go over to the copy${fixed.fraction ? ', which keeps its own position' : ''}. Then the old copy is deleted. ${deleteFileNote()}`,
       confirm: 'Replace',
-      option: cloudStates[book.fingerprint] ? 'Also remove the old copy from the clouds and other devices' : undefined,
+      option: everywhere ? 'Also remove the old copy from the clouds and other devices' : undefined,
     })
     if (clouds === null) return
     endSelection()
+    $('library-books').setAttribute('aria-busy', 'true')
     try {
       const [from, to, old, own] = await Promise.all([
         invoke<ArrayBuffer>('read_library_book', { key: book.key }),
         invoke<ArrayBuffer>('read_library_book', { key: fixed.key }),
         invoke<Places>('book_places', { fingerprint: book.fingerprint }),
-        invoke<Places>('book_places', { fingerprint: fixed.fingerprint }),
+        invoke<Bookmark[]>('get_bookmarks', { fingerprint: fixed.fingerprint }),
       ])
-      const places = await placesInFile(from, to, old, own.bookmarks)
+      const places = await placesInFile(from, to, old, own)
       // The library redraws on "library-updated".
       await invoke('replace_with_fixed', { old: book.key, new: fixed.key, ...places, clouds })
     } catch (e) {
       deps.showError(`Can't replace “${book.title}”`, e)
+    } finally {
+      $('library-books').removeAttribute('aria-busy')
     }
   }
 

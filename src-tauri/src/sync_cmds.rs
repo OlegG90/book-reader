@@ -278,6 +278,12 @@ fn pull_all_clouds(store: &Store, books: &LibraryBooks, transports: &[&dyn Trans
     merge_cloud_positions(store, &enabled_now, &library)
 }
 
+/// Takes what other devices read meanwhile from the clouds. Offline, the
+/// positions stay as they are.
+pub(crate) fn freshen_positions(store: &Store, books: &LibraryBooks) {
+    let _ = pull_all_clouds(store, books, &transports());
+}
+
 /// Merges these clouds' positions files into the local positions; books in
 /// `library` never opened here take the cloud's place too. Returns how many
 /// books changed.

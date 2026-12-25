@@ -19,7 +19,6 @@ export interface OpenedBook {
 
 /** A section's text without its white space, and where it starts in the book's. */
 interface Section {
-  doc: Document | null
   text: string
   start: number
 }
@@ -34,47 +33,52 @@ const REACH = 400
 /** A shorter piece (at the book's end) may stand anywhere, so it names nothing. */
 const SHORTEST = 12
 
+/** The text without its white space. */
 const strip = (text: string) => text.replace(/\s+/g, '')
 
-/** Reads all of a book's text. White space is left out: joining paragraphs changes only that. */
+/**
+ * Reads all of a book's text. White space is left out: joining paragraphs
+ * changes only that. The parsed sections aren't kept: two whole books of them
+ * are a lot for a phone.
+ */
 async function readText(book: OpenedBook): Promise<{ sections: Section[]; text: string }> {
   const sections: Section[] = []
   let text = ''
-  for (const { createDocument } of book.sections) {
-    const doc = (await createDocument?.()) ?? null
+  for (const section of book.sections) {
+    const doc = await section.createDocument?.()
     const own = strip(doc?.body?.textContent ?? '')
-    sections.push({ doc, text: own, start: text.length })
+    sections.push({ text: own, start: text.length })
     text += own
   }
   return { sections, text }
 }
 
 /** Where a CFI points in the book's text, or null when it leads nowhere. */
-function offsetOf(book: OpenedBook, sections: Section[], cfi: string): number | null {
+async function offsetOf(book: OpenedBook, sections: Section[], cfi: string): Promise<number | null> {
   try {
     const target = book.resolveCFI?.(cfi)
     if (!target) return null
-    const section = sections[target.index]
-    if (!section?.doc) return null
-    const at = target.anchor(section.doc)
+    const doc = await book.sections[target.index]?.createDocument?.()
+    const at = doc && target.anchor(doc)
     if (!at) return null
-    const before = section.doc.createRange()
-    before.setStart(section.doc.body, 0)
+    const before = doc.createRange()
+    before.setStart(doc.body, 0)
     if ('startContainer' in at) before.setEnd(at.startContainer, at.startOffset)
     else before.setEndBefore(at)
-    return section.start + strip(before.toString()).length
+    return sections[target.index].start + strip(before.toString()).length
   } catch {
     return null
   }
 }
 
 /** The CFI of the character at `offset` of the book's text, and the share of the book before it. */
-function placeAt(book: OpenedBook, sections: Section[], offset: number): Place | null {
+async function placeAt(book: OpenedBook, sections: Section[], offset: number): Promise<Place | null> {
   const index = sections.reduce((last, s, i) => (s.text && s.start <= offset ? i : last), -1)
   const section = sections[index]
-  if (!section?.doc) return null
+  const doc = await book.sections[index]?.createDocument?.()
+  if (!doc) return null
   const inside = Math.min(offset - section.start, section.text.length - 1)
-  const walker = section.doc.createTreeWalker(section.doc.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION)
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION)
   let left = inside
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = node.nodeValue ?? ''
@@ -85,7 +89,7 @@ function placeAt(book: OpenedBook, sections: Section[], offset: number): Place |
     }
     let at = 0
     while (/\s/.test(text[at]) || left-- > 0) at++
-    const range = section.doc.createRange()
+    const range = doc.createRange()
     range.setStart(node, at)
     range.collapse(true)
     const base = book.sections[index].cfi ?? CFI.fake.fromIndex(index)
@@ -131,15 +135,15 @@ export function matchOffset(from: string, to: string, offset: number): number {
  * only marked as finished) stays as it is.
  */
 export async function movePlaces<T extends Place>(from: OpenedBook, to: OpenedBook, places: T[]): Promise<T[]> {
-  if (!places.some(place => place.cfi)) return places
   const [old, next] = [await readText(from), await readText(to)]
-  return places.map(place => {
-    if (!place.cfi) return place
-    const offset = offsetOf(from, old.sections, place.cfi) ?? place.fraction * old.text.length
-    const found = placeAt(to, next.sections, matchOffset(old.text, next.text, Math.floor(offset)))
-    if (!found) return { ...place, cfi: '' }
-    return { ...place, cfi: found.cfi, fraction: place.fraction >= FINISHED_AT ? place.fraction : found.fraction }
-  })
+  const moved: T[] = []
+  for (const place of places) {
+    const offset = place.cfi ? ((await offsetOf(from, old.sections, place.cfi)) ?? place.fraction * old.text.length) : null
+    const found = offset === null ? null : await placeAt(to, next.sections, matchOffset(old.text, next.text, Math.floor(offset)))
+    if (offset !== null && !found) throw new Error('The repaired copy has no text')
+    moved.push(found ? { ...place, cfi: found.cfi, fraction: place.fraction >= FINISHED_AT ? place.fraction : found.fraction } : place)
+  }
+  return moved
 }
 
 /** What a device keeps of a book: where it was left and its bookmarks. */
@@ -156,13 +160,14 @@ export interface Places {
 export async function placesFor(from: OpenedBook, to: OpenedBook, old: Places, own: Bookmark[]): Promise<Places> {
   const moved = await movePlaces<Place>(from, to, [...(old.position ? [old.position] : []), ...old.bookmarks])
   const position = old.position ? moved.shift()! : null
-  const marks = [...own, ...(moved as Bookmark[]).filter(mark => mark.cfi)]
+  const marks = [...own, ...(moved as Bookmark[])]
   const bookmarks = marks.filter((mark, i) => marks.findIndex(other => other.cfi === mark.cfi) === i)
   return { position, bookmarks: bookmarks.sort((a, b) => a.fraction - b.fraction) }
 }
 
-/** `placesFor` with two EPUB files, read without showing them. */
+/** `placesFor` with two EPUB files, read without showing them, and only when there is a place to find. */
 export async function placesInFile(from: ArrayBuffer, to: ArrayBuffer, old: Places, own: Bookmark[]): Promise<Places> {
+  if (!old.position?.cfi && !old.bookmarks.length) return { position: old.position, bookmarks: own }
   const opened: OpenedBook[] = []
   try {
     for (const bytes of [from, to]) opened.push((await makeBook(new File([bytes], 'book.epub'))) as OpenedBook)

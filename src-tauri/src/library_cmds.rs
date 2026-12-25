@@ -1,5 +1,6 @@
 //! The library folder: what it holds, and moving books into it.
 
+use crate::books::history_entry;
 use crate::formats;
 use crate::library;
 use crate::metadata;
@@ -7,10 +8,8 @@ use crate::modules;
 use crate::naming;
 use crate::paths;
 use crate::platform::{Active, Platform};
-use crate::books::history_entry;
-use crate::clock::now_ms;
 use crate::store::{Job, Position, RecentBook, State as Kept, Store};
-use crate::sync_cmds::{cloud_position_jobs, SyncEngine};
+use crate::sync_cmds::{cloud_position_jobs, freshen_positions, SyncEngine};
 use crate::system_cmds::Originals;
 use crate::windows::{saving_window, show_book, ReaderWindows};
 use crate::CmdResult;
@@ -540,11 +539,11 @@ mod tests {
         s.positions.insert("old".into(), at("old place", 0.3));
         let taken = take_over(&mut s, "old", recent("new", 0), Some(at("place", 0.31)), vec!["mark".into()]).unwrap();
         assert_eq!((taken.cfi.as_str(), taken.fraction), ("place", 0.31));
-        assert!(taken.time > 5, "the copy's position is new to the clouds");
         assert_eq!(s.positions["new"], taken);
         assert_eq!(s.bookmarks["new"], serde_json::json!(["mark"]));
         // Continue reading goes on with the copy, where the old book stood.
         assert_eq!(s.recent, [recent("other", 9), recent("new", 7)]);
+        assert_eq!(s.in_reading_order(s.recent.clone(), |_| true), s.recent);
     }
 
     #[test]
@@ -555,6 +554,14 @@ mod tests {
         assert_eq!(s.positions["new"].cfi, "own");
         assert!(s.bookmarks.is_empty());
         assert_eq!(s.recent, [recent("new", 9), recent("old", 7)], "the old one leaves when its file is deleted");
+    }
+
+    #[test]
+    fn a_repaired_copy_only_opened_takes_the_old_place() {
+        let mut s = Kept::default();
+        s.positions.insert("new".into(), at("start", 0.0));
+        assert!(take_over(&mut s, "old", recent("new", 0), Some(at("place", 0.31)), vec![]).is_some());
+        assert_eq!(s.positions["new"].cfi, "place");
     }
 
     #[test]
@@ -730,8 +737,11 @@ pub(crate) struct Places {
     bookmarks: Value,
 }
 
+/// A book's places, after asking the clouds whether it was read on elsewhere,
+/// so that a place about to go over to a repaired copy is the latest one.
 #[tauri::command(async)]
-pub(crate) fn book_places(store: State<Store>, fingerprint: String) -> Places {
+pub(crate) fn book_places(store: State<Store>, books: State<LibraryBooks>, fingerprint: String) -> Places {
+    freshen_positions(&store, &books);
     store.read(|s| Places {
         position: s.positions.get(&fingerprint).cloned(),
         bookmarks: s.bookmarks.get(&fingerprint).cloned().unwrap_or_else(|| Value::Array(vec![])),
@@ -769,6 +779,11 @@ pub(crate) fn replace_with_fixed(
     if [&old, &new].iter().any(|entry| windows.showing(&entry.absolute(&root), None).is_some()) {
         return Err("Close the book first".into());
     }
+    // The other devices delete the old book as soon as they hear of it, so
+    // they must be able to get the copy.
+    if clouds && !engine.in_clouds().contains(&new.fingerprint) {
+        return Err("The clouds don't hold the repaired copy yet".into());
+    }
     let mut taken = None;
     store
         .update(|s| taken = take_over(s, &old.fingerprint, history_entry(&new, &root), position, bookmarks))
@@ -787,8 +802,9 @@ pub(crate) fn replace_with_fixed(
 }
 
 /// Gives a book's position, bookmarks and place in the history to the copy
-/// that replaces it. A copy that was read already keeps its own position.
-/// Returns the position it took.
+/// that replaces it. A copy that was read already (not just opened) keeps its
+/// own position. Returns the position it took, which stays as old as it was,
+/// so Continue reading keeps its order.
 fn take_over(s: &mut Kept, old: &str, new: RecentBook, position: Option<Position>, bookmarks: Vec<Value>) -> Option<Position> {
     let fingerprint = new.fingerprint.clone();
     if !bookmarks.is_empty() {
@@ -798,8 +814,8 @@ fn take_over(s: &mut Kept, old: &str, new: RecentBook, position: Option<Position
     if let Some(book) = s.recent.iter_mut().find(|r| r.fingerprint == old).filter(|_| !known) {
         *book = RecentBook { opened: book.opened, ..new };
     }
-    let position = position.filter(|_| !s.positions.contains_key(&fingerprint))?;
-    let position = Position { time: now_ms(), by: None, ..position };
+    let read = s.positions.get(&fingerprint).is_some_and(|p| p.fraction > 0.0);
+    let position = position.filter(|_| !read)?;
     s.positions.insert(fingerprint, position.clone());
     Some(position)
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filterBooks, fixedCopyOf, groupSeries, seriesLabel, sortBooks, statusOf, type LibraryBook } from './library'
+import { filterBooks, fixedCopies, fixedCopyOf, groupSeries, seriesLabel, sortBooks, statusOf, type LibraryBook } from './library'
 
 const book = (overrides: Partial<LibraryBook>): LibraryBook => ({
   key: overrides.title ?? 'key',
@@ -56,13 +56,16 @@ describe('fixedCopyOf', () => {
 
   it('finds the newest repaired copy by title and authors', () => {
     const newer = { ...fixed, key: 'newer', added: 2 }
-    expect(fixedCopyOf(old, [old, fixed, newer])).toBe(newer)
+    expect(fixedCopyOf(old, fixedCopies([newer, old, fixed]))).toBe(newer)
   })
 
   it('offers nothing for a repaired copy, another format or another book', () => {
-    expect(fixedCopyOf(fixed, [old, fixed, { ...fixed, key: 'other' }])).toBeUndefined()
-    expect(fixedCopyOf({ ...old, format: 'FB2' }, [fixed])).toBeUndefined()
-    expect(fixedCopyOf(old, [old, { ...fixed, authors: ['Jane Austen'] }, { ...fixed, repaired: false }])).toBeUndefined()
+    const copies = fixedCopies([old, fixed])
+    expect(fixedCopyOf(fixed, copies)).toBeUndefined()
+    expect(fixedCopyOf({ ...old, format: 'FB2' }, copies)).toBeUndefined()
+    expect(fixedCopyOf({ ...old, series: 'Works', seriesIndex: '2' }, copies)).toBeUndefined()
+    expect(fixedCopyOf({ ...old, authors: ['Jane Austen'] }, copies)).toBeUndefined()
+    expect(fixedCopyOf(old, fixedCopies([old]))).toBeUndefined()
   })
 })
 

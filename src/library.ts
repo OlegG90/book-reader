@@ -94,15 +94,19 @@ export function sortBooks(books: LibraryBook[], sort: Sort): LibraryBook[] {
   return [...books].sort(COMPARE[sort])
 }
 
-/**
- * The repaired copy the library holds of an EPUB that isn't one itself (the
- * newest, by the same title and authors), which can take its place.
- */
-export function fixedCopyOf(book: LibraryBook, books: LibraryBook[]): LibraryBook | undefined {
-  if (book.repaired || book.format !== 'EPUB') return undefined
-  const name = (b: LibraryBook) => fold([b.title.trim(), ...[...b.authors].sort()].join('\n'))
-  const own = name(book)
-  return sortBooks(books.filter(b => b.repaired && name(b) === own), 'added')[0]
+/** What a book and its repaired copy have in common: the title, the authors in any order, and the place in a series. */
+const nameOf = (book: LibraryBook) =>
+  fold([book.title.trim(), book.series ?? '', book.seriesIndex ?? '', ...[...book.authors].sort()].join('\n'))
+
+/** The library's repaired copies, for `fixedCopyOf`: the newest of each book. */
+export function fixedCopies(books: LibraryBook[]): Map<string, LibraryBook> {
+  // Oldest first, so the newest stays.
+  return new Map(sortBooks(books.filter(b => b.repaired), 'added').reverse().map(b => [nameOf(b), b]))
+}
+
+/** The repaired copy that can take the place of an EPUB, unless the book is one itself. */
+export function fixedCopyOf(book: LibraryBook, copies: Map<string, LibraryBook>): LibraryBook | undefined {
+  return copies.size && !book.repaired && book.format === 'EPUB' ? copies.get(nameOf(book)) : undefined
 }
 
 /** "Discworld #3", "Discworld", or "". */
