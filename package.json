@@ -7,6 +7,7 @@
     "build:web": "tsc --noEmit && vite build",
     "tauri": "tauri",
     "build": "tauri build --no-bundle",
+    "build:fast": "tauri build --no-bundle -- --profile fast",
     "build:x64": "npm run build -- --target x86_64-pc-windows-msvc",
     "build:arm64": "npm run build -- --target aarch64-pc-windows-msvc",
     "build:win": "npm run build:x64",

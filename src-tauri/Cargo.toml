@@ -73,3 +73,12 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# For trying a change on this PC (`npm run build:fast`), never for a release:
+# optimised code without LTO, built incrementally. After an edit it builds in
+# seconds rather than minutes, for a larger exe.
+[profile.fast]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
