@@ -2,7 +2,7 @@
 //! and in which versions of OPDS. This only looks and saves nothing; what
 //! the reader then keeps is up to the caller.
 
-use crate::catalog::refused;
+use crate::catalog::{refused, too_many};
 use crate::net::{self, Auth, Login, Reply};
 use crate::opds::Version;
 use serde::Serialize;
@@ -154,6 +154,10 @@ fn find_with(
                     trouble = Some(Failure::answered(refused(server)));
                     break 'search;
                 }
+                // Asking on would only keep the limit up, and the version still
+                // looked for may be there.
+                429 if found.is_empty() || chosen.is_some() => return Err(Failure::answered(too_many(server))),
+                429 => break 'search,
                 // Says more than a server out of order at another address.
                 401 | 403 => {
                     if trouble.as_ref().is_none_or(|t| t.offline) {
@@ -316,6 +320,22 @@ mod tests {
             Ok(Reply::for_test(401, b""))
         });
         assert_eq!((error.unwrap_err().message.as_str(), asked.get()), ("books.example didn't accept the user name or password", 1));
+    }
+
+    #[test]
+    fn a_server_that_limits_requests_is_asked_no_more() {
+        let limited = "books.example takes no more requests for now: wait a minute, then try again";
+        for has_login in [false, true] {
+            let asked = std::cell::Cell::new(0);
+            let error = find_with(&url("https://books.example/opds"), Some(&[Version::V1]), has_login, |_, _| {
+                asked.set(asked.get() + 1);
+                Ok(Reply::for_test(429, b""))
+            });
+            assert_eq!((error.unwrap_err(), asked.get()), (Failure::answered(limited.into()), 1));
+        }
+        let one_then_limited = |path: &str, asked| if path == "/opds" && asked == Version::V2 { (200, JSON) } else if path == "/" { (404, "") } else { (429, "") };
+        assert_eq!(look(None, one_then_limited), Ok(vec![found(Version::V2, "/opds")]), "what was found is kept");
+        assert_eq!(look(Some(&[Version::V1]), one_then_limited).unwrap_err(), limited, "not that the server lacks it");
     }
 
     #[test]
