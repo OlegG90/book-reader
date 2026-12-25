@@ -33,15 +33,15 @@ class Case(unittest.TestCase):
         self.source = os.path.join(self.folder, 'book.epub')
         self.target = os.path.join(self.folder, 'new.epub')
 
-    def book(self, *bodies, points='', extra=None):
+    def book(self, *bodies, points='', extra=None, refs=None, opf=OPF):
         """Writes a book with these bodies as its files p1.xhtml, p2.xhtml and so on."""
         names = [f'p{n}' for n in range(1, len(bodies) + 1)]
         with zipfile.ZipFile(self.source, 'w') as z:
             z.writestr('mimetype', 'application/epub+zip')
             z.writestr('META-INF/container.xml', CONTAINER)
-            z.writestr('OPS/content.opf', OPF.format(
+            z.writestr('OPS/content.opf', opf.format(
                 items=''.join(f'<item id="{n}" href="{n}.xhtml" media-type="application/xhtml+xml"/>' for n in names),
-                refs=''.join(f'<itemref idref="{n}"/>' for n in names)))
+                refs=refs or ''.join(f'<itemref idref="{n}"/>' for n in names)))
             z.writestr('OPS/toc.ncx', NCX.format(points))
             for name, body in zip(names, bodies):
                 z.writestr(f'OPS/{name}.xhtml', PAGE.format(body))
@@ -71,11 +71,16 @@ class Rules(unittest.TestCase):
     def test_does_not_go_on(self):
         for before, after in (('Він пішов.', 'Вона лишилась.'), ('Він сказав:', '«Ні».'), ('she replied,—', '“No.”'),
                               ('«Так»', '— Ні, — сказав він.'), ('Розділ сьомий', 'Quot linguas'),
-                              ('і пішов', 'Розділ восьмий'), ('кінець вірша', 'КАРЛ V'), ('ВІЛЬЯМ ВОРДСВОРТ', 'Лондон')):
+                              ('і пішов', 'Розділ восьмий'), ('кінець вірша', 'КАРЛ V'), ('ВІЛЬЯМ ВОРДСВОРТ', 'Лондон'),
+                              ('ВСТУП', 'Це була'), ('Вступ', 'Це була'), ('1', 'Це була'), ('II', 'Це була'),
+                              ('Chapter Twelve', 'He went'), ('Chapter 3: Home', 'He went'),
+                              ('Він замовк', '* * *'), ('* * *', 'Він замовк'), ('- Ні', '- Так')):
             self.assertFalse(er.goes_on(before, after), (before, after))
 
     def test_verse(self):
-        self.assertEqual(er.verse_lines(['Текст.', 'Усі ми мріємо', 'Посміхатися', 'Любити', 'Кінець.']), {1, 2, 3})
+        self.assertEqual(er.verse_lines(['далі.', 'Реве та стогне Дніпр широкий,', 'Сердитий вітер завива.',
+                                         'Додолу верби гне високі,', 'Горами хвилю підійма.']), {1, 2, 3, 4})
+        self.assertEqual(er.verse_lines(['«Так».', '«Ні».', '«Чому?»', 'Він пішов']), set())
 
     def test_false_headings(self):
         self.assertEqual(len(er.false_headings([f'Книга - {n}' for n in range(0, 3000, 500)])), 6)
@@ -174,6 +179,58 @@ class Repaired(Case):
         self.assertEqual(files['p2.xhtml'], PAGE.format(whole))
 
 
+    def test_a_list_of_contents_at_the_end_makes_no_chapters(self):
+        names = ['Розділ перший', 'Розділ другий', 'Розділ третій', 'Розділ четвертий']
+        report, files = self.repaired(''.join(f'<div class="t">{n}</div>{BROKEN}' for n in names)
+                                      + ''.join(f'<div class="t">{n}</div>' for n in names))
+        self.assertEqual(report['chapters'], 4)
+        self.assertEqual(sum(p.count('<h2') for p in files.values()), 4)
+
+    def test_named_anchors_and_wrappers_keep_their_links(self):
+        page = '<div id="w{0}"><div class="t">{1}</div>{2}</div>'
+        _, files = self.repaired(
+            page.format(1, 'Початок.', BROKEN + '<div class="t">Він ішов</div>'),
+            page.format(2, 'далі.', BROKEN + '<div class="t"><a name="note"></a>Примітка.</div>'),
+            '<p><a href="p2.xhtml#w2">Один</a> <a href="p2.xhtml#note">Два</a></p>')
+        for word in ('Один', 'Два'):
+            name, place = re.search(rf'href="([^"#]*)#([^"]*)">{word}', files['p3.xhtml']).groups()
+            self.assertRegex(files[name], f'(id|name)="{place}"')
+
+    def test_nav_in_the_reading_order(self):
+        titles = [f'Книга - {n * 500}' for n in range(5)]
+        nav = ('<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc"><ol>' + ''.join(
+            f'<li><a href="p{n + 2}.xhtml">{t}</a><ol><li><a href="p{n + 2}.xhtml">Всередині {n}</a></li></ol></li>'
+            for n, t in enumerate(titles)) + '</ol></nav>')
+        opf = OPF.replace('id="ncx"', 'id="none"').replace(
+            'href="toc.ncx" media-type="application/x-dtbncx+xml"', 'href="nav.xhtml" media-type="application/xhtml+xml"'
+            ' properties="nav"')
+        refs = '<itemref idref="none"/>' + ''.join(f'<itemref idref="p{n}"/>' for n in range(1, 7))
+        _, files = self.repaired('<p>Титул.</p>', *[f'<h1>{t}</h1>{BROKEN}' for t in titles], refs=refs, opf=opf,
+                                 extra={'OPS/nav.xhtml': PAGE.format(nav)})
+        self.assertNotIn('Книга - ', files['nav.xhtml'])
+        self.assertEqual(files['nav.xhtml'].count('Всередині'), 5)
+
+    def test_an_emptied_list_of_contents_leads_to_the_start(self):
+        titles = [f'Книга - {n * 500}' for n in range(5)]
+        _, files = self.repaired(*[f'<h1>{t}</h1>{BROKEN}' for t in titles], points=''.join(
+            POINT.format(n + 1, t, f'p{n + 1}.xhtml') for n, t in enumerate(titles)))
+        self.assertEqual(re.findall('<text>([^<]*)', files['toc.ncx']), ['T'])
+
+    def test_notes_apart_from_the_text_stay_apart(self):
+        refs = '<itemref idref="p1"/><itemref idref="p2" linear="no" id="r"/>'
+        _, files = self.repaired(BROKEN + '<div class="t">Він ішов</div>', '<div class="t">далі.</div>' + BROKEN * 80,
+                                 refs=refs)
+        self.assertIn('p2_2.xhtml', files)
+        self.assertEqual(len(re.findall('<itemref[^>]*linear="no"', files['content.opf'])),
+                         sum(n.startswith('p2') for n in files))
+
+    def test_other_encodings(self):
+        page = PAGE.format(BROKEN).replace('version="1.0"', 'version="1.0" encoding="windows-1251"')
+        self.book('', extra={'OPS/p2.xhtml': page.encode('cp1251')}, refs='<itemref idref="p2"/>', opf=OPF.replace(
+            '{items}', '{items}<item id="p2" href="p2.xhtml" media-type="application/xhtml+xml"/>'))
+        self.assertEqual(er.repair(self.source, self.target)['joined'], 40)
+
+
 class Refusals(Case):
     def test_never_overwrites(self):
         self.book(BROKEN)
@@ -182,6 +239,26 @@ class Refusals(Case):
             with self.assertRaises(er.CannotRepair):
                 er.repair(self.source, target)
         self.assertEqual(os.path.getsize(self.target), 0)
+
+    def test_leaves_files_it_did_not_make(self):
+        self.book(BROKEN)
+        other = self.target + '.part'
+        open(other, 'w').close()
+        er.repair(self.source, self.target)
+        self.assertEqual(sorted(os.listdir(self.folder)), ['book.epub', 'new.epub', 'new.epub.part'])
+
+    def test_damaged_books_are_errors(self):
+        deep = '<div>' * 3000 + '</div>' * 3000
+        for more in ({'opf': OPF.replace('metadata', 'nothing')}, {'extra': {'META-INF/encryption.xml': '<e>'}},
+                     {'extra': {'OPS/p2.xhtml': b'\xff'}, 'refs': '<itemref idref="p2"/>', 'opf': OPF.replace(
+                         '{items}', '{items}<item id="p2" href="p2.xhtml" media-type="application/xhtml+xml"/>')}):
+            self.book(BROKEN, **more)
+            with self.assertRaises(er.CannotRepair):
+                er.repair(self.source)
+        self.book(BROKEN + deep)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(er.main(['--check', '--json', self.source]), 1)
+        self.assertEqual(json.loads(out.getvalue())['status'], 'error')
 
     def test_protected_book(self):
         self.book(BROKEN, extra={'META-INF/encryption.xml': '<e><CipherReference URI="OPS/p1.xhtml"/></e>'})

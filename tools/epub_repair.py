@@ -19,7 +19,9 @@ import posixpath
 import re
 import statistics
 import sys
+import tempfile
 import zipfile
+import zlib
 from urllib.parse import quote, unquote
 from xml.dom import Node, minidom
 from xml.parsers.expat import ExpatError
@@ -41,19 +43,25 @@ STYLE = (':where(p.repaired){margin:0}'
          ':where(h2.repaired){text-align:center;text-indent:0;margin:1.5em 0 1em}')
 
 WORDS = 'Книга|Розділ|Глава|Частина|Часть|Раздел|Chapter|Part|Book'
-ALONE = 'Інтерлюдія|Епілог|Пролог|Эпилог|Интерлюдия|Epilogue|Prologue|Interlude'
+ALONE = ('Вступ|Передмова|Пролог|Інтерлюдія|Епілог|Післямова|Введение|Предисловие|Интерлюдия|Эпилог|Послесловие|'
+         'Introduction|Foreword|Preface|Prologue|Interlude|Epilogue|Afterword')
 ORDINAL = r"(?:[\w’'ʼ]+\s+)?[\w’'ʼ]+(?:ий|ій|а|я|ая|ый|ой)"
-NUMBER = r'[IVXLІХ]+|\d+|' + ORDINAL + r'|(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten)'
-CHAPTER = re.compile(rf'^(?:(?:{WORDS})\s+(?:{NUMBER})|{ALONE})\.?$')
-FIRST = re.compile(r"^(?:Розділ|Глава|Chapter)\s+(?:перш|перв|1\b|I\b|One\b)")
+NUMBER = (r'[IVXLІХ]+|\d+|(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Eleven|Twelve|\w+teen|'
+          r'(?:Twenty|Thirty|Forty|Fifty)(?:-\w+)?)')
+# With a number the chapter's own title may follow in the same line.
+CHAPTER = re.compile(rf'^(?:(?:{WORDS})\s+(?:(?:{NUMBER})(?:[.:]\s+\S.{{0,60}})?|{ORDINAL})|{ALONE})\.?$')
 CAUGHT = re.compile(rf"(?<=[.!?…»”'’\"])\s+((?:Книга [IVXІХ]+\s+)?(?:Розділ|Глава) "
                     rf"(?:(?:двадцять|двадцать|тридцять|тридцать|сорок)\s+)?[\w’'ʼ]+(?:ий|ій|ый|ой|ая|а|я)\.?)"
                     r"\s+(?=[—«“'’\"]?\s*[A-ZА-ЯІЇЄҐ])")
 SENTENCE_END = re.compile(r"""[.!?…][»”"'’)\]*]*$|[»”]$""")
-CAPS = re.compile(r"^[^\W\d_][^\W\d_’'.\-]+(?:\s+|,\s*)[^\W\d_]")
 # The mark of a repaired book, a `meta` in its OPF file.
 MARK, MARKED = 'book-reader:repair', 'Fixed'
+# Punctuation that never starts a line of its own.
 GLUED = ',.;:!?)»”…'
+
+
+# What opening a damaged or unusual file can raise.
+UNREADABLE = (OSError, KeyError, ValueError, LookupError, RuntimeError, ExpatError, zipfile.BadZipFile, zlib.error)
 
 
 class NothingToRepair(Exception):
@@ -74,20 +82,22 @@ def starts_inside(text):
 
 
 def is_caps(text):
-    """Whether a line starts with words in capitals, such as the author under an epigraph."""
-    found = CAPS.match(text)
-    return bool(found) and found[0].isupper()
+    """Whether a line is set in capitals, or starts so, such as a heading or the author under an epigraph."""
+    words = re.findall(r"[^\W\d_][^\W\d_’'.\-]*", text)
+    if re.match(r'[IVXLC]+\.?$', text):
+        return True
+    return len(words) > 0 and len(words[0]) > 1 and all(w.isupper() for w in words[:2])
 
 
 def verse_lines(lines):
     """The numbers of the lines that stand in a run of three or more short capitalised ones."""
     found, run = set(), []
     for i, text in enumerate(lines + ['']):
-        if (text and len(text) < 48 and text.lstrip('«“„"—– ')[:1].isupper()
-                and not SENTENCE_END.search(text)):
+        if text and len(text) < 48 and text.lstrip('«“„"—– ')[:1].isupper():
             run.append(i)
         else:
-            if len(run) >= 3:
+            # Short lines that are mostly whole sentences are speech.
+            if len(run) >= 3 and 2 * sum(not SENTENCE_END.search(lines[n]) for n in run) >= len(run):
                 found.update(run)
             run = []
     return found
@@ -97,14 +107,17 @@ def goes_on(before, after, in_verse=False):
     """Whether the paragraph `after` is the rest of `before`."""
     if CHAPTER.match(before) or CHAPTER.match(after) or is_caps(after):
         return False
+    # A line with no letters is a number or a sign between two scenes, unless it is a piece of a sentence.
+    if not re.search(r'[^\W\d_]', after):
+        return after[0] in GLUED or after[0] in '«“„"(' and not SENTENCE_END.search(before)
     if starts_inside(after):
         return True
-    if in_verse or is_caps(before) or SENTENCE_END.search(before):
+    if in_verse or is_caps(before) or SENTENCE_END.search(before) or not re.search(r'[^\W\d_]|[«“„(—–]$', before):
         return False
     # Speech or a quotation after "he said:" starts a paragraph of its own.
     if re.search(r'(?::|[:;,.!?][—–-]|\*)$', before):
         return False
-    return not re.match(r'[—–]\s', after) or before.endswith((',', '—'))
+    return not re.match(r'[—–-]\s', after) or before.endswith((',', '—'))
 
 
 def false_headings(titles):
@@ -132,6 +145,7 @@ def parse(data):
     text = re.sub(r'^\s*<\?xml[^>]*\?>', '', text)
 
     def known(found):
+        """An entity as characters XML can read."""
         name = found[1]
         if name in ('amp', 'lt', 'gt', 'quot', 'apos'):
             return found[0]
@@ -140,6 +154,7 @@ def parse(data):
 
 
 def serialize(document):
+    """The document as the bytes of a file."""
     return b'<?xml version="1.0" encoding="utf-8"?>\n' + b'\n'.join(
         n.toxml().encode('utf-8') for n in document.childNodes)
 
@@ -147,6 +162,14 @@ def serialize(document):
 def elements(node):
     """The element's child elements."""
     return [n for n in node.childNodes if n.nodeType == Node.ELEMENT_NODE]
+
+
+def next_element(node):
+    """The element right after this one, or None."""
+    node = node.nextSibling
+    while node is not None and node.nodeType != Node.ELEMENT_NODE:
+        node = node.nextSibling
+    return node
 
 
 def every(node, *names):
@@ -158,6 +181,7 @@ def every(node, *names):
 
 
 def raw_text(node):
+    """All text inside, as it is written in the file."""
     if node.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE):
         return node.data
     return ''.join(raw_text(n) for n in node.childNodes if n.nodeType != Node.COMMENT_NODE)
@@ -166,6 +190,12 @@ def raw_text(node):
 def text_of(node):
     """The element's text as a reader sees it, with the white space collapsed."""
     return re.sub(r'\s+', ' ', raw_text(node)).strip()
+
+
+def label(entry):
+    """What an entry of a list of contents says, without the entries inside it."""
+    inner = next((e for e in elements(entry) if e.localName in ('navLabel', 'a', 'span')), None)
+    return text_of(inner) if inner is not None else ''
 
 
 def is_text(node):
@@ -185,19 +215,6 @@ def make(document, like, tag, text='', /, **attributes):
     return made
 
 
-def rename(document, node, name, cls=None):
-    """The element under another name, in the same place and with the same content."""
-    made = make(document, node, name)
-    for key, value in node.attributes.items():
-        made.setAttribute(key, value)
-    if cls:
-        made.setAttribute('class', cls)
-    while node.firstChild:
-        made.appendChild(node.firstChild)
-    node.parentNode.replaceChild(made, node)
-    return made
-
-
 def last_text(node):
     """The last text inside the element, or None when it ends with something else."""
     for child in reversed(node.childNodes):
@@ -207,7 +224,7 @@ def last_text(node):
         elif child.nodeType == Node.ELEMENT_NODE:
             if text_of(child):
                 return last_text(child)
-            if child.localName != 'br' and child.localName != 'a' and child.localName != 'span':
+            if child.localName not in ('br', 'a', 'span'):
                 return None
     return None
 
@@ -227,8 +244,11 @@ def first_text(node):
 class Page:
     """One XHTML file of the book's reading order."""
 
-    def __init__(self, path, data):
+    def __init__(self, path, data, ref=None, number=0):
+        """Reads the file; `ref` is its entry in the spine and `number` its place there."""
         self.path = path
+        self.ref = ref
+        self.number = number
         self.document = parse(data)
         self.root = self.document.documentElement
         self.body = next(every(self.root, 'body'), None)
@@ -246,8 +266,13 @@ class Page:
                 return node
             node = inside[0]
 
+    @property
+    def first(self):
+        """The first element of the content, or None."""
+        return next(iter(elements(self.content)), None)
+
     def look(self):
-        """What must be the same for two files to become one: styles, wrappers, the text's attributes."""
+        """What must be the same for two files to become one: styles, wrappers, language, place in the book."""
         head = next(every(self.root, 'head'), None)
         styles = [] if head is None else [
             (e.localName, e.getAttribute('href'), e.getAttribute('media'), raw_text(e))
@@ -256,7 +281,9 @@ class Page:
         while node is not self.root:
             chain.append((node.localName, sorted((k, v) for k, v in node.attributes.items() if k != 'id')))
             node = node.parentNode
-        return posixpath.dirname(self.path), styles, chain, self.root.getAttribute('dir')
+        root = [self.root.getAttribute(key) for key in ('dir', 'class')]
+        language = self.root.getAttribute('xml:lang') or self.root.getAttribute('lang')
+        return posixpath.dirname(self.path), styles, chain, root, language, self.ref.getAttribute('linear') != 'no'
 
     def shell(self):
         """The file with its head and wrappers but none of its content."""
@@ -274,33 +301,51 @@ class Page:
 
 
 class Book:
+    """An EPUB file: its list of files, its reading order and its lists of contents."""
+
     def __init__(self, path):
+        """Reads the book; raises CannotRepair for what isn't a readable EPUB."""
+        self.zip = None
         try:
             self.zip = zipfile.ZipFile(path)
-            container = parse(self.zip.read('META-INF/container.xml'))
-            self.opf_path = next(every(container, 'rootfile')).getAttribute('full-path')
-            self.opf = parse(self.zip.read(self.opf_path))
-            self.manifest = next(every(self.opf, 'manifest'))
-            self.spine = next(every(self.opf, 'spine'))
-        except (OSError, zipfile.BadZipFile, KeyError, StopIteration, ExpatError) as error:
-            raise CannotRepair(f'not an EPUB: {error}') from error
+            self.read()
+        except (*UNREADABLE, CannotRepair) as error:
+            if self.zip:
+                self.zip.close()
+            if isinstance(error, CannotRepair):
+                raise
+            raise CannotRepair(f'the book cannot be read: {error or type(error).__name__}') from error
+
+    def read(self):
+        """Takes the book apart."""
+        self.opf_path = self.part(parse(self.zip.read('META-INF/container.xml')), 'rootfile').getAttribute('full-path')
+        self.opf = parse(self.zip.read(self.opf_path))
+        self.metadata, self.manifest, self.spine = (self.part(self.opf, n) for n in ('metadata', 'manifest', 'spine'))
         self.items = {i.getAttribute('id'): i for i in every(self.manifest, 'item')}
-        paths = []
-        for ref in every(self.spine, 'itemref'):
+        self.refuse_locked()
+        self.pages, paths = [], set()
+        for number, ref in enumerate(every(self.spine, 'itemref')):
             item = self.items.get(ref.getAttribute('idref'))
-            if item is not None:
-                paths.append(self.path_of(item))
-        self.refuse_locked(paths)
-        try:
-            self.pages = [Page(p, self.zip.read(p)) for p in dict.fromkeys(paths)]
-            self.navigation = {self.path_of(i): i for i in self.items.values()
-                               if i.getAttribute('media-type') == 'application/x-dtbncx+xml'
-                               or 'nav' in i.getAttribute('properties').split()}
-            in_spine = {p.path: p for p in self.pages}
-            self.contents = {p: in_spine[p].document if p in in_spine else parse(self.zip.read(p))
-                             for p in self.navigation}
-        except (KeyError, ExpatError, UnicodeDecodeError, LookupError) as error:
-            raise CannotRepair(f'a file of the book cannot be read: {error}') from error
+            # A picture may stand in the reading order too; it has no text to repair.
+            if item is None or 'html' not in item.getAttribute('media-type') or self.path_of(item) in paths:
+                continue
+            paths.add(self.path_of(item))
+            self.pages.append(Page(self.path_of(item), self.zip.read(self.path_of(item)), ref, number))
+        in_spine = {p.path: p.document for p in self.pages}
+        self.contents = {}
+        for item in self.items.values():
+            if (item.getAttribute('media-type') == 'application/x-dtbncx+xml'
+                    or 'nav' in item.getAttribute('properties').split()):
+                path = self.path_of(item)
+                self.contents[path] = in_spine.get(path) or parse(self.zip.read(path))
+
+    @staticmethod
+    def part(document, name):
+        """The document's first element of that name, which every book must have."""
+        found = next(every(document, name), None)
+        if found is None:
+            raise CannotRepair(f'not an EPUB: it has no {name}')
+        return found
 
     @property
     def mark(self):
@@ -311,21 +356,19 @@ class Book:
     def set_mark(self):
         """Notes in the metadata that the book has been repaired."""
         if not self.mark:
-            metadata = next(every(self.opf, 'metadata'))
-            # A `meta` belongs to the package's namespace whatever prefix the metadata's own element has.
-            metadata.appendChild(make(self.opf, metadata, 'meta', name=MARK, content=MARKED))
+            self.metadata.appendChild(make(self.opf, self.manifest, 'meta', name=MARK, content=MARKED))
 
     def path_of(self, item):
         """Where a manifest item is in the archive."""
         return posixpath.normpath(posixpath.join(posixpath.dirname(self.opf_path),
                                                  unquote(item.getAttribute('href'))))
 
-    def refuse_locked(self, paths):
+    def refuse_locked(self):
         """Stops at a book whose text is encrypted. Encrypted fonts are fine, they are copied as they are."""
         if 'META-INF/encryption.xml' in self.zip.namelist():
             locked = {unquote(e.getAttribute('URI'))
                       for e in every(parse(self.zip.read('META-INF/encryption.xml')), 'CipherReference')}
-            if locked & set(paths):
+            if any(self.path_of(i) in locked for i in self.items.values() if 'html' in i.getAttribute('media-type')):
                 raise CannotRepair('the book is protected (DRM)')
 
 
@@ -371,6 +414,7 @@ class Repair:
     """Changes a broken book in memory."""
 
     def __init__(self, book):
+        """Looks the book through; raises NothingToRepair for a sound one."""
         self.book = book
         self.pages = book.pages
         self.report = survey(self.pages)
@@ -386,6 +430,8 @@ class Repair:
         # The file each link stood in: its address is counted from there.
         self.bases = {}
         self.gone = set()
+        # What the lists of contents say that the book's own text doesn't.
+        self.entries = set(self.false)
 
     def put(self, path, name, node):
         """Notes which element an address of the old book leads to."""
@@ -397,11 +443,20 @@ class Repair:
         for path, name in self.addresses.pop(old, []):
             self.put(path, name, new)
 
+    def documents(self):
+        """Every file with links or entries: its path, its document and, in the reading order, its page."""
+        found = {p.path: (p.path, p.document, p) for p in self.pages}
+        for path, document in self.book.contents.items():
+            found.setdefault(path, (path, document, None))
+        return list(found.values())
+
     def run(self):
+        """Does the whole repair."""
         for page in self.pages:
-            for node in every(page.body):
-                if node.getAttribute('id'):
-                    self.put(page.path, node.getAttribute('id'), node)
+            for node in [page.body, *every(page.body)]:
+                names = {node.getAttribute('id'), node.getAttribute('name') if node.localName == 'a' else ''}
+                for name in names - {''}:
+                    self.put(page.path, name, node)
                 if node.localName in ('a', 'area'):
                     self.bases[node] = page.path
         self.merge_pages(self.drop_false_headings())
@@ -428,32 +483,37 @@ class Repair:
         """Takes the counted headings out; returns the files that started with one."""
         opened = set()
         for page in self.pages:
-            for heading in [h for h in every(page.body, *HEADINGS) if text_of(h) in self.false]:
-                if heading is next(iter(elements(page.content)), None):
+            for heading in [h for h in every(page.body, *HEADINGS)
+                            if text_of(h) in self.false and not any(every(h, 'img', 'image'))]:
+                if heading is page.first:
                     opened.add(page.path)
-                after = heading.nextSibling
-                while after is not None and after.nodeType != Node.ELEMENT_NODE:
-                    after = after.nextSibling
+                after = next_element(heading) or page.content
                 for node in [heading, *every(heading)]:
-                    self.move_places(node, after or page.content)
+                    self.move_places(node, after)
                 heading.parentNode.removeChild(heading)
                 page.changed = True
         return opened
 
     def merge_pages(self, opened):
         """Makes one file of those that were cut where the text goes on."""
-        kept = []
+        kept, number = [], None
         for page in self.pages:
-            first = next(iter(elements(page.content)), None)
+            first = page.first
             self.put(page.path, '', first or page.content)
             before = kept[-1] if kept else None
             last = elements(before.content)[-1:] if before else []
-            cut = (first is not None and last and is_text(first) and is_text(last[0])
-                   and goes_on(text_of(last[0]), text_of(first)))
-            if (before and first is not None and last and (cut or page.path in opened and is_text(last[0]))
-                    and page.path not in self.book.navigation and before.path not in self.book.navigation
-                    and before.look() == page.look() and self.share_namespaces(before, page)):
+            fits = (first is not None and last and is_text(last[0]) and page.number == number + 1
+                    and not {page.path, before.path} & self.book.contents.keys())
+            cut = fits and is_text(first) and goes_on(text_of(last[0]), text_of(first))
+            number = page.number
+            if (fits and (cut or page.path in opened) and before.look() == page.look()
+                    and self.share_namespaces(before, page)):
                 self.keep_ids_apart(before, page)
+                # The wrappers stay behind; what led to them leads to their text.
+                wrapper = page.content
+                while wrapper is not page.root:
+                    self.move_places(wrapper, first)
+                    wrapper = wrapper.parentNode
                 target = before.content
                 for node in list(page.content.childNodes):
                     target.appendChild(node)
@@ -466,13 +526,10 @@ class Repair:
     @staticmethod
     def share_namespaces(target, source):
         """Gives the target the source's prefixes; False when one means something else there."""
-        missing = {}
-        for key, value in source.root.attributes.items():
-            if key.startswith('xmlns'):
-                if target.root.hasAttribute(key) and target.root.getAttribute(key) != value:
-                    return False
-                missing[key] = value
-        for key, value in missing.items():
+        prefixes = {k: v for k, v in source.root.attributes.items() if k.startswith('xmlns')}
+        if any(target.root.hasAttribute(k) and target.root.getAttribute(k) != v for k, v in prefixes.items()):
+            return False
+        for key, value in prefixes.items():
             target.root.setAttribute(key, value)
         return True
 
@@ -491,37 +548,43 @@ class Repair:
 
     def find_chapters(self):
         """Makes headings of the lines that name a chapter, in a book with no headings of its own."""
-        found = []
+        found, count = [], 0
         for page in self.pages:
             for run in list(runs(page.body)):
                 for node in run:
-                    if not elements(node) and not CHAPTER.match(text_of(node)):
-                        found += [(page, n) for n in self.free_headings(page, node)]
-                    elif CHAPTER.match(text_of(node)):
-                        found.append((page, node))
-        # The list of contents names the chapters too: the book starts at the last "Chapter one".
-        first = max((i for i, (_, n) in enumerate(found) if FIRST.match(text_of(n))), default=0)
-        while first and self.follows(found[first - 1][1], found[first][1]):
-            first -= 1
-        if len(found) - first < 3:
+                    count += 1
+                    if CHAPTER.match(text_of(node)):
+                        found.append((page, node, count))
+                    elif not elements(node):
+                        for heading in self.free_headings(page, node):
+                            count += 1
+                            found.append((page, heading, count))
+        found = self.without_contents(found)
+        if len(found) < 3:
             return
-        for page, node in found[first:]:
+        for page, node, _ in found:
             title = text_of(node)
             heading = self.renamed(page, node, 'h2', 'repaired')
-            if self.chapters and self.follows(self.chapters[-1][0][-1], heading):
+            if self.chapters and next_element(self.chapters[-1][0][-1]) is heading:
                 self.chapters[-1][0].append(heading)
                 self.chapters[-1][1] += '. ' + title.rstrip('.')
             else:
                 self.chapters.append([[heading], title.rstrip('.')])
             page.changed = True
+        self.entries |= {title for _, title in self.chapters}
 
     @staticmethod
-    def follows(before, after):
-        """Whether one element comes right after the other."""
-        node = before.nextSibling
-        while node is not None and node.nodeType != Node.ELEMENT_NODE:
-            node = node.nextSibling
-        return node is after
+    def without_contents(found):
+        """The chapter lines without those of the book's own list of contents, which have no text between them."""
+        groups = []
+        for line in found:
+            if groups and line[2] - groups[-1][-1][2] <= 4:
+                groups[-1].append(line)
+            else:
+                groups.append([line])
+        titles = collections.Counter(text_of(node).rstrip('.') for _, node, _ in found)
+        return [line for group in groups for line in group
+                if len(group) < 3 or len(group) < 5 and any(titles[text_of(n).rstrip('.')] < 2 for _, n, _ in group)]
 
     def free_headings(self, page, node):
         """Takes the chapter headings caught inside a line out of it; returns them."""
@@ -546,8 +609,14 @@ class Repair:
         return found
 
     def renamed(self, page, node, name, cls):
-        """Renames an element and keeps the addresses that lead to it."""
-        made = rename(page.document, node, name, cls)
+        """The element under another name and class, in the same place, with its content and its addresses."""
+        made = make(page.document, node, name)
+        for key, value in node.attributes.items():
+            made.setAttribute(key, value)
+        made.setAttribute('class', cls)
+        while node.firstChild:
+            made.appendChild(node.firstChild)
+        node.parentNode.replaceChild(made, node)
         self.move_places(node, made)
         return made
 
@@ -626,7 +695,7 @@ class Repair:
                 n += 1
                 while f'{stem}_{n}{ext}' in taken:
                     n += 1
-                made = Page(f'{stem}_{n}{ext}', shell)
+                made = Page(f'{stem}_{n}{ext}', shell, page.ref)
                 target = next(e for e in every(made.root) if e.hasAttribute('data-repair'))
                 target.removeAttribute('data-repair')
                 for node in group:
@@ -648,70 +717,71 @@ class Repair:
         """Lists the files the book has now, in their order."""
         book = self.book
         by_path = {book.path_of(i): i for i in book.items.values()}
-        refs = {r.getAttribute('idref'): r for r in every(book.spine, 'itemref')}
         for path in self.gone:
-            name = by_path[path].getAttribute('id')
-            book.manifest.removeChild(by_path[path])
-            if name in refs:
-                book.spine.removeChild(refs.pop(name))
-        before = None
+            item = by_path.pop(path)
+            book.manifest.removeChild(item)
+            for ref in list(every(book.spine, 'itemref')):
+                if ref.getAttribute('idref') == item.getAttribute('id'):
+                    book.spine.removeChild(ref)
+        before = item = None
         for n, page in enumerate(self.pages):
             if page.path in by_path:
-                before = refs.get(by_path[page.path].getAttribute('id'))
+                before, item = page.ref, by_path[page.path]
                 continue
-            name = f'repaired-{n}'
+            # A part of the file before it: as that one, but for its name.
             href = quote(posixpath.relpath(page.path, posixpath.dirname(book.opf_path) or '.'))
-            book.manifest.appendChild(make(book.opf, book.manifest, 'item', id=name, href=href,
-                                           **{'media-type': 'application/xhtml+xml'}))
-            ref = make(book.opf, book.spine, 'itemref', idref=name)
-            book.spine.insertBefore(ref, before.nextSibling if before is not None else None)
+            part, ref = item.cloneNode(False), page.ref.cloneNode(False)
+            part.setAttribute('id', f'repaired-{n}')
+            part.setAttribute('href', href)
+            ref.setAttribute('idref', f'repaired-{n}')
+            if ref.hasAttribute('id'):
+                ref.removeAttribute('id')
+            book.manifest.appendChild(part)
+            book.spine.insertBefore(ref, before.nextSibling)
             before = ref
 
     def fix_contents(self):
         """Takes the counted headings out of the lists of contents and puts the chapters in."""
-        documents = [(p.path, p.document) for p in self.pages]
-        known = {path for path, _ in documents}
-        documents += [(path, d) for path, d in self.book.contents.items() if path not in known]
-        for path, document in documents:
-            entries = [e for e in every(document, 'navPoint', 'li') if self.label(e) in self.false]
-            if entries:
-                place, parent, like = entries[0], entries[0].parentNode, entries[0]
-            elif path in self.book.navigation:
-                parent = next(every(document, 'navMap'), None) or next(
-                    (o for n in every(document, 'nav') if 'toc' in n.getAttribute('epub:type')
-                     for o in every(n, 'ol')), None)
-                place, like = None, next(iter(elements(parent)), parent) if parent else None
-            else:
+        for path, document, page in self.documents():
+            entries = [e for e in every(document, 'navPoint', 'li') if label(e) in self.false]
+            parent = entries[0].parentNode if entries else self.main_list(document) if path in self.book.contents else None
+            if parent is None or not entries and not self.chapters:
                 continue
-            if parent is None:
-                continue
+            place = entries[0] if entries else None
+            like = place or next(iter(elements(parent)), parent)
             for n, (headings, title) in enumerate(self.chapters):
                 parent.insertBefore(self.entry(document, like, headings[0], title, n), place)
             for entry in entries:
-                for child in [e for e in elements(entry) if e.localName in ('navPoint', 'ol', 'ul')]:
-                    if child.localName == 'navPoint':
-                        entry.parentNode.insertBefore(child, entry)
-                    elif text_of(child):
-                        entry.parentNode.insertBefore(self.wrapped(document, entry, child), entry)
-                entry.parentNode.removeChild(entry)
-            for n, point in enumerate(every(document, 'navPoint'), 1):
+                self.take_out(document, entry)
+            if not elements(parent):
+                # An empty list isn't allowed: the book itself is the entry.
+                title = text_of(next(every(self.book.metadata, 'title'), self.book.metadata)) or 'Start'
+                self.entries.add(title)
+                start = self.pages[0].first or self.pages[0].content
+                parent.appendChild(self.entry(document, like, start, title, len(self.chapters)))
+            for n, point in enumerate(every(document, 'navPoint', 'pageTarget'), 1):
                 point.setAttribute('playOrder', str(n))
-            for page in self.pages:
-                if page.path == path and (entries or self.chapters):
-                    page.changed = True
+            if page:
+                page.changed = True
 
     @staticmethod
-    def wrapped(document, like, child):
-        """A list entry around a list whose own entry goes away."""
-        made = make(document, like, 'li')
-        made.appendChild(child)
-        return made
+    def main_list(document):
+        """The list of the book's chapters in a file of contents."""
+        for nav in every(document, 'nav'):
+            if 'toc' in nav.getAttribute('epub:type').split():
+                return next(every(nav, 'ol'), None)
+        return next(every(document, 'navMap'), None)
 
-    @staticmethod
-    def label(entry):
-        """What an entry of a list of contents says, without the entries inside it."""
-        inner = next((e for e in elements(entry) if e.localName in ('navLabel', 'a', 'span')), None)
-        return text_of(inner) if inner is not None else ''
+    def take_out(self, document, entry):
+        """Removes an entry of a list of contents and leaves those inside it in its place."""
+        for child in elements(entry):
+            if child.localName == 'navPoint':
+                entry.parentNode.insertBefore(child, entry)
+            elif child.localName in ('ol', 'ul') and text_of(child):
+                wrapped = make(document, entry, 'li')
+                wrapped.appendChild(child)
+                entry.parentNode.insertBefore(wrapped, entry)
+        entry.parentNode.removeChild(entry)
 
     def entry(self, document, like, heading, title, n):
         """An entry of a list of contents that leads to a chapter."""
@@ -738,7 +808,7 @@ class Repair:
             home[page.content] = home[page.body] = page
             for node in every(page.body):
                 home[node] = page
-        starts = {next(iter(elements(p.content)), p.content) for p in self.pages}
+        starts = {p.first or p.content for p in self.pages}
         used = {e.getAttribute('id') for p in self.pages for e in every(p.body)}
 
         def address(here, base, link):
@@ -752,12 +822,13 @@ class Repair:
                 old = posixpath.normpath(posixpath.join(posixpath.dirname(base), unquote(path))) if path else base
                 name = unquote(name)
                 node = self.places.get((old, name))
-                if node is None and old in self.gone:
+                if home.get(node) is None and old in self.gone:
                     node = self.places[old, '']
             page = home.get(node)
             if page is None:
                 return None
-            if here == base and page.path == old and (node.getAttribute('id') == name if name else node in starts):
+            if here == base and page.path == old and (name in (node.getAttribute('id'), node.getAttribute('name')) if name
+                                                       else node in starts):
                 return None
             target = '' if page.path == here else quote(
                 posixpath.relpath(page.path, posixpath.dirname(here) or '.'))
@@ -772,11 +843,7 @@ class Repair:
                 page.changed = True
             return f"{target}#{quote(node.getAttribute('id'))}"
 
-        documents = [(p.path, p.document, p) for p in self.pages]
-        known = {p.path for p in self.pages}
-        documents += [(path, d, None) for path, d in self.book.contents.items() if path not in known]
-        documents.append((self.book.opf_path, self.book.opf, None))
-        for path, document, page in documents:
+        for path, document, page in [*self.documents(), (self.book.opf_path, self.book.opf, None)]:
             names = ('reference',) if document is self.book.opf else ('a', 'area', 'content')
             for node in every(document, *names):
                 for key in ('href', 'src'):
@@ -793,12 +860,17 @@ def book_text(pages, headings, entries):
     parts = []
 
     def walk(node):
+        """Collects the text inside, but for the skipped."""
         for child in node.childNodes:
             if child.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE):
                 parts.append(child.data)
             elif child.nodeType == Node.ELEMENT_NODE:
-                skipped = headings if child.localName in HEADINGS else entries if child.localName == 'li' else ()
-                if skipped and text_of(child) in skipped:
+                if child.localName in HEADINGS and text_of(child) in headings:
+                    continue
+                if child.localName == 'li' and label(child) in entries:
+                    for inner in elements(child):
+                        if inner.localName in ('ol', 'ul'):
+                            walk(inner)
                     continue
                 walk(child)
     for page in pages:
@@ -824,7 +896,8 @@ def repair(source, target=None):
             return work.report
         if os.path.exists(target):
             raise CannotRepair(f'{target} exists already')
-        part = f'{target}.part'
+        handle, part = tempfile.mkstemp('.part', dir=os.path.dirname(os.path.abspath(target)))
+        os.close(handle)
         try:
             write(book, work, part)
             check(source, part, work)
@@ -847,7 +920,7 @@ def write(book, work, path):
     for name, document in book.contents.items():
         changed.setdefault(name, serialize(document))
     changed[book.opf_path] = serialize(book.opf)
-    with zipfile.ZipFile(path, 'x', zipfile.ZIP_DEFLATED) as out:
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as out:
         out.writestr('mimetype', 'application/epub+zip', zipfile.ZIP_STORED)
         for info in book.zip.infolist():
             if info.filename == 'mimetype' or info.is_dir() or info.filename in work.gone:
@@ -862,8 +935,7 @@ def check(source, path, work):
     """Reads the new file back and compares it with the book: no text, picture or markup may be lost."""
     old, new = Book(source), Book(path)
     try:
-        entries = work.false | {title for _, title in work.chapters}
-        before, after = (book_text(b.pages, work.false, entries) for b in (old, new))
+        before, after = (book_text(b.pages, work.false, work.entries) for b in (old, new))
         if before[0] != after[0] or before[1] - after[1] != work.hyphens:
             raise CannotRepair('the text came out different, nothing was written')
         if count_kept(old.pages) != count_kept(new.pages):
@@ -874,6 +946,7 @@ def check(source, path, work):
 
 
 def main(arguments=None):
+    """The command line; returns the exit code."""
     options = argparse.ArgumentParser(description='Joins the paragraphs of an EPUB that were broken mid-sentence.')
     options.add_argument('book')
     options.add_argument('target', nargs='?', help='the new file; by default "<book> (repaired).epub" beside it')
@@ -885,8 +958,8 @@ def main(arguments=None):
         result, code = {'status': 'broken' if given.check else 'repaired', **repair(given.book, target)}, 0
     except NothingToRepair as reason:
         result, code = {'status': 'sound', 'reason': reason.args[0], **reason.args[1]}, 3
-    except (CannotRepair, OSError) as reason:
-        result, code = {'status': 'error', 'reason': str(reason)}, 1
+    except (CannotRepair, *UNREADABLE) as reason:
+        result, code = {'status': 'error', 'reason': str(reason) or type(reason).__name__}, 1
     if target and not code:
         result['target'] = target
     if hasattr(sys.stdout, 'reconfigure'):
