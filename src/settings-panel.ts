@@ -11,6 +11,8 @@ export interface PanelValues extends Appearance {
   offerLibrary: boolean
   /** Desktop: closing the library window hides it in the tray (read by the backend, tray.rs). */
   libraryToTray: boolean
+  /** Android: the dark theme's page is black, which an OLED screen shows with its pixels off (also read by the backend, windows.rs). */
+  pureBlack: boolean
   /** Android: the volume keys turn pages. */
   volumeKeys: boolean
   /** Android: a finger moved up or down the page's left side sets the brightness. */
@@ -164,6 +166,9 @@ type ZoomFit = Exclude<Zoom, number>
 const ZOOM_FITS: readonly ZoomFit[] = ['fit-page', 'fit-width']
 const ZOOM_FIT_LABELS: Record<ZoomFit, string> = { 'fit-page': 'Fit page', 'fit-width': 'Fit width' }
 
+/** What the appearance controls edit: the book's look, and the app's own black page. */
+type AppearanceValues = Appearance & Pick<PanelValues, 'pureBlack'>
+
 /** What the appearance controls offer besides the appearance itself. */
 interface AppearanceExtras {
   /** Paginated / scrolled, for the open book. */
@@ -180,15 +185,16 @@ interface AppearanceExtras {
 }
 
 /**
- * The appearance controls: theme swatches, font and size, line spacing and
- * length, and (with `extras`) the book's flow and a way to all settings. Used
- * in the Aa pop-up while reading and on the settings page. Every change goes
- * to `onChange` with just the changed values; `show` refreshes the controls.
+ * The appearance controls: theme swatches (on a phone also "Pure black"),
+ * font and size, line spacing and length, and (with `extras`) the book's flow
+ * and a way to all settings. Used in the Aa pop-up while reading and on the
+ * settings page. Every change goes to `onChange` with just the changed values;
+ * `show` refreshes the controls.
  */
 export function createAppearancePanel(
   host: HTMLElement,
-  initial: Appearance,
-  onChange: (changes: Partial<Appearance>) => void,
+  initial: AppearanceValues,
+  onChange: (changes: Partial<AppearanceValues>) => void,
   extras: AppearanceExtras = {},
 ) {
   let current = initial
@@ -199,6 +205,10 @@ export function createAppearancePanel(
     button.dataset.theme = theme
     return button
   })
+  const pureBlack = el('input', { type: 'checkbox' })
+  pureBlack.onchange = () => onChange({ pureBlack: pureBlack.checked })
+  // Saves power and light only on an OLED screen: the phone.
+  const pureBlackRow = el('label', { className: 'check android-only' }, pureBlack, 'Pure black')
   const font = el('select', { ariaLabel: 'Font' }, ...FONTS.map(f => el('option', { value: f, textContent: fontLabel(f) })))
   font.onchange = () => onChange({ font: font.value as Font })
 
@@ -224,7 +234,7 @@ export function createAppearancePanel(
   )
   const lineSpacingField = field('Line spacing', lineHeight, lineHeightValue)
   const lineLengthField = field('Line length', lineLength, lineLengthValue)
-  host.append(field('Theme', el('div', { className: 'swatches' }, ...themeButtons)), fontRow, lineSpacingField, lineLengthField)
+  host.append(field('Theme', el('div', { className: 'swatches' }, ...themeButtons)), pureBlackRow, fontRow, lineSpacingField, lineLengthField)
 
   const zoomOutput = el('output')
   const zoomStep = (text: string, direction: 1 | -1, label: string) =>
@@ -256,7 +266,7 @@ export function createAppearancePanel(
    * Refreshes the controls for the open book (none in the library): a
    * fixed-layout one has the scale of its pages instead of a font and a flow.
    */
-  function show(values: Appearance, book?: Pick<BookView, 'flow' | 'fixedLayout' | 'zoom'> | null) {
+  function show(values: AppearanceValues, book?: Pick<BookView, 'flow' | 'fixedLayout' | 'zoom'> | null) {
     current = values
     const fixedLayout = book?.fixedLayout ?? false
     fontRow.hidden = fixedLayout
@@ -270,6 +280,9 @@ export function createAppearancePanel(
       zoomOutput.textContent = typeof zoom === 'number' ? `${Math.round(zoom * 100)}%` : ZOOM_FIT_LABELS[zoom]
     }
     themeButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(THEMES[i] === values.theme)))
+    // System can turn dark at any time, so it offers the choice too.
+    pureBlackRow.hidden = values.theme !== 'dark' && values.theme !== 'system'
+    pureBlack.checked = values.pureBlack
     font.value = values.font
     size.textContent = String(values.fontSize)
     lineHeight.value = String(values.lineHeight)

@@ -66,6 +66,7 @@ Inherited from Simple Reader unless noted:
 
 ### Android interaction
 
+- **Pure black** (a setting, off by default, under the theme swatches in **Aa** and in Settings › Reading; shown with the Dark and System themes): the dark theme's page is `#000`, in the library and in books, with softer text and nearly black panels. An OLED screen turns black pixels off, so the page gives no light in the dark. Light and Sepia stay as they are, and so do a PDF's own pages.
 - Tap zones: left third — previous page, right third — next page, centre — shows or hides the top and bottom bars.
 - Swipe to turn pages (a setting, on by default: **Swipe turns pages** in Settings › Reading; taps turn them either way).
 - **Swipe opens the navigation** (a setting, on by default, in Settings › Reading): on the library screen a swipe to the right opens the navigation drawer and a swipe to the left closes it. It takes a clear sideways move (half again as far as up or down, and quick); a swipe that starts on a field, a slider or anything that scrolls sideways is theirs, and the screen's edges belong to the system's back gesture.
