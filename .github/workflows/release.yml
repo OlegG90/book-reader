@@ -14,9 +14,11 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # Not `test`: main requires a check of that name, and it is the one in ci.yml.
+  release-test:
     runs-on: windows-latest
     env:
+      # Only to check that they are there: the exes are built in `exe`.
       GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
     steps:
@@ -127,7 +129,7 @@ jobs:
   # Only a pushed tag publishes; a manual run never does, even from a tag.
   publish:
     if: github.event_name == 'push'
-    needs: [test, exe, android]
+    needs: [release-test, exe, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

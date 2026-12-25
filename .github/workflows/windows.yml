@@ -1,7 +1,7 @@
 # Builds breader.exe for x64 and ARM64 (portable, no installer) on every push
 # that touches the app or what it is built from. The exes are kept as the
 # `book-reader-windows` artifact; the tests are in ci.yml, releases come from
-# release.yml, the only workflow that runs on a tag.
+# release.yml, the only workflow a pushed tag starts.
 name: Windows
 
 on:
