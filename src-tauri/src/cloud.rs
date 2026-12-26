@@ -12,7 +12,7 @@ use crate::modules;
 use crate::store::{Position, State};
 use crate::sync_error::{Kind, SyncError};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use synckit::{Format, Layout, Member, Precondition, Register, Revision, StoreError};
 
@@ -477,18 +477,42 @@ pub fn forget_devices(
     settle(store, forgot)
 }
 
-/// Those of these devices whose file of a layout is in the cloud but isn't
-/// `whole` to this version: a broken one, or one a newer version wrote. What
-/// it says was not merged, so it must not be deleted.
-pub fn unread_devices(store: &dyn CloudStore, layout: &Layout, gone: &[String], whole: fn(&[u8]) -> bool) -> Result<Vec<String>, SyncError> {
-    store.ready()?;
-    let mut unread = Vec::new();
-    for id in gone {
-        if store.get(&layout.own(id))?.is_some_and(|body| !whole(&body)) {
-            unread.push(id.clone());
-        }
-    }
-    Ok(unread)
+/// What bringing a list into step with the clouds came to.
+#[derive(Default)]
+pub struct Synced {
+    /// The list here changed.
+    pub changed: bool,
+    /// The clouds that were read and hold all this device knows now, by id,
+    /// each with the names of the files this device took over whole.
+    pub taken: HashMap<&'static str, HashSet<String>>,
+}
+
+/// The names of the files that are `whole` to this version. Others are broken,
+/// or a newer version wrote them: they hold more than was merged.
+pub fn whole_files(files: &HashMap<String, Vec<u8>>, whole: fn(&[u8]) -> bool) -> HashSet<String> {
+    files.iter().filter(|(_, body)| whole(body)).map(|(name, _)| name.clone()).collect()
+}
+
+/// Whether a device's file is of the first version, the only one this app knows.
+pub fn first_version(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|file| file["version"] == 1)
+}
+
+/// Whether a record has no field but those this version `read` from it.
+pub fn only_known(record: &serde_json::Value, read: &serde_json::Value) -> bool {
+    record.as_object().is_some_and(|fields| fields.keys().all(|name| read.get(name).is_some()))
+}
+
+/// Those of these devices whose file of a layout is in the cloud but wasn't
+/// taken over whole, so it must not be deleted. Fails for a cloud that
+/// wasn't brought into step.
+pub fn not_taken(store: &dyn CloudStore, layout: &Layout, gone: &[String], synced: &Synced) -> Result<Vec<String>, SyncError> {
+    let Some(taken) = synced.taken.get(store.id()) else {
+        return Err(SyncError::offline("What the devices keep there couldn't be compared.".into()));
+    };
+    let listed = settle(store, store.ready().and_then(|()| store.list(&layout.prefix)))?;
+    let stays = |id: &&String| Some(layout.own(id)).is_some_and(|name| listed.contains(&name) && !taken.contains(&name));
+    Ok(gone.iter().filter(stays).cloned().collect())
 }
 
 /// Deletes devices' files of a layout whose files hold all their device knows
@@ -852,9 +876,6 @@ mod tests {
         assert_eq!(device_name(&cloud, "phone").as_deref(), Some("phone"));
 
         cloud.put("catalogs-pc.json", b"{}").unwrap();
-        let gone = ["phone", "tab"].map(String::from);
-        assert_eq!(unread_devices(&cloud, &catalogs_layout(), &gone, |body| body != b"{}").unwrap(), ["phone"], "the tab has no file");
-        assert!(unread_devices(&cloud, &catalogs_layout(), &gone, |_| true).unwrap().is_empty());
         let mut moved = Vec::new();
         forget_devices(&cloud, "PC", "pc", &["phone".to_string()], |m| {
             moved = m.keys().cloned().collect();

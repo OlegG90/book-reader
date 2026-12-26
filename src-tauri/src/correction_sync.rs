@@ -4,12 +4,12 @@
 //! class C): of each correction the latest change or removal counts.
 
 use crate::clock::{now_ms, time_after};
-use crate::cloud::{self, CloudStore};
+use crate::cloud::{self, CloudStore, Synced};
 use crate::store::{Correction, State, Store};
 use crate::sync_cmds::device_id;
 use crate::CmdResult;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 use synckit::{Format, Json, Member};
 use tauri::{AppHandle, Emitter};
@@ -133,14 +133,13 @@ fn known(state: &State, device: &str) -> CmdResult<BTreeMap<String, Member>> {
     Ok(members)
 }
 
-/// The members of a device's file; none when it isn't one, so a broken file costs only itself.
-fn parse(body: &[u8]) -> Vec<Member> {
-    Json.parse(body).unwrap_or_default()
-}
-
 /// Whether this version takes over all that a device's file says; else the file has more than was merged.
-pub fn reads_whole(body: &[u8]) -> bool {
-    Json.parse(body).is_ok_and(|members: Vec<Member>| members.iter().all(|m| !m.present() || correction(m, "").is_some()))
+fn reads_whole(body: &[u8]) -> bool {
+    let whole = |m: &Member| {
+        let read = correction(m, "").and_then(|(book, correction)| member(&book, &correction, "").ok());
+        !m.present() || read.is_some_and(|read| cloud::only_known(&m.data, &read.data))
+    };
+    cloud::first_version(body) && Json.parse(body).is_ok_and(|members| members.iter().all(whole))
 }
 
 /// What merging the clouds' corrections did here.
@@ -154,7 +153,7 @@ struct Merged {
 
 /// Merges other members into this device's. A removal older than
 /// `synckit::KEEP_MS` is forgotten once neither a file nor this device still has
-/// the correction, or it would come back; `all_read` says that every cloud could be asked.
+/// the correction, or it would come back; `all_read` says that every cloud and every file there could be read.
 // SYNCKIT-CANDIDATE: forgetting old removals over several stores, for members an app keeps itself (OlegG90/synckit#91).
 fn merge(state: &mut State, others: &[Member], device: &str, all_read: bool, now: u64) -> CmdResult<Merged> {
     let mine = known(state, device)?;
@@ -187,15 +186,6 @@ fn merge(state: &mut State, others: &[Member], device: &str, all_read: bool, now
 /// One comparison at a time, so an older list never lands over a newer one.
 static COMPARING: Mutex<()> = Mutex::new(());
 
-/// What a comparison with the clouds came to.
-#[derive(Default)]
-pub struct Synced {
-    /// The corrections here changed.
-    pub changed: bool,
-    /// The clouds that were read and hold all this device knows now.
-    pub in_step: Vec<&'static str>,
-}
-
 /// Brings this device's corrections and the clouds' into step.
 pub fn sync(store: &Store) -> CmdResult<Synced> {
     let clouds: Vec<_> = cloud::stores().into_iter().filter(|cloud| store.read(|s| cloud.carries_reading(s)) && cloud.connected()).collect();
@@ -213,27 +203,30 @@ fn sync_through(store: &Store, clouds: &[&dyn CloudStore], now: u64) -> CmdResul
         return Ok(Synced::default());
     }
     let device = device_id(store)?;
-    let others: Vec<Member> = read.iter().flat_map(|(_, files)| files.values()).flat_map(|body| parse(body)).collect();
+    // A broken file costs only itself, but it may still have a correction that was removed.
+    let parsed: Vec<Result<Vec<Member>, String>> = read.iter().flat_map(|(_, files)| files.values()).map(|body| Json.parse(body)).collect();
+    let all_read = read.len() == clouds.len() && parsed.iter().all(Result::is_ok);
+    let others: Vec<Member> = parsed.into_iter().flatten().flatten().collect();
     let mut merged = Ok(Merged::default());
     store
         .update_if(|s| {
-            merged = merge(s, &others, &device, read.len() == clouds.len(), now);
+            merged = merge(s, &others, &device, all_read, now);
             merged.as_ref().is_ok_and(|m| m.state)
         })
         .map_err(|e| e.to_string())?;
     let mine: Vec<Member> = store.read(|s| known(s, &device))?.into_values().collect();
     let body = Json.render(&mine)?;
     let own = layout.own(&device);
-    let mut in_step = Vec::new();
+    let mut taken = HashMap::new();
     for (cloud, files) in read {
         let written = files.get(&own);
         // A device that never had a correction has nothing to say.
         let settled = written == Some(&body) || (written.is_none() && mine.is_empty());
         if settled || cloud::put_file(cloud, &own, &body).is_ok() {
-            in_step.push(cloud.id());
+            taken.insert(cloud.id(), cloud::whole_files(&files, reads_whole));
         }
     }
-    Ok(Synced { changed: merged?.corrections, in_step })
+    Ok(Synced { changed: merged?.corrections, taken })
 }
 
 #[cfg(test)]
@@ -354,6 +347,23 @@ mod tests {
     }
 
     #[test]
+    fn an_old_removal_stays_while_a_file_cant_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let cloud = MemCloud::new(false);
+        let pc = device(&dir, "pc");
+        save(&pc, "a", "wrong");
+        delete(&pc, "a");
+        cloud.put("corrections-tab.json", b"not json").unwrap();
+        let later = now_ms() + synckit::KEEP_MS + DAY;
+        let removals = |store: &Store| store.read(|s| s.removed_corrections.len());
+        sync_through(&pc, &[&cloud], later).unwrap();
+        assert_eq!(removals(&pc), 1);
+        cloud.delete("corrections-tab.json").unwrap();
+        sync_through(&pc, &[&cloud], later).unwrap();
+        assert_eq!(removals(&pc), 0);
+    }
+
+    #[test]
     fn an_old_removal_counts_for_a_correction_that_only_this_device_has() {
         let dir = tempfile::tempdir().unwrap();
         let cloud = MemCloud::new(false);
@@ -379,7 +389,11 @@ mod tests {
         assert!(reads_whole(&file(r#"{"key":"book/a","added":5,"removed":null,"device":"tab","data":{"cfi":"epubcfi(/6/2!/4)","text":"teh","fix":"the"}}"#)));
         assert!(reads_whole(&file(r#"{"key":"book/a","added":0,"removed":5,"device":"","data":null}"#)), "a removal");
         assert!(!reads_whole(&file(r#"{"key":"book/a","added":5,"removed":null,"device":"tab","data":{"place":"new"}}"#)));
+        assert!(!reads_whole(&file(r#"{"key":"book/a","added":5,"removed":null,"device":"tab","data":{"cfi":"epubcfi(/6/2!/4)","text":"teh","colour":"red"}}"#)), "a field it doesn't know");
+        assert!(!reads_whole(br#"{"version":2,"records":[]}"#));
         assert!(!reads_whole(b"not json"));
+        let written = member("book", &Correction { changed: 5, ..slip("a", "wrong") }, "pc").unwrap();
+        assert!(reads_whole(&Json.render(&[written]).unwrap()), "its own");
     }
 
     #[test]
@@ -436,7 +450,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pc = device(&dir, "pc");
         save(&pc, "a", "right");
-        assert!(sync_through(&pc, &[&MemCloud::new(true)], now_ms()).unwrap().in_step.is_empty());
-        assert_eq!(sync_through(&pc, &[&MemCloud::new(true), &MemCloud::new(false)], now_ms()).unwrap().in_step, ["mem"]);
+        assert!(sync_through(&pc, &[&MemCloud::new(true)], now_ms()).unwrap().taken.is_empty());
+        let taken = sync_through(&pc, &[&MemCloud::new(true), &MemCloud::new(false)], now_ms()).unwrap().taken;
+        assert_eq!(taken.keys().collect::<Vec<_>>(), [&"mem"]);
     }
 }

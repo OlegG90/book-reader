@@ -5,7 +5,7 @@
 
 use crate::catalog::{self, Source};
 use crate::clock::{now_nanos, time_after};
-use crate::cloud::{self, CloudStore};
+use crate::cloud::{self, CloudStore, Synced};
 use crate::modules;
 use crate::opds::Version;
 use crate::platform::{Active, Platform};
@@ -14,7 +14,7 @@ use crate::sync_cmds::device_id;
 use crate::CmdResult;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The file's envelope version.
@@ -119,8 +119,15 @@ fn id_now<'a>(joined: &'a BTreeMap<String, String>, id: &'a str) -> &'a str {
 }
 
 /// Whether this version reads all that a device's file says; else the file has more than was merged.
-pub fn reads_whole(body: &[u8]) -> bool {
-    serde_json::from_slice::<CatalogsFile<Catalog>>(body).is_ok()
+fn reads_whole(body: &[u8]) -> bool {
+    let (Ok(file), Some(list)) = (serde_json::from_slice::<Value>(body), Catalogs::parse(body)) else { return false };
+    let known = |value: &Value, catalog: &Catalog| serde_json::to_value(catalog).is_ok_and(|read| cloud::only_known(value, &read));
+    let taken = |(id, value): (&String, &Value)| list.kept.get(id).is_some_and(|catalog| known(value, catalog));
+    let count = |name: &str| file[name].as_object().map_or(0, |all| all.len());
+    cloud::first_version(body)
+        && file.as_object().is_some_and(|all| all.keys().all(|name| ["version", "catalogs", "removed", "joined"].contains(&name.as_str())))
+        && file["catalogs"].as_object().is_some_and(|all| all.iter().all(taken))
+        && count("joined") == list.joined.len()
 }
 
 impl Catalogs {
@@ -281,20 +288,19 @@ pub fn goes_through(store: &Store, cloud: &dyn CloudStore) -> bool {
 }
 
 
-/// Brings this device's catalogs and the clouds' into step; true when the
-/// catalogs here changed.
-pub fn sync(store: &Store) -> CmdResult<bool> {
+/// Brings this device's catalogs and the clouds' into step.
+pub fn sync(store: &Store) -> CmdResult<Synced> {
     sync_through(store, &clouds(store))
 }
 
 /// Merges the lists in these clouds into this device's, then writes it to each
 /// cloud that holds another one. A cloud that can't be read is left for the
 /// next time; its failure shows in the settings.
-fn sync_through(store: &Store, clouds: &[&dyn CloudStore]) -> CmdResult<bool> {
+fn sync_through(store: &Store, clouds: &[&dyn CloudStore]) -> CmdResult<Synced> {
     let layout = cloud::catalogs_layout();
     let read: Vec<_> = clouds.iter().filter_map(|cloud| Some((*cloud, cloud::device_files(*cloud, &layout)?))).collect();
     if read.is_empty() {
-        return Ok(false);
+        return Ok(Synced::default());
     }
     let mut others = Catalogs::default();
     read.iter().flat_map(|(_, files)| files.values()).filter_map(|body| Catalogs::parse(body)).for_each(|list| others.add(list));
@@ -302,14 +308,16 @@ fn sync_through(store: &Store, clouds: &[&dyn CloudStore]) -> CmdResult<bool> {
     let mine = store.read(Catalogs::of);
     let body = mine.render()?;
     let own = layout.own(&device_id(store)?);
+    let mut taken = HashMap::new();
     for (cloud, files) in read {
         let written = files.get(&own);
         // A device that never had a catalog has nothing to say.
-        if written != Some(&body) && (written.is_some() || mine != Catalogs::default()) {
-            let _ = cloud::put_file(cloud, &own, &body);
+        let settled = written == Some(&body) || (written.is_none() && mine == Catalogs::default());
+        if settled || cloud::put_file(cloud, &own, &body).is_ok() {
+            taken.insert(cloud.id(), cloud::whole_files(&files, reads_whole));
         }
     }
-    Ok(changed)
+    Ok(Synced { changed, taken })
 }
 
 /// Stamps a source about to be saved here. A change the devices don't share
@@ -548,23 +556,23 @@ mod tests {
         let clouds: [&dyn CloudStore; 2] = [&down, &cloud];
         let (pc, phone) = (device(&dir, "pc", &[source("a1", HOME, 0)]), device(&dir, "phone", &[]));
 
-        assert!(!sync_through(&phone, &clouds).unwrap());
+        assert!(!sync_through(&phone, &clouds).unwrap().changed);
         assert!(cloud.names().is_empty(), "a device with no catalogs has nothing to say");
-        assert!(!sync_through(&pc, &clouds).unwrap());
+        assert!(!sync_through(&pc, &clouds).unwrap().changed);
         assert_eq!(cloud.names(), ["catalogs-pc.json"]);
-        assert!(sync_through(&phone, &clouds).unwrap());
+        assert!(sync_through(&phone, &clouds).unwrap().changed);
         agree(&phone.read(State::clone), &pc.read(State::clone));
         assert_eq!(cloud.names(), ["catalogs-pc.json", "catalogs-phone.json"]);
         let puts = cloud.puts();
-        assert!(!sync_through(&phone, &clouds).unwrap());
-        assert!(!sync_through(&pc, &clouds).unwrap());
+        assert!(!sync_through(&phone, &clouds).unwrap().changed);
+        assert!(!sync_through(&pc, &clouds).unwrap().changed);
         assert_eq!(cloud.puts(), puts, "nothing changed, nothing written");
 
         // Another device's broken file costs nothing but itself.
         cloud.files.lock().unwrap().insert("catalogs-tab.json".into(), b"not json".to_vec());
         phone.update(|s| assert!(remove(s, "a1").is_some())).unwrap();
-        assert!(!sync_through(&phone, &clouds).unwrap());
-        assert!(sync_through(&pc, &clouds).unwrap());
+        assert!(!sync_through(&phone, &clouds).unwrap().changed);
+        assert!(sync_through(&pc, &clouds).unwrap().changed);
         assert!(pc.read(|s| s.sources.is_empty()));
     }
 
@@ -573,8 +581,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pc = device(&dir, "pc", &[source("a1", HOME, 0), source("a2", HOME, 0)]);
         let before = pc.read(State::clone);
-        assert!(!sync_through(&pc, &[&MemCloud::new(true)]).unwrap());
-        assert!(!sync_through(&pc, &[]).unwrap());
+        assert!(!sync_through(&pc, &[&MemCloud::new(true)]).unwrap().changed);
+        assert!(!sync_through(&pc, &[]).unwrap().changed);
         assert_eq!(pc.read(State::clone), before);
+    }
+
+    #[test]
+    fn a_file_with_more_than_this_version_takes_is_not_read_whole() {
+        let file = |catalog: &str| format!(r#"{{"version":1,"catalogs":{{"1a":{catalog}}}}}"#).into_bytes();
+        assert!(reads_whole(&file(r#"{"name":"Home","url":"https://a.example/opds"}"#)));
+        assert!(!reads_whole(&file(r#"{"name":"Home","url":"https://a.example/opds","colour":"red"}"#)), "a field it doesn't know");
+        assert!(!reads_whole(&file(r#"{"name":"Home","url":"newer://a.example"}"#)), "a catalog it leaves out");
+        assert!(!reads_whole(br#"{"version":2,"catalogs":{}}"#));
+        assert!(!reads_whole(b"{}"));
+        let list = Catalogs::parse(&file(r#"{"name":"Home","url":"https://a.example/opds","unchecked":true}"#)).unwrap();
+        assert!(reads_whole(&list.render().unwrap()), "its own");
     }
 }
