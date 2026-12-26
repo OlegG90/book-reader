@@ -17,13 +17,14 @@ let closeOpen: (() => void) | null = null
 
 /**
  * A small menu at `at` (window coordinates, kept on screen): a press outside
- * it or Esc closes it, a choice closes it and acts.
+ * it or Esc closes it, a choice closes it and acts. `heading` says what it is about.
  */
-export function showMenu(at: { x: number; y: number }, items: MenuItem[]) {
+export function showMenu(at: { x: number; y: number }, items: MenuItem[], heading?: string) {
   closeOpen?.()
   const menu = el(
     'div',
-    { className: 'popup-menu', role: 'menu' },
+    { className: 'popup-menu', role: 'menu', ariaLabel: heading ?? null },
+    heading ? el('p', { className: 'heading', textContent: heading }) : '',
     ...items.map(item =>
       el(
         'button',
@@ -66,6 +67,9 @@ export function showMenu(at: { x: number; y: number }, items: MenuItem[]) {
   closeOpen = close
   menu.querySelector('button')?.focus()
 }
+
+/** Whether a menu or question is open, and has the keyboard. */
+export const popupOpen = () => !!(closeOpen || asking)
 
 /** Closes the open menu or question (Back on the phone; Esc they handle themselves); false when there was none. */
 export function closePopup() {
@@ -137,6 +141,48 @@ export function confirmWithOption({ title, text, confirm, option, harmless }: Qu
     })
     // Cancel first: the safe choice under the keyboard.
     dialog.querySelectorAll('button')[1]?.focus()
+  })
+}
+
+/** What `askText` asks: `text` says what about, `label` names the field, which starts with `value`. */
+interface TextQuestion {
+  title: string
+  text: string
+  label: string
+  value: string
+  confirm: string
+}
+
+/** Asks for a line of text: resolves what was written, or null for Cancel or Esc. */
+export function askText({ title, text, label, value, confirm }: TextQuestion): Promise<string | null> {
+  return new Promise(resolve => {
+    const input = el('input', { type: 'text', value, spellcheck: false })
+    const done = (answer: string | null) => {
+      dropDialog(dialog)
+      resolve(answer)
+    }
+    const form = el(
+      'form',
+      {
+        onsubmit: (e: Event) => {
+          e.preventDefault()
+          done(input.value)
+        },
+      },
+      el('label', {}, label, input),
+      el(
+        'p',
+        { className: 'buttons' },
+        el('button', { type: 'submit', className: 'primary', textContent: confirm }),
+        el('button', { type: 'button', textContent: 'Cancel', onclick: () => done(null) }),
+      ),
+    )
+    const dialog = openDialog(el('h2', { textContent: title }), el('p', { className: 'muted', textContent: text }), form)
+    dialog.addEventListener('cancel', e => {
+      e.preventDefault()
+      done(null)
+    })
+    input.select()
   })
 }
 

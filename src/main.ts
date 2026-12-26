@@ -25,7 +25,7 @@ import { createCatalogView } from './catalog-view'
 import { setFormats } from './catalog'
 import { createSeriesView } from './series-view'
 import { shownZoom, stepZoomFactor } from './page-zoom'
-import { closePopup, confirmDialog } from './book-menu'
+import { closePopup, popupOpen, confirmDialog } from './book-menu'
 import { icon } from './icons'
 import { sidebarResizer } from './sidebar-resize'
 import { createSourcesPanel } from './sources-panel'
@@ -87,6 +87,7 @@ const reading = createReadingView({
   currentBookStyle,
   showLibraryScreen: () => library.showScreen(true),
   showOpenError,
+  showError,
   onKey,
   onPointer,
   toggleTopbar,
@@ -224,6 +225,8 @@ function panelHasKeyboard(e: KeyboardEvent, command: Command) {
 function onKey(e: KeyboardEvent) {
   const command = commandFor(e)
   if (!command || panelHasKeyboard(e, command)) return
+  // A menu or question has the keyboard: Space presses its button instead of turning the page.
+  if (popupOpen() && command !== 'escape') return
   // The organize preview is modal: only Escape gets past it.
   if (library.isOrganizeOpen() && command !== 'escape') return
   e.preventDefault()
@@ -358,15 +361,17 @@ function updateFlowButton() {
   $('phone-flow').replaceChildren(modeIcon(), el('span', { textContent: mode }))
 }
 
-/** The drawer's two tabs; the last one chosen stays for the session. */
-let tocTab: 'contents' | 'bookmarks' = 'contents'
+/** The drawer's tabs; the last one chosen stays for the session. */
+type TocTab = 'contents' | 'bookmarks' | 'corrections'
+let tocTab: TocTab = 'contents'
 
-function showTocTab(tab: 'contents' | 'bookmarks') {
+/** Shows one of the drawer's tabs. */
+function showTocTab(tab: TocTab) {
   tocTab = tab
   $('toc-tree').hidden = tab !== 'contents'
   $('bookmarks').hidden = tab !== 'bookmarks'
-  $('toc-tab-contents').setAttribute('aria-selected', String(tab === 'contents'))
-  $('toc-tab-bookmarks').setAttribute('aria-selected', String(tab === 'bookmarks'))
+  $('corrections').hidden = tab !== 'corrections'
+  for (const each of ['contents', 'bookmarks', 'corrections']) $(`toc-tab-${each}`).setAttribute('aria-selected', String(tab === each))
 }
 
 function openToc() {
@@ -965,6 +970,7 @@ $('offer-more').addEventListener('click', () => {
 })
 $('toc-tab-contents').addEventListener('click', () => showTocTab('contents'))
 $('toc-tab-bookmarks').addEventListener('click', () => showTocTab('bookmarks'))
+$('toc-tab-corrections').addEventListener('click', () => showTocTab('corrections'))
 $('offer-setup').addEventListener('click', () => {
   hideOffer()
   void runCommand('library')

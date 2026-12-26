@@ -7,7 +7,7 @@ Calibre-Web-Automated / Calibre library. Started as a fork of [Simple Reader](ht
 - Paginated or scrolled reading, table of contents, footnote pop-ups
 - A library folder with covers, search and filters; books from elsewhere can be copied or moved in
   under one naming pattern ("Author/Series NN - Title")
-- Remembers your place in every book; local bookmarks
+- Remembers your place in every book; local bookmarks, and corrections for slips in the text
 - A single portable `breader.exe` — no installer
 
 See [docs/spec.md](docs/spec.md) for the specification and [docs/roadmap.md](docs/roadmap.md) for the stages.

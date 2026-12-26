@@ -26,6 +26,8 @@ pub struct State {
     pub declined: BTreeSet<String>,
     /// Bookmarks keyed by book fingerprint; owned by the frontend like settings.
     pub bookmarks: HashMap<String, Value>,
+    /// What the reader noted to correct in books' text, by book fingerprint.
+    pub corrections: HashMap<String, Vec<Correction>>,
     /// OPDS catalogs (their passwords are in the OS credential store).
     pub sources: Vec<crate::catalog::Source>,
     /// Catalogs removed on any device, by id, and when (ms): another device's
@@ -59,6 +61,26 @@ pub struct State {
     pub sync_stores: SyncStores,
     /// The Python the reader picked to run the tools with; without one the app looks for it.
     pub python: Option<PathBuf>,
+}
+
+/// A slip in a book's text and how it should read. The file stays as it is;
+/// the page finds the place and draws a line under it.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Correction {
+    pub id: String,
+    /// The place of the wrong text, as a range.
+    pub cfi: String,
+    pub fraction: f64,
+    pub chapter: String,
+    /// The wrong text, and what should stand there (nothing takes it out).
+    pub text: String,
+    pub fix: String,
+    /// The text right around it, to know the place by.
+    pub before: String,
+    pub after: String,
+    /// When it was last changed (ms).
+    pub changed: u64,
 }
 
 /// The WebDAV server and the folder sync runs through, when set up.

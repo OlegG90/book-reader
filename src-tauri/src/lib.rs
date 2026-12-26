@@ -165,6 +165,9 @@ pub fn run() {
             books::decline_library,
             books::get_bookmarks,
             books::set_bookmarks,
+            books::get_corrections,
+            books::save_correction,
+            books::delete_correction,
             library_cmds::organize_preview,
             library_cmds::organize_apply,
             #[cfg(desktop)]

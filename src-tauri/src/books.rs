@@ -9,7 +9,7 @@ use crate::modules;
 use crate::paths;
 use crate::library::Entry;
 use crate::metadata::Author;
-use crate::store::{Position, RecentBook, Store, RECENT_LIMIT};
+use crate::store::{Correction, Position, RecentBook, Store, RECENT_LIMIT};
 use crate::sync_cmds::SyncEngine;
 use crate::windows::{show_book, ReaderWindows};
 use crate::CmdResult;
@@ -290,6 +290,50 @@ pub(crate) fn set_bookmarks(store: State<Store>, fingerprint: String, bookmarks:
         .map_err(|e| e.to_string())
 }
 
+/// What the reader noted to correct in a book's text.
+#[tauri::command(async)]
+pub(crate) fn get_corrections(store: State<Store>, fingerprint: String) -> Vec<Correction> {
+    store.read(|s| s.corrections.get(&fingerprint).cloned().unwrap_or_default())
+}
+
+/// Keeps a correction, in place of the one with its id if there is one, and
+/// returns the book's corrections. (`--no-save` windows never send any.)
+#[tauri::command(async)]
+pub(crate) fn save_correction(store: State<Store>, fingerprint: String, correction: Correction) -> CmdResult<Vec<Correction>> {
+    change_corrections(&store, &fingerprint, |list| put_correction(list, correction))
+}
+
+/// Puts a correction in a book's list, as changed now, in place of the one with its id.
+fn put_correction(list: &mut Vec<Correction>, correction: Correction) {
+    let correction = Correction { changed: now_ms(), ..correction };
+    match list.iter_mut().find(|c| c.id == correction.id) {
+        Some(known) => *known = correction,
+        None => list.push(correction),
+    }
+}
+
+/// Forgets a correction, and returns the ones the book has left.
+#[tauri::command(async)]
+pub(crate) fn delete_correction(store: State<Store>, fingerprint: String, id: String) -> CmdResult<Vec<Correction>> {
+    change_corrections(&store, &fingerprint, |list| list.retain(|c| c.id != id))
+}
+
+/// Changes a book's corrections and returns them; a book left with none is forgotten.
+fn change_corrections(store: &Store, fingerprint: &str, change: impl FnOnce(&mut Vec<Correction>)) -> CmdResult<Vec<Correction>> {
+    let mut now = Vec::new();
+    store
+        .update(|s| {
+            let mut list = s.corrections.remove(fingerprint).unwrap_or_default();
+            change(&mut list);
+            now = list.clone();
+            if !list.is_empty() {
+                s.corrections.insert(fingerprint.into(), list);
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(now)
+}
+
 /// "Never for this file": stops offering this book for the library.
 #[tauri::command(async)]
 pub(crate) fn decline_library(store: State<Store>, fingerprint: String) -> CmdResult<()> {
@@ -302,9 +346,9 @@ pub(crate) fn decline_library(store: State<Store>, fingerprint: String) -> CmdRe
 
 #[cfg(test)]
 mod tests {
-    use super::follow_reading;
+    use super::{change_corrections, follow_reading, put_correction};
     use crate::library_cmds::LibraryBooks;
-    use crate::store::{Position, RecentBook, Store, Writer};
+    use crate::store::{Correction, Position, RecentBook, Store, Writer};
     use std::path::PathBuf;
 
     /// A library of books named by their fingerprints, and a store that knows it.
@@ -383,5 +427,21 @@ mod tests {
         books.forget("gone.epub");
         follow_reading(&store, &books).unwrap();
         assert_eq!(store.read(|s| s.recent.iter().map(|r| r.fingerprint.clone()).collect::<Vec<_>>()), ["kept"]);
+    }
+
+    #[test]
+    fn corrections_are_kept_changed_and_forgotten_one_by_one() {
+        let (_dir, store, _books) = library(&["book"]);
+        let correction = |id: &str, fix: &str| Correction { id: id.into(), fix: fix.into(), ..Default::default() };
+        let save = |c: Correction| change_corrections(&store, "book", |list| put_correction(list, c)).unwrap();
+        save(correction("a", "one"));
+        assert_eq!(save(correction("b", "two")).len(), 2);
+        let now = save(correction("a", "three"));
+        assert_eq!(now.iter().map(|c| (c.id.as_str(), c.fix.as_str())).collect::<Vec<_>>(), [("a", "three"), ("b", "two")]);
+        assert!(now[0].changed > 0);
+        for id in ["a", "b"] {
+            change_corrections(&store, "book", |list| list.retain(|c| c.id != id)).unwrap();
+        }
+        assert!(store.read(|s| s.corrections.is_empty()), "a book without any leaves nothing behind");
     }
 }

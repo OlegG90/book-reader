@@ -7,7 +7,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async (command: string) => {
     if (command === 'current_book') return current
     if (command === 'read_book') return new ArrayBuffer(0)
-    if (command === 'get_bookmarks') return []
+    if (command === 'get_bookmarks' || command === 'get_corrections') return []
     if (command === 'sync_document') return 'doc'
     return command === 'sync_pull' ? { offer: null, push: false } : null
   }),
@@ -30,7 +30,7 @@ vi.mock('reader-core', async original => ({
 
 const { createReadingView } = await import('./reading-view')
 
-const IDS = 'bookmark-button bookmark-count bookmark-list bookmarks-empty bottombar error progress progress-chapter progress-done progress-fill progress-knob progress-ticks progress-where stage start toc-author toc-title toc-tree topbar-author topbar-book sync-bar sync-text'
+const IDS = 'bookmark-button bookmark-count bookmark-list bookmarks-empty correct-button correction-count correction-list corrections-empty bottombar error progress progress-chapter progress-done progress-fill progress-knob progress-ticks progress-where stage start toc-author toc-title toc-tree topbar-author topbar-book sync-bar sync-text'
 
 /** A reading view over the page's elements, recording when it shows the library. */
 function setup(settings: { savePositions?: boolean } = {}) {
@@ -44,6 +44,7 @@ function setup(settings: { savePositions?: boolean } = {}) {
     currentBookStyle: () => ({}) as never,
     showLibraryScreen: library,
     showOpenError: vi.fn(),
+    showError: vi.fn(),
     onKey: vi.fn(),
     onPointer: vi.fn(),
     toggleTopbar: vi.fn(),
@@ -112,7 +113,7 @@ describe('Remember reading position', () => {
     const opened = reading.open()
     await tick()
     const place = { cfi: 'epubcfi(/6/4)', fraction: 0.6 }
-    settle({ view: { lastLocation: place }, title: 'A', author: '', toc: [], chapterStarts: () => [], setSwipe: vi.fn(), destroy: vi.fn() })
+    settle({ setMarks: vi.fn(), view: { lastLocation: place }, title: 'A', author: '', toc: [], chapterStarts: () => [], setSwipe: vi.fn(), destroy: vi.fn() })
     await opened
     await tick()
 
