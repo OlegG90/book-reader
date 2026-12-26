@@ -504,7 +504,7 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
       text: `${named.join('; ')}. Their files leave the clouds; positions, corrections, books and catalogs that only they held are kept by this device. A device that comes back later syncs again as before.`,
       confirm: 'Forget',
     }).then(ok => {
-      if (ok) void invoke('sync_forget_devices', { ids: devices.map(d => d.id) }).then(checkDevices, e => showError("Can't forget the devices", e))
+      if (ok) void invoke('sync_forget_devices', { ids: devices.map(d => d.id) }).catch(e => showError(n === 1 ? "Can't forget the device" : "Can't forget all the devices", e)).then(checkDevices)
     })
   },
   // The library's settings are pages of its navigation, which follows the move.
