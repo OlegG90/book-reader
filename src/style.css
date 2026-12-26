@@ -2372,6 +2372,13 @@ dialog.confirm form label {
   gap: 6px;
 }
 
+/* The phone's keyboard covers the lower half: a question with a field stands at the top, its buttons in sight */
+@media (pointer: coarse) {
+  dialog.confirm:has(form) {
+    margin-top: calc(var(--safe-top) + 12px);
+  }
+}
+
 /* Beside the text selected in the book */
 #correct-button {
   position: fixed;
