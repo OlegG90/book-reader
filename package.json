@@ -27,7 +27,7 @@
     "@fontsource/lora": "^5.3.1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
-    "reader-core": "git+https://github.com/OlegG90/reader-core.git#767f47c9f075f2b23a4fc7f4c4a455d2048383ad"
+    "reader-core": "git+https://github.com/OlegG90/reader-core.git#v0.6.0"
   },
   "engines": {
     "node": "^24.15.0 || >=26.0.0"
