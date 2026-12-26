@@ -20,7 +20,7 @@ export interface OpenedBook {
 }
 
 /** A section's text without its white space, and where it starts in the book's. */
-export interface Section {
+interface Section {
   text: string
   start: number
 }
@@ -37,7 +37,7 @@ const SHORTEST = 12
 /** How much text on one side of a corrected piece names its place. */
 const PIECE_CONTEXTS = [24, 12]
 
-/** The text without its white space. */
+/** The text without its white space. `corrected_copy.rs` leaves out the same characters, so that offsets agree. */
 const strip = (text: string) => text.replace(/\s+/g, '')
 
 /**
@@ -58,29 +58,37 @@ export async function readText(book: OpenedBook): Promise<{ sections: Section[];
 }
 
 /** Where a CFI leads, as the reading window finds it: a short FB2 has no way of its own. */
-export function resolveIn(book: OpenedBook, cfi: string) {
+function resolveIn(book: OpenedBook, cfi: string) {
   if (book.resolveCFI) return book.resolveCFI(cfi)
   const parts = CFI.parse(cfi)
   const index = CFI.fake.toIndex((parts.parent ?? parts).shift())
   return { index, anchor: (doc: Document): Range | Element | null => CFI.toRange(doc, parts) }
 }
 
-/** Where a CFI points in the book's text, or null when it leads nowhere. */
-export async function offsetOf(book: OpenedBook, sections: Section[], cfi: string): Promise<number | null> {
+/** The section a CFI points in and how much of its text is before that point: null when that can't be told. Null when it leads to no section. */
+export async function pointOf(book: OpenedBook, cfi: string): Promise<{ index: number; before: number | null } | null> {
+  let index: number | null = null
   try {
     const target = resolveIn(book, cfi)
-    if (!target) return null
+    if (!target || !book.sections[target.index]) return null
+    index = target.index
     const doc = await book.sections[target.index]?.createDocument?.()
     const at = doc && target.anchor(doc)
-    if (!at) return null
+    if (!at) return { index, before: null }
     const before = doc.createRange()
     before.setStart(doc.body, 0)
     if ('startContainer' in at) before.setEnd(at.startContainer, at.startOffset)
     else before.setEndBefore(at)
-    return sections[target.index].start + strip(before.toString()).length
+    return { index, before: strip(before.toString()).length }
   } catch {
-    return null
+    return index === null ? null : { index, before: null }
   }
+}
+
+/** Where a CFI points in the book's text, or null when it leads nowhere. */
+async function offsetOf(book: OpenedBook, sections: Section[], cfi: string): Promise<number | null> {
+  const point = await pointOf(book, cfi)
+  return point === null || point.before === null ? null : sections[point.index].start + point.before
 }
 
 /** The CFI of the character at `offset` of the book's text, and the share of the book before it. */
@@ -260,6 +268,9 @@ function joined<T extends Place>(own: T[], moved: T[], same: (a: T, b: T) => boo
   const all = [...own, ...moved]
   return all.filter((place, i) => all.findIndex(other => same(other, place)) === i).sort((a, b) => a.fraction - b.fraction)
 }
+
+/** A book's file as foliate-js wants it: it tells some formats by the extension, in lower case. */
+export const bookFile = (bytes: ArrayBuffer, name: string) => new File([bytes], name.slice(name.lastIndexOf('/') + 1).toLowerCase())
 
 /** `placesFor` with two books' files, read without showing them, and only when there is a place to find. */
 export async function placesInFile(from: File, to: File, old: Places, own: Omit<Places, 'position'>): Promise<Places> {

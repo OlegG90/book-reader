@@ -106,6 +106,10 @@ pub struct Cover {
     pub ext: String,
 }
 
+/// The name of the mark a fixed copy carries in its metadata, and what it says; `tools/epub_repair.py` writes the same.
+pub(crate) const FIXED_MARK: &str = "book-reader:repair";
+pub(crate) const FIXED: &str = "Fixed";
+
 /// What the library and its naming pattern know about a book.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -188,7 +192,7 @@ pub(crate) fn fb2(bytes: &[u8]) -> io::Result<Metadata> {
                 return;
             }
             if name == "custom-info" {
-                in_mark = attr(e, "info-type").as_deref() == Some("book-reader:repair");
+                in_mark = attr(e, "info-type").as_deref() == Some(FIXED_MARK);
             }
             let Some(path) = in_title_info(stack) else { return };
             match (path, name.as_str()) {
@@ -212,7 +216,7 @@ pub(crate) fn fb2(bytes: &[u8]) -> io::Result<Metadata> {
                 return;
             }
             if in_mark && last_two(stack) == (Some("description"), Some("custom-info")) {
-                meta.book.repaired = clean(text) == "Fixed";
+                meta.book.repaired = clean(text) == FIXED;
             }
             let Some(path) = in_title_info(stack) else { return };
             let path: Vec<&str> = path.iter().map(String::as_str).collect();
@@ -328,7 +332,7 @@ pub(crate) fn epub<R: Read + Seek>(file: R) -> io::Result<Metadata> {
                         (Some("calibre:series"), Some(v)) => meta.book.series = Some(clean(&v)).filter(|s| !s.is_empty()),
                         (Some("calibre:series_index"), Some(v)) => meta.book.series_index = Some(series_number(&v)),
                         (Some("cover"), Some(v)) => cover_id = Some(v),
-                        (Some("book-reader:repair"), Some(v)) => meta.book.repaired = v == "Fixed",
+                        (Some(FIXED_MARK), Some(v)) => meta.book.repaired = v == FIXED,
                         _ => {}
                     }
                     in_collection = attr(e, "property").as_deref() == Some("belongs-to-collection") && attr(e, "refines").is_none();

@@ -42,15 +42,27 @@ pub fn remove(state: &mut State, fingerprint: &str, id: &str) {
 /// they were: one changed or removed later in this copy stays so.
 pub fn take_over(state: &mut State, fingerprint: &str, corrections: Vec<Correction>) {
     for correction in corrections {
-        if correction.changed > last_event(state, fingerprint, &correction.id) {
+        if comes_over(state, fingerprint, &correction) {
             keep(state, fingerprint, correction);
         }
     }
 }
 
-/// Notes that a copy of a book has these corrections in its text: they don't
-/// come over to it with the others, here or on another device.
-pub fn written_in(state: &mut State, copy: &str, corrections: &[Correction]) {
+/// Whether a correction of a book would come over to a copy of it: not when the copy
+/// has it in its text, or had it changed or removed later.
+pub fn comes_over(state: &State, copy: &str, correction: &Correction) -> bool {
+    correction.changed > last_event(state, copy, &correction.id)
+}
+
+/// Notes that a copy of the book `from` has these corrections in its text: they don't
+/// come over to it with the others, here or on another device. Neither do those
+/// that `from` had in its text already, from the book it was made of.
+pub fn written_in(state: &mut State, from: &str, copy: &str, corrections: &[Correction]) {
+    let earlier: Vec<_> = state.removed_corrections.iter().filter_map(|(k, at)| Some((key(copy, k.strip_prefix(from)?.strip_prefix('/')?), *at))).collect();
+    for (key, at) in earlier {
+        let known = state.removed_corrections.entry(key).or_default();
+        *known = at.max(*known);
+    }
     for correction in corrections {
         let seen = last_event(state, copy, &correction.id).max(correction.changed);
         take_out(state, copy, &correction.id);
@@ -374,11 +386,15 @@ mod tests {
     fn corrections_written_into_a_copy_dont_come_over_to_it() {
         let mut s = State::default();
         let at = |id: &str, changed: u64| Correction { changed, ..slip(id, "x") };
-        written_in(&mut s, "copy", &[at("a", 5)]);
+        written_in(&mut s, "book", "copy", &[at("a", 5)]);
         take_over(&mut s, "copy", vec![at("a", 5), at("b", 5)]);
         assert_eq!(s.corrections["copy"].iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b"]);
         // Another device that replaces the book too hears of it.
         assert!(s.removed_corrections["copy/a"] > 5);
+        // A copy of the copy has it in its text too.
+        written_in(&mut s, "copy", "second", &[at("b", 5)]);
+        assert!(!comes_over(&s, "second", &at("a", 5)) && !comes_over(&s, "second", &at("b", 5)));
+        assert!(comes_over(&s, "second", &at("c", 5)));
     }
 
     #[test]

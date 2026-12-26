@@ -18,8 +18,8 @@ import {
 } from './library'
 import type { Bookmark } from './bookmarks'
 import type { Correction } from './corrections'
-import { applyCorrections, bookFile } from './apply-corrections'
-import { placesInFile, type Places } from './carry-over'
+import { applyCorrections } from './apply-corrections'
+import { bookFile, placesInFile, type Places } from './carry-over'
 import { deleteFileNote, isAndroid } from './platform'
 import { repairEpub } from './repair'
 import { Selection } from './selection'
@@ -188,9 +188,9 @@ export function cloudMark(place: CloudPlace | undefined): HTMLElement | string {
   return place ? cardMark(CLOUD_MARKS[place].icon, CLOUD_MARKS[place].label, 'cloud-mark', place) : ''
 }
 
-/** The mark of a copy the EPUB repair tool made; nothing for any other book. */
+/** The mark of a copy one of the tools made; nothing for any other book. */
 export function fixedMark(repaired: boolean): HTMLElement | string {
-  return repaired ? cardMark('wrench', 'Fixed: a repaired copy') : ''
+  return repaired ? cardMark('wrench', 'Fixed: a repaired or corrected copy') : ''
 }
 
 /** The library window: Continue reading, the book grid with its search and filters, Organize, book details and the cloud download offer. */
@@ -875,7 +875,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
       const [from, to, old, bookmarks, corrections] = await Promise.all([
         invoke<ArrayBuffer>('read_library_book', { key: book.key }),
         invoke<ArrayBuffer>('read_library_book', { key: fixed.key }),
-        invoke<Places>('book_places', { fingerprint: book.fingerprint }),
+        invoke<Places>('book_places', { fingerprint: book.fingerprint, into: fixed.fingerprint }),
         invoke<Bookmark[]>('get_bookmarks', { fingerprint: fixed.fingerprint }),
         invoke<Correction[]>('get_corrections', { fingerprint: fixed.fingerprint }),
       ])

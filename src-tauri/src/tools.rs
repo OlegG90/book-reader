@@ -1,11 +1,12 @@
 //! The tools for the reader's books, on the desktop. One writes the reader's
-//! corrections into a copy (`corrected_copy`); the other is a program run apart from the app, `tools/epub_repair.py`, which is kept inside the exe
-//! and handed to the reader's Python through its input, so there is no copy on
-//! the disk to go stale or to be changed. See *Tools* in `docs/spec.md`.
+//! corrections into a copy (`corrected_copy`). The other is a program run apart
+//! from the app, `tools/epub_repair.py`, which is kept inside the exe and handed
+//! to the reader's Python through its input, so there is no copy on the disk to
+//! go stale or to be changed. See *Tools* in `docs/spec.md`.
 
 use crate::corrected_copy::{look_up, Fate, Spot};
 use crate::correction_sync;
-use crate::library_cmds::{library_root, put_in_library, AddMode, LibraryBooks};
+use crate::library_cmds::{library_root, put_in_library, AddMode, LibraryBooks, Placed};
 use crate::modules;
 use crate::platform::Active;
 use crate::store::{Correction, Store};
@@ -20,13 +21,13 @@ use std::time::{Duration, Instant};
 use tauri::{Emitter, State, Window};
 
 const EPUB_REPAIR: &str = include_str!("../../tools/epub_repair.py");
-/// The oldest Python the tools run on; the Tools page (`src/tools-view.ts`) names it too.
+/// The oldest Python the repair runs on; the Tools page (`src/tools-view.ts`) names it too.
 const OLDEST: (u32, u32) = (3, 10);
 /// A long book takes seconds; a program that takes this long hangs.
 const REPAIR_TIME: Duration = Duration::from_secs(300);
 const PROBE_TIME: Duration = Duration::from_secs(10);
 
-/// The Python the tools run with.
+/// The Python the repair runs with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Python {
     path: PathBuf,
@@ -233,33 +234,39 @@ pub(crate) fn repair_epub(window: Window, store: State<Store>, books: State<Libr
     Ok(added)
 }
 
-/// Writes the repaired copy outside the library, and moves it in once it is
-/// whole: a repair that fails or is stopped leaves nothing there.
-fn repair_into_library(store: &Store, books: &LibraryBooks, book: &Path, python: &Python) -> CmdResult<String> {
+/// Has `write` make a fixed copy outside the library, and moves it in once it is
+/// whole: a tool that fails or is stopped leaves nothing there.
+fn copy_into_library(store: &Store, books: &LibraryBooks, extension: &str, write: impl FnOnce(&Path) -> CmdResult<()>) -> CmdResult<Placed> {
     let work = WorkDir::new()?;
-    let copy = work.0.join("repaired.epub");
-    let report = epub_repair(&python.path, book, Some(&copy))?;
-    if report.status != "repaired" {
-        return Err(report.reason);
-    }
+    let copy = work.0.join(format!("fixed.{extension}"));
+    write(&copy)?;
     if !library::read_book(&copy).map_err(|e| e.to_string())?.1.book.repaired {
-        return Err("The repaired copy came out without its mark".into());
+        return Err("The fixed copy came out without its mark".into());
     }
-    Ok(put_in_library(store, books, &copy, AddMode::Move)?.added.path)
+    put_in_library(store, books, &copy, AddMode::Move)
 }
 
-/// The library book `key` and what the reader noted to correct in it.
-fn noted(store: &Store, books: &LibraryBooks, key: &str) -> CmdResult<(PathBuf, Vec<Correction>)> {
+/// Puts the repaired copy of `book` in the library and returns its key.
+fn repair_into_library(store: &Store, books: &LibraryBooks, book: &Path, python: &Python) -> CmdResult<String> {
+    let placed = copy_into_library(store, books, "epub", |copy| {
+        let report = epub_repair(&python.path, book, Some(copy))?;
+        if report.status == "repaired" { Ok(()) } else { Err(report.reason) }
+    })?;
+    Ok(placed.added.path)
+}
+
+/// The library book `key`: its file, its fingerprint and what the reader noted to correct in it.
+fn noted(store: &Store, books: &LibraryBooks, key: &str) -> CmdResult<(PathBuf, String, Vec<Correction>)> {
     store.read(|s| modules::require(s, modules::id::TOOLS))?;
     let entry = books.entry(key)?;
     let corrections = store.read(|s| s.corrections.get(&entry.fingerprint).cloned().unwrap_or_default());
-    Ok((entry.absolute(&library_root(store)?), corrections))
+    Ok((entry.absolute(&library_root(store)?), entry.fingerprint, corrections))
 }
 
 /// Looks which of a library book's corrections can go into its text; changes nothing.
 #[tauri::command(async)]
 pub(crate) fn check_corrections(store: State<Store>, books: State<LibraryBooks>, key: String, spots: Vec<Spot>) -> CmdResult<std::collections::HashMap<String, Fate>> {
-    let (book, corrections) = noted(&store, &books, &key)?;
+    let (book, _, corrections) = noted(&store, &books, &key)?;
     Ok(look_up(&book, &corrections, &spots).map_err(|e| e.to_string())?.fates.into_iter().collect())
 }
 
@@ -274,24 +281,17 @@ pub(crate) fn apply_corrections(window: Window, store: State<Store>, books: Stat
     Ok(added)
 }
 
-/// Writes the corrected copy outside the library, moves it in once it is
-/// whole, and notes which corrections it has in its text.
+/// Puts the corrected copy in the library, notes which corrections it has in
+/// its text, and returns its key.
 fn correct_into_library(store: &Store, books: &LibraryBooks, key: &str, spots: &[Spot]) -> CmdResult<String> {
-    let (book, mut corrections) = noted(store, books, key)?;
+    let (book, fingerprint, mut corrections) = noted(store, books, key)?;
     let corrected = look_up(&book, &corrections, spots).map_err(|e| e.to_string())?;
     corrections.retain(|c| corrected.fates.iter().any(|(id, fate)| *id == c.id && *fate == Fate::Ready));
     if corrections.is_empty() {
         return Err("None of the corrections was found in the book's text".into());
     }
-    let work = WorkDir::new()?;
-    let extension = crate::formats::of(&book).and_then(|f| f.extension_for(&crate::paths::file_name(&book))).unwrap_or("epub");
-    let copy = work.0.join(format!("corrected.{extension}"));
-    corrected.write(&book, &copy).map_err(|e| e.to_string())?;
-    if !library::read_book(&copy).map_err(|e| e.to_string())?.1.book.repaired {
-        return Err("The corrected copy came out without its mark".into());
-    }
-    let placed = put_in_library(store, books, &copy, AddMode::Move)?;
-    store.update(|s| correction_sync::written_in(s, &placed.fingerprint, &corrections)).map_err(|e| e.to_string())?;
+    let placed = copy_into_library(store, books, corrected.extension, |copy| corrected.write(&book, copy).map_err(|e| e.to_string()))?;
+    store.update(|s| correction_sync::written_in(s, &fingerprint, &placed.fingerprint, &corrections)).map_err(|e| e.to_string())?;
     Ok(placed.added.path)
 }
 
@@ -368,7 +368,7 @@ mod tests {
         books.replace(vec![entry], &root);
         let slip = |id: &str, text: &str| Correction { id: id.into(), text: text.into(), fix: "помилка".into(), changed: 5, ..Default::default() };
         store.update(|s| drop(s.corrections.insert(fingerprint.clone(), vec![slip("a", "помлка"), slip("b", "нема")]))).unwrap();
-        let spots: Vec<Spot> = serde_json::from_str(r#"[{"id":"a","file":null,"offset":4,"total":14},{"id":"b","file":null,"offset":null,"total":14}]"#).unwrap();
+        let spots: Vec<Spot> = serde_json::from_str(r#"[{"id":"a","changed":5,"file":null,"offset":4,"total":14},{"id":"b","changed":5,"file":null,"offset":null,"total":14}]"#).unwrap();
 
         let key = correct_into_library(&store, &books, &path, &spots).unwrap();
         assert_ne!(key, path);

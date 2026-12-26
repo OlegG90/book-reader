@@ -2,13 +2,13 @@
 //! Only the corrected words and the mark of a fixed copy change: every other
 //! byte of the text, and every other file in the archive, stays as it was.
 
-use crate::metadata::{opf_path, read_entry, zip_error};
+use crate::metadata::{opf_path, read_entry, zip_error, FIXED, FIXED_MARK};
 use crate::store::Correction;
 use crate::xml::{attr, invalid, local_name};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufReader, Write};
 use std::ops::Range;
@@ -24,6 +24,8 @@ const SHORTEST: usize = 12;
 #[derive(Debug, Clone, Deserialize)]
 pub struct Spot {
     id: String,
+    /// The version of the correction that the page showed.
+    changed: u64,
     /// The chapter's file in an EPUB; `None` for an FB2, which is one text.
     file: Option<String>,
     /// `None` when the correction's place leads nowhere.
@@ -59,7 +61,7 @@ struct Letter {
 /// A piece of a file's text and what stands there instead.
 type Edit = (Range<usize>, String);
 
-/// White space as the page's `\s` counts it.
+/// White space as the page's `\s` counts it (`strip` in `src/carry-over.ts`): the offsets of both must agree.
 fn is_space(c: char) -> bool {
     c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
 }
@@ -192,18 +194,19 @@ fn correct(xml: &str, corrections: &[(&Spot, &Correction)]) -> (Vec<(String, Fat
 struct Source {
     text: String,
     encoding: &'static encoding_rs::Encoding,
-    mark: Vec<u8>,
+    /// The byte order mark, if it has one.
+    bom: Vec<u8>,
 }
 
 impl Source {
     /// Reads a text in the encoding it states; fails when writing it back would change it.
     fn read(bytes: &[u8]) -> io::Result<Self> {
-        let (encoding, mark) = match encoding_rs::Encoding::for_bom(bytes) {
+        let (encoding, bom) = match encoding_rs::Encoding::for_bom(bytes) {
             Some((encoding, length)) => (encoding, &bytes[..length]),
             None => (crate::metadata::stated_encoding(bytes), &bytes[..0]),
         };
-        let (text, _) = encoding.decode_without_bom_handling(&bytes[mark.len()..]);
-        let source = Source { text: text.into_owned(), encoding, mark: mark.to_vec() };
+        let (text, _) = encoding.decode_without_bom_handling(&bytes[bom.len()..]);
+        let source = Source { text: text.into_owned(), encoding, bom: bom.to_vec() };
         if source.write(&[]) != bytes {
             return Err(invalid("its text can't be written back as it was"));
         }
@@ -221,13 +224,13 @@ impl Source {
             done = at.end;
         }
         text.push_str(&self.text[done..]);
-        [&self.mark, &*self.encoding.encode(&text).0].concat()
+        [&self.bom, &*self.encoding.encode(&text).0].concat()
     }
 }
 
-/// The edit that marks a book as a fixed copy: `mark` before the end of
-/// `parent`. None when `is_mark` says that the book has it already.
-fn mark(xml: &str, parent: &str, is_mark: impl Fn(&quick_xml::events::BytesStart) -> bool, mark: impl Fn(&str) -> String) -> io::Result<Vec<Edit>> {
+/// The edit that marks a book as a fixed copy: `tag` (for the prefix of the
+/// file's tags) before the end of `parent`. None when `is_mark` says that the book has it already.
+fn mark_edit(xml: &str, parent: &str, is_mark: impl Fn(&quick_xml::events::BytesStart) -> bool, tag: impl Fn(&str) -> String) -> io::Result<Vec<Edit>> {
     let mut reader = Reader::from_str(xml);
     loop {
         let start = reader.buffer_position() as usize;
@@ -236,7 +239,7 @@ fn mark(xml: &str, parent: &str, is_mark: impl Fn(&quick_xml::events::BytesStart
             Event::End(e) if e.local_name().as_ref() == parent => {
                 let name = e.name();
                 let prefix = name.as_ref().strip_suffix(parent).unwrap_or_default();
-                return Ok(vec![(start..start, mark(prefix))]);
+                return Ok(vec![(start..start, tag(prefix))]);
             }
             Event::Eof => return Err(invalid(format!("it has no {parent}"))),
             _ => {}
@@ -246,82 +249,91 @@ fn mark(xml: &str, parent: &str, is_mark: impl Fn(&quick_xml::events::BytesStart
 
 /// Marks an EPUB, in its OPF file.
 fn mark_opf(xml: &str) -> io::Result<Vec<Edit>> {
-    let marked = |e: &quick_xml::events::BytesStart| attr(e, "name").as_deref() == Some("book-reader:repair") && attr(e, "content").as_deref() == Some("Fixed");
-    mark(xml, "metadata", marked, |prefix| format!(r#"<{prefix}meta name="book-reader:repair" content="Fixed"/>"#))
+    let marked = |e: &quick_xml::events::BytesStart| attr(e, "name").as_deref() == Some(FIXED_MARK) && attr(e, "content").as_deref() == Some(FIXED);
+    mark_edit(xml, "metadata", marked, |prefix| format!(r#"<{prefix}meta name="{FIXED_MARK}" content="{FIXED}"/>"#))
 }
 
 /// Marks an FB2, in its description.
 fn mark_fb2(xml: &str) -> io::Result<Vec<Edit>> {
-    let marked = |e: &quick_xml::events::BytesStart| local_name(e) == "custom-info" && attr(e, "info-type").as_deref() == Some("book-reader:repair");
-    mark(xml, "description", marked, |prefix| format!(r#"<{prefix}custom-info info-type="book-reader:repair">Fixed</{prefix}custom-info>"#))
+    let marked = |e: &quick_xml::events::BytesStart| local_name(e) == "custom-info" && attr(e, "info-type").as_deref() == Some(FIXED_MARK);
+    mark_edit(xml, "description", marked, |prefix| format!(r#"<{prefix}custom-info info-type="{FIXED_MARK}">{FIXED}</{prefix}custom-info>"#))
 }
 
-/// A book with its corrections looked up: what becomes of each, and the files that change.
+/// A book with its corrections looked up: what becomes of each, and what changes in its files.
 pub struct Corrected {
     pub fates: Vec<(String, Fate)>,
-    /// The new content of the archive's files by name; of an FB2 that is no archive, of "".
-    changed: HashMap<String, Vec<u8>>,
+    /// The book's kind of file, such as "fb2.zip".
+    pub extension: &'static str,
+    /// The files that change: by their name in the archive, or `None` for an FB2 that is no archive.
+    changed: Vec<(Option<String>, Source, Vec<Edit>)>,
 }
 
-/// Looks the corrections up in a book, and makes its corrected files; writes nothing.
+/// Looks the corrections up in a book; writes nothing. A correction changed
+/// since the page looked for it is left out: the reader didn't see it.
 pub fn look_up(book: &Path, corrections: &[Correction], spots: &[Spot]) -> io::Result<Corrected> {
-    let name = crate::paths::file_name(book).to_lowercase();
-    let mut zip = if name.ends_with(".fb2") { None } else { Some(ZipArchive::new(BufReader::new(File::open(book)?)).map_err(zip_error)?) };
-    let mut read = |name: &str| match &mut zip {
-        Some(zip) => read_entry(zip, name),
-        None => std::fs::read(book),
-    };
-    let mut found = Corrected { fates: Vec::new(), changed: HashMap::new() };
+    let extension = crate::formats::of(book).and_then(|f| f.extension_for(&crate::paths::file_name(book)));
+    let open = || ZipArchive::new(BufReader::new(File::open(book)?)).map_err(zip_error);
     let mut by_file: BTreeMap<Option<&str>, Vec<(&Spot, &Correction)>> = BTreeMap::new();
     for spot in spots {
-        if let Some(correction) = corrections.iter().find(|c| c.id == spot.id) {
+        if let Some(correction) = corrections.iter().find(|c| c.id == spot.id && c.changed == spot.changed) {
             by_file.entry(spot.file.as_deref()).or_default().push((spot, correction));
         }
     }
-    if name.ends_with(".epub") {
-        for (file, list) in by_file {
-            let source = file.and_then(|file| Source::read(&read(file).ok()?).ok());
-            let (fates, edits) = correct(source.as_ref().map_or("", |s| &s.text), &list);
-            found.fates.extend(fates);
-            if let (Some(file), Some(source), false) = (file, source, edits.is_empty()) {
-                found.changed.insert(file.into(), source.write(&edits));
+    match extension {
+        Some(extension @ "epub") => {
+            let mut zip = open()?;
+            let (mut fates, mut changed) = (Vec::new(), Vec::new());
+            for (file, list) in by_file {
+                // The app reads every chapter as UTF-8, so one in another encoding shows other text than its own.
+                let source = file.and_then(|file| Source::read(&read_entry(&mut zip, file).ok()?).ok()).filter(|s| s.encoding == encoding_rs::UTF_8);
+                let (its_fates, edits) = correct(source.as_ref().map_or("", |s| &s.text), &list);
+                fates.extend(its_fates);
+                if let (Some(source), false) = (source, edits.is_empty()) {
+                    changed.push((file.map(String::from), source, edits));
+                }
             }
+            let opf = opf_path(|name| read_entry(&mut zip, name))?;
+            let source = Source::read(&read_entry(&mut zip, &opf)?)?;
+            let edits = mark_opf(&source.text)?;
+            changed.push((Some(opf), source, edits));
+            Ok(Corrected { fates, extension, changed })
         }
-        let opf = opf_path(&mut read)?;
-        let source = Source::read(&read(&opf)?)?;
-        found.changed.insert(opf, source.write(&mark_opf(&source.text)?));
-    } else {
-        let entry = match name.ends_with(".fb2") {
-            true => String::new(),
-            false => crate::formats::fb2_entry(&ZipArchive::new(BufReader::new(File::open(book)?)).map_err(zip_error)?)?,
-        };
-        let source = Source::read(&read(&entry)?)?;
-        let list: Vec<_> = by_file.into_values().flatten().collect();
-        let (fates, mut edits) = correct(&source.text, &list);
-        found.fates = fates;
-        edits.extend(mark_fb2(&source.text)?);
-        found.changed.insert(entry, source.write(&edits));
+        Some(extension @ ("fb2" | "fb2.zip" | "fbz")) => {
+            let (entry, bytes) = if extension == "fb2" {
+                (None, std::fs::read(book)?)
+            } else {
+                let mut zip = open()?;
+                let entry = crate::formats::fb2_entry(&zip)?;
+                let bytes = read_entry(&mut zip, &entry)?;
+                (Some(entry), bytes)
+            };
+            let source = Source::read(&bytes)?;
+            let list: Vec<_> = by_file.into_values().flatten().collect();
+            let (fates, mut edits) = correct(&source.text, &list);
+            edits.extend(mark_fb2(&source.text)?);
+            Ok(Corrected { fates, extension, changed: vec![(entry, source, edits)] })
+        }
+        _ => Err(invalid("only an EPUB or FB2 can be corrected")),
     }
-    Ok(found)
 }
 
 impl Corrected {
     /// Writes the corrected copy of `book` to the new file `target`.
     pub fn write(&self, book: &Path, target: &Path) -> io::Result<()> {
-        if let Some(whole) = self.changed.get("") {
-            return std::fs::write(target, whole);
+        if let [(None, source, edits)] = &self.changed[..] {
+            return std::fs::write(target, source.write(edits));
         }
         let mut from = ZipArchive::new(BufReader::new(File::open(book)?)).map_err(zip_error)?;
         let mut to = ZipWriter::new(File::create_new(target)?);
         for i in 0..from.len() {
             let entry = from.by_index_raw(i).map_err(zip_error)?;
             let name = entry.name().map_err(zip_error)?.into_owned();
-            match self.changed.get(&name) {
+            match self.changed.iter().find(|(changed, ..)| changed.as_ref() == Some(&name)) {
                 None => to.raw_copy_file(entry).map_err(zip_error)?,
-                Some(content) => {
+                Some((_, source, edits)) => {
                     let options = SimpleFileOptions::default().compression_method(entry.compression()).last_modified_time(entry.last_modified().unwrap_or_default());
                     to.start_file(name, options).map_err(zip_error)?;
-                    to.write_all(content)?;
+                    to.write_all(&source.write(edits))?;
                 }
             }
         }
@@ -343,14 +355,14 @@ mod tests {
         let body: String = strip(body).into_iter().collect();
         let text: String = strip(text).into_iter().collect();
         let units = |s: &str| s.encode_utf16().count();
-        Spot { id: id.into(), file: file.map(String::from), offset: body.find(&text).map(|at| units(&body[..at])), total: units(&body) }
+        Spot { id: id.into(), changed: 1, file: file.map(String::from), offset: body.find(&text).map(|at| units(&body[..at])), total: units(&body) }
     }
 
     /// One document's body with one correction in it.
     fn corrected(body: &str, shown: &str, text: &str, fix: &str) -> (Fate, String) {
         let xml = format!("<html><head><title>{text}</title></head><body>{body}</body></html>");
         let (fates, edits) = correct(&xml, &[(&spot("a", None, shown, text), &correction("a", text, fix))]);
-        let source = Source { text: xml, encoding: encoding_rs::UTF_8, mark: Vec::new() };
+        let source = Source { text: xml, encoding: encoding_rs::UTF_8, bom: Vec::new() };
         let out = String::from_utf8(source.write(&edits)).unwrap();
         (fates[0].1, out.split_once("<body>").unwrap().1.replace("</body></html>", ""))
     }
@@ -371,7 +383,7 @@ mod tests {
     fn a_text_that_is_not_at_its_place_goes_by_the_words_around_it() {
         let xml = "<html><head/><body><p>teh end of the first one</p><p>and teh end of the second one</p></body></html>";
         let mut c = correction("a", "teh", "the");
-        let lost = Spot { id: "a".into(), file: None, offset: None, total: 0 };
+        let lost = Spot { id: "a".into(), changed: 1, file: None, offset: None, total: 0 };
         assert_eq!(correct(xml, &[(&lost, &c)]).0[0].1, Fate::Missing, "it stands there twice");
         c.before = "first one\n and ".into();
         c.after = " end of".into();
@@ -411,7 +423,7 @@ mod tests {
         let (file, _) = before.iter().find(|(name, bytes)| name.ends_with("html") && holds(bytes)).unwrap();
         let mut c = correction("a", text, "Race");
         (c.before, c.after) = (around.0.into(), around.1.into());
-        let spots = [Spot { id: "a".into(), file: Some(file.clone()), offset: None, total: 0 }, Spot { id: "gone".into(), file: Some("no.xhtml".into()), offset: None, total: 0 }];
+        let spots = [Spot { id: "a".into(), changed: 1, file: Some(file.clone()), offset: None, total: 0 }, Spot { id: "gone".into(), changed: 1, file: Some("no.xhtml".into()), offset: None, total: 0 }];
         let found = look_up(book, &[c, correction("gone", "x", "y")], &spots).unwrap();
         assert_eq!(found.fates.iter().map(|(_, f)| *f).collect::<Vec<_>>(), [Fate::Ready, Fate::Missing]);
         found.write(book, &copy).unwrap();
@@ -425,7 +437,7 @@ mod tests {
         assert_eq!(crate::metadata::Book { repaired: false, ..new }, old);
         // Corrected once more, it has one mark still.
         let again = look_up(&copy, &[], &[]).unwrap();
-        assert!(after.iter().all(|(name, bytes)| again.changed.get(name).is_none_or(|c| c == bytes)));
+        assert!(again.changed.iter().all(|(_, _, edits)| edits.is_empty()));
     }
 
     #[test]
@@ -458,6 +470,19 @@ mod tests {
             assert!(inside.get(1).is_none_or(|(_, bytes)| bytes == b"hello"));
             assert!(crate::formats::read(&copy).unwrap().book.repaired);
         }
+    }
+
+    #[test]
+    fn a_correction_changed_since_it_was_shown_is_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = dir.path().join("book.fb2");
+        std::fs::write(&book, "<FictionBook><description></description><body><p>teh end</p></body></FictionBook>").unwrap();
+        let mut c = correction("a", "teh", "the");
+        let spots = [spot("a", None, "teh end", "teh")];
+        assert_eq!(look_up(&book, &[c.clone()], &spots).unwrap().fates, [("a".into(), Fate::Ready)]);
+        c.changed = 2;
+        assert!(look_up(&book, &[c], &spots).unwrap().fates.is_empty());
+        assert!(look_up(&dir.path().join("book.pdf"), &[], &[]).is_err());
     }
 
     #[test]

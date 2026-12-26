@@ -106,10 +106,9 @@ export function fixedCopies(books: LibraryBook[]): Map<string, LibraryBook> {
   return new Map(sortBooks(books.filter(b => b.repaired), 'added').reverse().map(b => [nameOf(b), b]))
 }
 
-/** The repaired copy that can take a book's place: the newest one, also when the book is an older one itself. */
+/** The newest repaired copy, which can take a book's place; none for a book that is one itself, since which of two is the later can't be told. */
 export function fixedCopyOf(book: LibraryBook, copies: Map<string, LibraryBook>): LibraryBook | undefined {
-  const copy = copies.size ? copies.get(nameOf(book)) : undefined
-  return copy && copy.fingerprint !== book.fingerprint ? copy : undefined
+  return copies.size && !book.repaired ? copies.get(nameOf(book)) : undefined
 }
 
 /** "Discworld #3", "Discworld", or "". */

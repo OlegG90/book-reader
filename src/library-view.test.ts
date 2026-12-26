@@ -133,7 +133,7 @@ describe('fixedMark', () => {
   it('marks only a repaired copy', () => {
     expect(fixedMark(false)).toBe('')
     const mark = fixedMark(true) as HTMLElement
-    expect(mark.getAttribute('aria-label')).toBe('Fixed: a repaired copy')
+    expect(mark.getAttribute('aria-label')).toBe('Fixed: a repaired or corrected copy')
     expect(mark.innerHTML).toContain('#i-wrench')
   })
 })

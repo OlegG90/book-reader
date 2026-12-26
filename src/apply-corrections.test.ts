@@ -23,7 +23,7 @@ function noted(id: string, index: number, within: string, text: string, fix: str
   const node = doc.querySelector('p')!.firstChild!
   range.setStart(node, within.indexOf(text))
   range.setEnd(node, within.indexOf(text) + text.length)
-  return { id, cfi: CFI.joinIndir(CFI.fake.fromIndex(index), CFI.fromRange(range)), fraction: 0, chapter: 'One', text, fix, before: '', after: '' }
+  return { id, cfi: CFI.joinIndir(CFI.fake.fromIndex(index), CFI.fromRange(range)), fraction: 0, chapter: 'One', text, fix, before: '', after: '', changed: 7 }
 }
 
 describe('spotsOf', () => {
@@ -32,10 +32,15 @@ describe('spotsOf', () => {
 
   it('counts in the chapter of an EPUB', async () => {
     expect(await spotsOf(opened([['one.xhtml', first], ['two.xhtml', second]]), corrections)).toEqual([
-      { id: 'a', file: 'one.xhtml', offset: 3, total: 13 },
-      { id: 'b', file: 'two.xhtml', offset: 3, total: 12 },
-      { id: 'c', file: null, offset: null, total: 25 },
+      { id: 'a', changed: 7, file: 'one.xhtml', offset: 3, total: 13 },
+      { id: 'b', changed: 7, file: 'two.xhtml', offset: 3, total: 12 },
+      { id: 'c', changed: 7, file: null, offset: null, total: 25 },
     ])
+  })
+
+  it('names the chapter also when the place in it is lost', async () => {
+    const lost = { ...corrections[1], cfi: 'epubcfi(/6/4!/4/90/1:3)' }
+    expect(await spotsOf(opened([['one.xhtml', first], ['two.xhtml', second]]), [lost])).toEqual([{ id: 'b', changed: 7, file: 'two.xhtml', offset: null, total: 12 }])
   })
 
   it('counts in the whole text of an FB2', async () => {

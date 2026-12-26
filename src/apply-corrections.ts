@@ -1,15 +1,18 @@
 import { invoke } from '@tauri-apps/api/core'
 import { makeBook } from 'reader-core/foliate-js/view.js'
 import { busyDialog, confirmDialog, tellDialog } from './book-menu'
-import { offsetOf, readText, resolveIn, type OpenedBook, type Places } from './carry-over'
+import { bookFile, pointOf, readText, type OpenedBook, type Places } from './carry-over'
 import { correctionLabel, inBookOrder, type Correction } from './corrections'
 import type { LibraryBook } from './library'
 
 /** Where a correction's text is in the book's file, for the backend to write it there. Offsets leave white space out. */
 export interface Spot {
   id: string
+  /** The version of the correction that is shown to the reader. */
+  changed: number
   /** The chapter's file in an EPUB; null for an FB2, which is one text. */
   file: string | null
+  /** Null when the correction's place can't be found: then its text is looked for. */
   offset: number | null
   /** The length of that whole text. */
   total: number
@@ -28,14 +31,14 @@ const LEFT_OUT: Record<Exclude<Fate, 'ready'>, string> = {
 export async function spotsOf(book: OpenedBook, corrections: Correction[]): Promise<Spot[]> {
   const { sections, text } = await readText(book)
   const spots: Spot[] = []
-  for (const { id, cfi } of corrections) {
-    const offset = await offsetOf(book, sections, cfi)
-    const index = offset === null ? null : (resolveIn(book, cfi)?.index ?? null)
-    const file = index === null ? null : book.sections[index].id
+  for (const { id, cfi, changed = 0 } of corrections) {
+    const point = await pointOf(book, cfi)
+    const section = point && sections[point.index]
+    const file = point && book.sections[point.index].id
     spots.push(
-      typeof file === 'string'
-        ? { id, file, offset: offset! - sections[index!].start, total: sections[index!].text.length }
-        : { id, file: null, offset, total: text.length },
+      section && typeof file === 'string'
+        ? { id, changed, file, offset: point.before, total: section.text.length }
+        : { id, changed, file: null, offset: section && point.before !== null ? section.start + point.before : null, total: text.length },
     )
   }
   return spots
@@ -50,9 +53,6 @@ async function spotsInFile(key: string, corrections: Correction[]): Promise<Spot
     book.destroy?.()
   }
 }
-
-/** A library book's file under a name that tells its format. */
-export const bookFile = (bytes: ArrayBuffer, key: string) => new File([bytes], key.split('/').pop()!.toLowerCase())
 
 /**
  * Shows which of a book's corrections can go into its text, and once the

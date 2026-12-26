@@ -745,8 +745,9 @@ pub(crate) struct Places {
 
 /// A book's places, after asking the clouds whether it was read on or
 /// corrected elsewhere, so that what goes over to a repaired copy is the latest.
+/// For the copy `into`, without the corrections that it has in its text.
 #[tauri::command(async)]
-pub(crate) fn book_places(app: AppHandle, store: State<Store>, books: State<LibraryBooks>, fingerprint: String) -> Places {
+pub(crate) fn book_places(app: AppHandle, store: State<Store>, books: State<LibraryBooks>, fingerprint: String, into: Option<String>) -> Places {
     freshen_positions(&store, &books);
     // Without the clouds, what this device knows goes over.
     if correction_sync::sync(&store).is_ok_and(|synced| synced.changed) {
@@ -755,7 +756,14 @@ pub(crate) fn book_places(app: AppHandle, store: State<Store>, books: State<Libr
     store.read(|s| Places {
         position: s.positions.get(&fingerprint).cloned(),
         bookmarks: s.bookmarks.get(&fingerprint).cloned().unwrap_or_else(|| Value::Array(vec![])),
-        corrections: s.corrections.get(&fingerprint).cloned().unwrap_or_default(),
+        corrections: s
+            .corrections
+            .get(&fingerprint)
+            .into_iter()
+            .flatten()
+            .filter(|c| into.as_ref().is_none_or(|copy| correction_sync::comes_over(s, copy, c)))
+            .cloned()
+            .collect(),
     })
 }
 
