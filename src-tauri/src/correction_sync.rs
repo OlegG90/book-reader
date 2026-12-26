@@ -138,6 +138,11 @@ fn parse(body: &[u8]) -> Vec<Member> {
     Json.parse(body).unwrap_or_default()
 }
 
+/// Whether this version takes over all that a device's file says; else the file has more than was merged.
+pub fn reads_whole(body: &[u8]) -> bool {
+    Json.parse(body).is_ok_and(|members: Vec<Member>| members.iter().all(|m| !m.present() || correction(m, "").is_some()))
+}
+
 /// What merging the clouds' corrections did here.
 #[derive(Default)]
 struct Merged {
@@ -148,12 +153,12 @@ struct Merged {
 }
 
 /// Merges other members into this device's. A removal older than
-/// `synckit::KEEP_MS` is forgotten once no file still has the correction, or
-/// it would come back; `all_read` says that every cloud could be asked.
-// SYNCKIT-CANDIDATE: merging a set's members from several stores with those an app keeps itself, old removals included.
+/// `synckit::KEEP_MS` is forgotten once neither a file nor this device still has
+/// the correction, or it would come back; `all_read` says that every cloud could be asked.
+// SYNCKIT-CANDIDATE: forgetting old removals over several stores, for members an app keeps itself (OlegG90/synckit#91).
 fn merge(state: &mut State, others: &[Member], device: &str, all_read: bool, now: u64) -> CmdResult<Merged> {
     let mine = known(state, device)?;
-    let still_there: HashSet<&str> = others.iter().filter(|m| m.present()).map(|m| m.key.as_str()).collect();
+    let still_there: HashSet<&str> = others.iter().chain(mine.values()).filter(|m| m.present()).map(|m| m.key.as_str()).collect();
     let expired = |key: &str, removed: u64| all_read && removed.saturating_add(synckit::KEEP_MS) < now && !still_there.contains(key);
     let mut newer: BTreeMap<&str, &Member> = BTreeMap::new();
     for other in others.iter().filter(|m| m.present() || !expired(&m.key, m.event_time())) {
@@ -346,6 +351,35 @@ mod tests {
         }
         assert_eq!((removals(&pc), removals(&phone)), (0, 0));
         assert_eq!((fixes(&pc).len(), fixes(&phone).len()), (0, 0), "and it doesn't come back");
+    }
+
+    #[test]
+    fn an_old_removal_counts_for_a_correction_that_only_this_device_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let cloud = MemCloud::new(false);
+        let (pc, phone) = (device(&dir, "pc"), device(&dir, "phone"));
+        save(&phone, "a", "wrong");
+        sync_through(&phone, &[&cloud], now_ms()).unwrap();
+        sync_through(&pc, &[&cloud], now_ms()).unwrap();
+        delete(&pc, "a");
+        sync_through(&pc, &[&cloud], now_ms()).unwrap();
+        // The phone was away for long, and its file is gone meanwhile.
+        cloud.delete("corrections-phone.json").unwrap();
+        let later = now_ms() + synckit::KEEP_MS + DAY;
+        assert!(sync_through(&phone, &[&cloud], later).unwrap().changed);
+        for store in [&pc, &phone, &pc] {
+            sync_through(store, &[&cloud], later).unwrap();
+        }
+        assert_eq!((fixes(&pc).len(), fixes(&phone).len()), (0, 0));
+    }
+
+    #[test]
+    fn a_file_with_more_than_this_version_takes_is_not_read_whole() {
+        let file = |member: &str| format!(r#"{{"version":1,"records":[{member}]}}"#).into_bytes();
+        assert!(reads_whole(&file(r#"{"key":"book/a","added":5,"removed":null,"device":"tab","data":{"cfi":"epubcfi(/6/2!/4)","text":"teh","fix":"the"}}"#)));
+        assert!(reads_whole(&file(r#"{"key":"book/a","added":0,"removed":5,"device":"","data":null}"#)), "a removal");
+        assert!(!reads_whole(&file(r#"{"key":"book/a","added":5,"removed":null,"device":"tab","data":{"place":"new"}}"#)));
+        assert!(!reads_whole(b"not json"));
     }
 
     #[test]

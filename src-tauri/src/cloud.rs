@@ -477,6 +477,20 @@ pub fn forget_devices(
     settle(store, forgot)
 }
 
+/// Those of these devices whose file of a layout is in the cloud but isn't
+/// `whole` to this version: a broken one, or one a newer version wrote. What
+/// it says was not merged, so it must not be deleted.
+pub fn unread_devices(store: &dyn CloudStore, layout: &Layout, gone: &[String], whole: fn(&[u8]) -> bool) -> Result<Vec<String>, SyncError> {
+    store.ready()?;
+    let mut unread = Vec::new();
+    for id in gone {
+        if store.get(&layout.own(id))?.is_some_and(|body| !whole(&body)) {
+            unread.push(id.clone());
+        }
+    }
+    Ok(unread)
+}
+
 /// Deletes devices' files of a layout whose files hold all their device knows
 /// (the catalogs, the corrections) from the cloud, once this device's own is
 /// there: written after merging theirs, it keeps what they held. A cloud
@@ -838,6 +852,9 @@ mod tests {
         assert_eq!(device_name(&cloud, "phone").as_deref(), Some("phone"));
 
         cloud.put("catalogs-pc.json", b"{}").unwrap();
+        let gone = ["phone", "tab"].map(String::from);
+        assert_eq!(unread_devices(&cloud, &catalogs_layout(), &gone, |body| body != b"{}").unwrap(), ["phone"], "the tab has no file");
+        assert!(unread_devices(&cloud, &catalogs_layout(), &gone, |_| true).unwrap().is_empty());
         let mut moved = Vec::new();
         forget_devices(&cloud, "PC", "pc", &["phone".to_string()], |m| {
             moved = m.keys().cloned().collect();

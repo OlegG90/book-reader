@@ -118,6 +118,11 @@ fn id_now<'a>(joined: &'a BTreeMap<String, String>, id: &'a str) -> &'a str {
     id
 }
 
+/// Whether this version reads all that a device's file says; else the file has more than was merged.
+pub fn reads_whole(body: &[u8]) -> bool {
+    serde_json::from_slice::<CatalogsFile<Catalog>>(body).is_ok()
+}
+
 impl Catalogs {
     /// This device's list.
     fn of(state: &State) -> Self {
