@@ -2,6 +2,7 @@
 import * as CFI from 'reader-core/foliate-js/epubcfi.js'
 import { makeBook } from 'reader-core/foliate-js/view.js'
 import type { Bookmark } from './bookmarks'
+import type { Correction } from './corrections'
 import { FINISHED_AT } from './library'
 
 /** A place kept for a book: its position, or a bookmark (which has more to it). */
@@ -32,6 +33,8 @@ const SNIPPETS = [60, 24]
 const REACH = 400
 /** A shorter piece (at the book's end) may stand anywhere, so it names nothing. */
 const SHORTEST = 12
+/** How much text on one side of a corrected piece names its place. */
+const PIECE_CONTEXTS = [24, 12]
 
 /** The text without its white space. */
 const strip = (text: string) => text.replace(/\s+/g, '')
@@ -105,6 +108,14 @@ function shareBefore(book: OpenedBook, index: number, inSection: number): number
   return (sum(sizes.slice(0, index)) + inSection * sizes[index]) / (sum(sizes) || 1)
 }
 
+/** Where `piece` stands in `text`, the likeness nearest to `expected`; -1 when it isn't there. */
+function nearest(text: string, piece: string, expected: number): number {
+  const after = text.indexOf(piece, expected)
+  const before = text.lastIndexOf(piece, expected)
+  if (before < 0 || after < 0) return Math.max(before, after)
+  return after - expected < expected - before ? after : before
+}
+
 /**
  * Where the text at `offset` of `from` stands in `to`: the likeness nearest
  * to the same share of the book. When the repair took that very text out (a
@@ -118,56 +129,129 @@ export function matchOffset(from: string, to: string, offset: number): number {
     for (const length of SNIPPETS) {
       const snippet = from.slice(start, start + length)
       if (snippet.length < SHORTEST) break
-      const after = to.indexOf(snippet, expected)
-      const before = to.lastIndexOf(snippet, expected)
-      if (after < 0 && before < 0) continue
-      if (before < 0) return after
-      if (after < 0) return before
-      return after - expected < expected - before ? after : before
+      const at = nearest(to, snippet, expected)
+      if (at >= 0) return at
     }
   }
   return Math.floor(offset * ratio)
 }
 
 /**
+ * Where the `length` characters at `offset` of `from` stand in `to`: known by
+ * the text before them or by the text after them, since the repair may have
+ * changed one of the two. Null when neither is there.
+ */
+export function matchPiece(from: string, to: string, offset: number, length: number): number | null {
+  const expected = Math.floor(from.length ? (offset * to.length) / from.length : 0)
+  for (const context of PIECE_CONTEXTS) {
+    const start = Math.max(0, offset - context)
+    for (const [begin, end] of [
+      [start, offset + length],
+      [offset, offset + length + context],
+    ]) {
+      const piece = from.slice(begin, end)
+      if (piece.length < SHORTEST) continue
+      const at = nearest(to, piece, expected)
+      if (at >= 0) return at + offset - begin
+    }
+  }
+  return null
+}
+
+/**
  * The same places in another copy of the book, everything else about them
  * kept. A book read to the end stays so, and a place without a CFI (a book
- * only marked as finished) stays as it is.
+ * only marked as finished) stays as it is. `match` finds a place's text in the
+ * other copy's.
  */
-export async function movePlaces<T extends Place>(from: OpenedBook, to: OpenedBook, places: T[]): Promise<T[]> {
+export async function movePlaces<T extends Place>(
+  from: OpenedBook,
+  to: OpenedBook,
+  places: T[],
+  match: (old: string, next: string, offset: number, place: T) => number = matchOffset,
+): Promise<T[]> {
   const [old, next] = [await readText(from), await readText(to)]
   const moved: T[] = []
   for (const place of places) {
     const offset = place.cfi ? ((await offsetOf(from, old.sections, place.cfi)) ?? place.fraction * old.text.length) : null
-    const found = offset === null ? null : await placeAt(to, next.sections, matchOffset(old.text, next.text, Math.floor(offset)))
+    const found = offset === null ? null : await placeAt(to, next.sections, match(old.text, next.text, Math.floor(offset), place))
     if (offset !== null && !found) throw new Error('The repaired copy has no text')
     moved.push(found ? { ...place, cfi: found.cfi, fraction: place.fraction >= FINISHED_AT ? place.fraction : found.fraction } : place)
   }
   return moved
 }
 
-/** What a device keeps of a book: where it was left and its bookmarks. */
+/**
+ * The range from the point `cfi` over as much text as `text` has, when that is
+ * the same text but for its white space; null when it isn't.
+ */
+async function widen(book: OpenedBook, cfi: string, text: string): Promise<{ cfi: string; text: string } | null> {
+  const target = book.resolveCFI?.(cfi)
+  const doc = target && (await book.sections[target.index]?.createDocument?.())
+  const at = doc && target.anchor(doc)
+  if (!at || !('startContainer' in at)) return null
+  const range = at.cloneRange()
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION)
+  walker.currentNode = range.startContainer
+  let left = strip(text).length
+  for (let node: Node | null = range.startContainer; node && left > 0; node = walker.nextNode()) {
+    const value = node.nodeValue ?? ''
+    let end = node === range.startContainer ? range.startOffset : 0
+    for (; end < value.length && left > 0; end++) if (!/\s/.test(value[end])) left--
+    if (left === 0) range.setEnd(node, end)
+  }
+  if (left || strip(range.toString()) !== strip(text)) return null
+  const base = book.sections[target.index].cfi ?? CFI.fake.fromIndex(target.index)
+  return { cfi: CFI.joinIndir(base, CFI.fromRange(range)), text: range.toString() }
+}
+
+/**
+ * The corrections on the same text in another copy of the book. One whose text
+ * isn't there any more goes to where it would be, and shows as not found.
+ */
+export async function moveCorrections(from: OpenedBook, to: OpenedBook, list: Correction[]): Promise<Correction[]> {
+  if (!list.length) return []
+  const places = await movePlaces(
+    from,
+    to,
+    list,
+    (old, next, offset, { text }) => matchPiece(old, next, offset, strip(text).length) ?? matchOffset(old, next, offset),
+  )
+  return Promise.all(places.map(async moved => ({ ...moved, ...(await widen(to, moved.cfi, moved.text)) })))
+}
+
+/** What a device keeps of a book: where it was left, its bookmarks and its corrections. */
 export interface Places {
   position: Place | null
   bookmarks: Bookmark[]
+  corrections: Correction[]
 }
 
 /**
  * What the repaired copy gets of the old book's places: the position (the
- * backend keeps the copy's own, if it was read), and the bookmarks of both in
- * book order, one for each point.
+ * backend keeps the copy's own, if it was read), and the bookmarks and the
+ * corrections of both in book order: one bookmark for each point, and one
+ * correction for each piece of text. Those not found may share a point.
  */
-export async function placesFor(from: OpenedBook, to: OpenedBook, old: Places, own: Bookmark[]): Promise<Places> {
+export async function placesFor(from: OpenedBook, to: OpenedBook, old: Places, own: Omit<Places, 'position'>): Promise<Places> {
   const moved = await movePlaces<Place>(from, to, [...(old.position ? [old.position] : []), ...old.bookmarks])
   const position = old.position ? moved.shift()! : null
-  const marks = [...own, ...(moved as Bookmark[])]
-  const bookmarks = marks.filter((mark, i) => marks.findIndex(other => other.cfi === mark.cfi) === i)
-  return { position, bookmarks: bookmarks.sort((a, b) => a.fraction - b.fraction) }
+  return {
+    position,
+    bookmarks: joined(own.bookmarks, moved as Bookmark[], (a, b) => a.cfi === b.cfi),
+    corrections: joined(own.corrections, await moveCorrections(from, to, old.corrections), (a, b) => a.cfi === b.cfi && a.text === b.text),
+  }
+}
+
+/** The copy's own places and those that came over, in book order, one of those that are the `same` (its own first). */
+function joined<T extends Place>(own: T[], moved: T[], same: (a: T, b: T) => boolean): T[] {
+  const all = [...own, ...moved]
+  return all.filter((place, i) => all.findIndex(other => same(other, place)) === i).sort((a, b) => a.fraction - b.fraction)
 }
 
 /** `placesFor` with two EPUB files, read without showing them, and only when there is a place to find. */
-export async function placesInFile(from: ArrayBuffer, to: ArrayBuffer, old: Places, own: Bookmark[]): Promise<Places> {
-  if (!old.position?.cfi && !old.bookmarks.length) return { position: old.position, bookmarks: own }
+export async function placesInFile(from: ArrayBuffer, to: ArrayBuffer, old: Places, own: Omit<Places, 'position'>): Promise<Places> {
+  if (!old.position?.cfi && !old.bookmarks.length && !old.corrections.length) return { position: old.position, ...own }
   const opened: OpenedBook[] = []
   try {
     for (const bytes of [from, to]) opened.push((await makeBook(new File([bytes], 'book.epub'))) as OpenedBook)

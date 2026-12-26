@@ -6,6 +6,8 @@ import { setReading } from './platform'
 import { createSyncManager, type SyncManager } from './sync-manager'
 import { SAVE_DELAY_MS, type Settings } from './settings'
 import { bookmarkLabel, hasBookmark, toggleBookmark, upgradeBookmarks, type Bookmark } from './bookmarks'
+import { closePopup } from './book-menu'
+import { createCorrectionsView } from './corrections-view'
 import { $ } from './dom'
 import { MODULE } from './modules'
 
@@ -38,6 +40,7 @@ export interface ReadingDeps {
   currentBookStyle(): BookStyle
   showLibraryScreen(): Promise<void>
   showOpenError(fileName: string | undefined, error: unknown): void
+  showError(title: string, error: unknown): void
   onKey(e: KeyboardEvent): void
   onPointer(y: number): void
   toggleTopbar(): void
@@ -75,7 +78,7 @@ export interface ReadingView {
   showTrackAt(fraction: number): void
 }
 
-/** The reading window: opens a book, keeps and syncs its position and bookmarks, and runs the progress row and contents. */
+/** The reading window: opens a book, keeps and syncs its position, keeps its bookmarks and corrections, and runs the progress row and contents. */
 export function createReadingView(deps: ReadingDeps): ReadingView {
   let book: BookView | null = null
   let fingerprint = ''
@@ -125,6 +128,8 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     remembers,
   })
 
+  const corrections = createCorrectionsView({ book: () => book, closePanels: deps.closePanels, showError: deps.showError })
+
   /** Reads the window's book as a file for foliate-js. */
   async function loadBook({ fileName }: BookInfo): Promise<File> {
     const bytes = await invoke<ArrayBuffer>('read_book')
@@ -167,11 +172,15 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
           pointer: deps.onPointer,
           menu: deps.toggleTopbar,
           pointerDown: () => {
+            if (closePopup()) return true
             if (!deps.scrimlessOpen()) return false
             deps.closePanels()
             return true
           },
           externalLink: href => void openUrl(href).catch(console.error),
+          select: corrections.select,
+          mark: corrections.openMark,
+          marksMissing: corrections.markMissing,
         },
       )
     } catch (e) {
@@ -207,6 +216,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     deps.updateTopbarButtons()
     if (info.offer && deps.getSettings().offerLibrary) deps.showOffer(info.offer)
     const opened = book
+    void corrections.open(fingerprint, noSave)
     const stored = await invoke<Bookmark[]>('get_bookmarks', { fingerprint }).catch((e): Bookmark[] => {
       console.error(e)
       return []
@@ -236,6 +246,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     tocView = null
     bookmarks = []
     renderBookmarks()
+    corrections.close()
     deps.closePanels()
     deps.updateTopbarButtons()
     $('toc-tree').replaceChildren()
@@ -262,6 +273,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     $('progress-where').textContent = `${percent}%`
     highlightToc(tocItem?.href)
     updateBookmarkButton()
+    corrections.moved(fraction)
     if (restoring) return
     scheduleSave(location)
     sync.markDirty()

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import * as CFI from 'reader-core/foliate-js/epubcfi.js'
 import { describe, expect, it } from 'vitest'
-import { matchOffset, movePlaces, placesFor, type OpenedBook } from './carry-over'
+import { matchOffset, matchPiece, moveCorrections, movePlaces, placesFor, type OpenedBook } from './carry-over'
 
 /** A book of these section bodies, as foliate-js opens one. */
 function book(...bodies: string[]): OpenedBook {
@@ -87,11 +87,73 @@ describe('placesFor', () => {
   it("adds the old book's bookmarks to the copy's own, once each and in book order", async () => {
     const position = { cfi: await cfiOf(broken, 0, 'ferry had'), fraction: 0.2 }
     const late = { cfi: await cfiOf(broken, 1, 'everyone'), fraction: 0.8, chapter: 'Two' }
-    const first = await placesFor(broken, repaired, { position, bookmarks: [late] }, [])
+    const first = await placesFor(broken, repaired, { position, bookmarks: [late], corrections: [] }, { bookmarks: [], corrections: [] })
     expect(await textAt(repaired, first.position!.cfi)).toMatch(/^ferry had/)
     const own = { cfi: await cfiOf(repaired, 0, 'harbour'), fraction: 0.05, chapter: 'One' }
-    const again = await placesFor(broken, repaired, { position: null, bookmarks: [late] }, [...first.bookmarks, own])
-    expect(again).toEqual({ position: null, bookmarks: [own, ...first.bookmarks] })
+    const again = await placesFor(broken, repaired, { position: null, bookmarks: [late], corrections: [] }, { bookmarks: [...first.bookmarks, own], corrections: [] })
+    expect(again).toEqual({ position: null, bookmarks: [own, ...first.bookmarks], corrections: [] })
+  })
+})
+
+describe('moveCorrections', () => {
+  /** A correction of `text`, found in the first section by its words. */
+  async function correction(of: OpenedBook, text: string) {
+    const doc = (await of.sections[0].createDocument!())!
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+    const range = doc.createRange()
+    let found = false
+    for (let node = walker.nextNode(); node && !found; node = walker.nextNode()) {
+      const at = node.nodeValue!.indexOf(text)
+      if (at < 0) continue
+      range.setStart(node, at)
+      range.setEnd(node, at + text.length)
+      found = true
+    }
+    return { id: text, cfi: CFI.joinIndir(CFI.fake.fromIndex(0), CFI.fromRange(range)), fraction: 0.1, chapter: '', text, fix: 'x', before: '', after: '' }
+  }
+
+  /** The text a correction's range holds in a book. */
+  async function held(of: OpenedBook, cfi: string) {
+    const target = of.resolveCFI!(cfi)!
+    return String(target.anchor((await of.sections[target.index].createDocument!())!))
+  }
+
+  it('finds the same words in the copy', async () => {
+    const from = book('<p>In the morning the ferry</p><p>had already gone from the harbour, and nobody knew.</p>')
+    const to = book('<p>In the morning the ferry had already gone from the harbour, and nobody knew.</p>')
+    const [moved] = await moveCorrections(from, to, [await correction(from, 'already gone')])
+    expect(await held(to, moved.cfi)).toBe('already gone')
+    expect(moved).toMatchObject({ id: 'already gone', text: 'already gone', fix: 'x' })
+  })
+
+  it("keeps one whose words the copy hasn't, on a point that doesn't hold them", async () => {
+    const from = book('<p>In the morning the fer- ry had already gone from the harbour, and nobody knew.</p>')
+    const to = book('<p>In the morning the ferry had already gone from the harbour, and nobody knew.</p>')
+    const [moved] = await moveCorrections(from, to, [await correction(from, 'fer- ry')])
+    expect(moved.text).toBe('fer- ry')
+    expect(await held(to, moved.cfi)).toBe('')
+  })
+
+  it('finds words beside a piece the repair took out', async () => {
+    const from = book('<p>In the morning the ferry had already gone</p><p>12 CHAPTER ONE</p><p>from the harbour, and nobody knew where it went.</p>')
+    const to = book('<p>In the morning the ferry had already gone from the harbour, and nobody knew where it went.</p>')
+    const moved = await moveCorrections(from, to, await Promise.all(['ferry', 'gone', 'from'].map(text => correction(from, text))))
+    expect(await Promise.all(moved.map(c => held(to, c.cfi)))).toEqual(['ferry', 'gone', 'from'])
+  })
+
+  it('joins both copies\' corrections, those not found too', async () => {
+    const from = book('<p>In the morning the fer- ry and the oth- er boat had gone from the harbour, and nobody knew.</p>')
+    const to = book('<p>In the morning the ferry and the other boat had gone from the harbour, and nobody knew.</p>')
+    const old = { position: null, bookmarks: [], corrections: [await correction(from, 'fer- ry'), await correction(from, 'oth- er'), await correction(from, 'harbour')] }
+    const own = { ...(await correction(to, 'harbour')), id: 'own' }
+    const { corrections } = await placesFor(from, to, old, { bookmarks: [], corrections: [own] })
+    expect(corrections.map(c => c.id).sort()).toEqual(['fer- ry', 'oth- er', 'own'])
+  })
+})
+
+describe('matchPiece', () => {
+  it('knows nothing when neither side is there', () => {
+    expect(matchPiece('a'.repeat(100), 'b'.repeat(100), 50, 5)).toBeNull()
   })
 })
 

@@ -155,6 +155,7 @@ input[type='range'] {
    pop-up). It reaches the bottom edge: on a phone the navigation bar comes and
    goes with the reading menu, over the page, so the page never reflows. */
 #stage {
+  --book-view-mark: var(--accent); /* the line under a corrected word */
   position: absolute;
   inset: var(--safe-top) 0 0;
 }
@@ -1138,7 +1139,8 @@ button:hover {
 }
 
 
-#bookmarks {
+#bookmarks,
+#corrections {
   max-height: 40%;
   overflow-y: auto;
   padding: 4px 8px 12px;
@@ -1151,22 +1153,34 @@ button:hover {
   color: var(--muted);
 }
 
-#bookmark-list {
+#bookmark-list,
+#correction-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-#bookmark-list li {
+:is(#bookmark-list, #correction-list) li {
   display: flex;
 }
 
-#bookmark-list .go {
+:is(#bookmark-list, #correction-list) .go {
   flex: 1;
   text-align: start;
 }
 
-#bookmark-list .remove {
+/* What it should read, over where it is */
+#correction-list .go {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#correction-list small {
+  display: block;
+}
+
+:is(#bookmark-list, #correction-list) .remove {
   color: var(--muted);
 }
 
@@ -2168,6 +2182,14 @@ body.library-mode #topbar {
   color: var(--accent-text);
 }
 
+.popup-menu .heading {
+  max-width: 320px;
+  margin: 0;
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
 .popup-menu .detail {
   margin-inline-start: auto;
   padding-inline-start: 16px;
@@ -2220,7 +2242,7 @@ body.library-mode #topbar {
   margin: 4px 16px 8px;
 }
 
-#toc #bookmarks {
+#toc :is(#bookmarks, #corrections) {
   flex: 1;
   max-height: none;
 }
@@ -2229,7 +2251,8 @@ body.library-mode #topbar {
   color: var(--accent-text);
 }
 
-#bookmarks-empty {
+#bookmarks-empty,
+#corrections-empty {
   margin: 12px 8px;
   font-size: 13px;
 }
@@ -2342,6 +2365,27 @@ dialog.confirm .buttons {
   gap: 8px;
   justify-content: flex-end;
   margin: 16px 0 0;
+}
+
+dialog.confirm form label {
+  display: grid;
+  gap: 6px;
+}
+
+/* The phone's keyboard covers the lower half: a question with a field stands at the top, its buttons in sight */
+@media (pointer: coarse) {
+  dialog.confirm:has(form) {
+    margin-top: calc(var(--safe-top) + 12px);
+  }
+}
+
+/* Beside the text selected in the book */
+#correct-button {
+  position: fixed;
+  z-index: 15; /* over the book, under the panels */
+  background: var(--panel);
+  border-color: var(--line);
+  box-shadow: var(--shadow-md);
 }
 
 dialog.confirm button {
