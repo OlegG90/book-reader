@@ -20,7 +20,7 @@ questions). The UI design and its decisions are in [docs/design/ui-refresh.md](d
 | `docs` | Spec, roadmap, design |
 | `samples` | Sample books for development (binary in git) |
 | `scripts` | `clean.mjs`, the FB2 and PDF sample generators |
-| `tools` | Programs for the reader's books, run apart from the app: `epub_repair.py` (Python, no packages) and its tests |
+| `tools` | Programs for the reader's books, run apart from the app: `epub_repair.py` (Python, no packages; the desktop app carries it and runs it, see `src-tauri/src/tools.rs`) and its tests |
 | `.github/workflows` | `ci.yml` (tests and checks), `audit.yml` (known vulnerabilities), `windows.yml` (exes), `android.yml` (APK), `release.yml` (releases) |
 
 The reading part of the frontend (BookView, touch, appearance, layout, page labels, DOM helpers such as

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { cloudMark, createLibraryView, fixedMark, type LibraryDeps, type View } from './library-view'
 import type { Settings } from './settings'
 
-function setup(view: View | null, catalogsBack = false, seriesBack = false, hasBook = false) {
+function setup(view: View | null, catalogsBack = false, seriesBack = false, hasBook = false, hasTools = false) {
   // As on the library screen, where the settings sit in the content.
   document.body.innerHTML = '<div id="settings" class="embedded"></div><div id="cloud-offer" hidden><span id="cloud-offer-text"></span><span id="cloud-offer-buttons"><button id="cloud-download">Download</button><button id="cloud-later">Not now</button></span></div><section id="book-details" hidden><h2 id="book-details-title"></h2><dl id="book-details-rows"></dl><p id="book-details-annotation"></p><p class="book-details-actions"><button id="book-details-close">Close</button></p></section>' +
     '<button id="library-select"></button><button id="recent-select"></button><ul id="library-books"></ul><ol id="recent"></ol>' +
@@ -19,6 +19,7 @@ function setup(view: View | null, catalogsBack = false, seriesBack = false, hasB
     setTitle: () => {},
     setLibraryFolder: () => {},
     hasBook: () => hasBook,
+    hasTools: () => hasTools,
     getView: () => view,
     backInCatalogs: () => catalogsBack,
     backInSeries: () => seriesBack,
@@ -89,6 +90,26 @@ describe('selection', () => {
     // Unchoosing the last book ends the choosing.
     card.querySelector('button')!.click()
     expect(document.getElementById('selection-bar')!.hidden).toBe(true)
+  })
+})
+
+describe('the menu of a book', () => {
+  it('offers the repair of an EPUB that is no repaired copy, with the tools on', () => {
+    const epub = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, disabled: false }
+    const offered = (book: typeof epub, hasTools = true) => {
+      const { library } = setup('books', false, false, false, hasTools)
+      const card = library.bookCard(book)
+      document.body.append(card)
+      card.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+      const labels = [...document.querySelectorAll('.popup-menu button')].map(b => b.textContent)
+      expect(labels).toContain('Open')
+      return labels.includes('Repair EPUB…')
+    }
+    expect(offered(epub)).toBe(true)
+    expect(offered(epub, false)).toBe(false)
+    expect(offered({ ...epub, repaired: true })).toBe(false)
+    expect(offered({ ...epub, format: 'FB2' })).toBe(false)
+    expect(offered({ ...epub, disabled: true })).toBe(false)
   })
 })
 

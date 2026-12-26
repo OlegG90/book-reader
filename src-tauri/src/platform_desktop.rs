@@ -10,6 +10,15 @@ use tauri::{AppHandle, Builder, Manager, Window, Wry};
 /// The desktop side of the platform contract.
 pub(crate) struct Desktop;
 
+impl Desktop {
+    /// A program the reader picks (`None` when cancelled), to run a tool with. The
+    /// phone has no tools, so this is not in `Platform`.
+    pub(crate) fn pick_program(window: &Window) -> Result<Option<PathBuf>, String> {
+        let picked = file_dialog(window).add_filter("Programs", &["exe"]).blocking_pick_file();
+        picked.map(|f| f.into_path().map_err(|e| e.to_string())).transpose()
+    }
+}
+
 impl Platform for Desktop {
     /// File dialogs (books, the library folder).
     fn plugins(builder: Builder<Wry>) -> Builder<Wry> {

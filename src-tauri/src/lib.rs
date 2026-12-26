@@ -45,6 +45,8 @@ mod sync_cmds;
 mod sync_error;
 mod system_cmds;
 #[cfg(desktop)]
+mod tools;
+#[cfg(desktop)]
 mod tray;
 mod windows;
 
@@ -165,6 +167,14 @@ pub fn run() {
             books::set_bookmarks,
             library_cmds::organize_preview,
             library_cmds::organize_apply,
+            #[cfg(desktop)]
+            tools::tools_python,
+            #[cfg(desktop)]
+            tools::pick_python,
+            #[cfg(desktop)]
+            tools::check_epub,
+            #[cfg(desktop)]
+            tools::repair_epub,
         ])
         .on_window_event(|window, event| match event {
             #[cfg(desktop)]
