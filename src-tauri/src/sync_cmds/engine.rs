@@ -523,7 +523,7 @@ impl synckit::Handler for Work {
                 found.jobs.iter().map(to_kit).collect()
             }
             CATALOGS => {
-                if catalog_sync::sync(&store).unwrap_or(false) {
+                if catalog_sync::sync(&store).is_ok_and(|synced| synced.changed) {
                     catalogs_changed(&self.app);
                 }
                 Vec::new()

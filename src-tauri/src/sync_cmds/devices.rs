@@ -9,7 +9,7 @@ use crate::catalog_cmds::catalogs_changed;
 use crate::catalog_sync;
 use crate::correction_sync::{self, corrections_changed};
 use crate::clock::now_ms;
-use crate::cloud::{self, CloudStore};
+use crate::cloud::{self, CloudStore, Synced};
 use crate::store::Store;
 use crate::sync_error::SyncError;
 use crate::CmdResult;
@@ -87,7 +87,8 @@ pub(crate) fn sync_quiet_devices(store: State<Store>) -> CmdResult<Vec<QuietDevi
 /// have written since the page asked): the catalogs and corrections are brought
 /// into step first, so this device's files keep what theirs held; then what only
 /// they held of positions and books moves into this device's files, and their
-/// files go. A cloud that fails is left as it was; the first failure is told.
+/// files go. A cloud that fails is left as it was, and so are the files of a device
+/// whose catalogs or corrections this version can't read whole; the first failure is told.
 #[tauri::command(async)]
 pub(crate) fn sync_forget_devices(app: AppHandle, store: State<Store>, ids: Vec<String>) -> CmdResult<()> {
     let own = device_id(&store)?;
@@ -96,7 +97,8 @@ pub(crate) fn sync_forget_devices(app: AppHandle, store: State<Store>, ids: Vec<
     if gone.is_empty() {
         return Ok(());
     }
-    if catalog_sync::sync(&store)? {
+    let catalogs = catalog_sync::sync(&store)?;
+    if catalogs.changed {
         catalogs_changed(&app);
     }
     let corrections = correction_sync::sync(&store)?;
@@ -105,20 +107,41 @@ pub(crate) fn sync_forget_devices(app: AppHandle, store: State<Store>, ids: Vec<
     }
     let mut failed = None;
     for cloud in clouds {
-        // Corrections only they held may still be in a cloud that wasn't brought into step.
-        let in_step = !cloud.files || corrections.in_step.contains(&cloud.store.id());
-        let forgotten = if in_step { forget_in(&store, &cloud, &own, &gone) } else { Err(SyncError::offline("The corrections there couldn't be compared.".into())) };
-        match forgotten {
-            Ok(true) => {
-                let _ = app.emit("sync-positions-updated", ());
+        let why = match forget_taken(&store, &cloud, &own, &gone, &corrections, &catalogs) {
+            Ok(forgotten) => {
+                if forgotten.moved {
+                    let _ = app.emit("sync-positions-updated", ());
+                }
+                forgotten.stay.then(|| "some corrections or catalogs there can't be read whole, so their devices stay. If a newer version of the app wrote them, update this one.".to_string())
             }
-            Ok(false) => {}
-            Err(e) => {
-                failed.get_or_insert_with(|| format!("{}: {e}", cloud.store.label()));
-            }
-        }
+            Err(e) => Some(e.to_string()),
+        };
+        failed = failed.or(why.map(|why| format!("{}: {why}", cloud.store.label())));
     }
     failed.map_or(Ok(()), Err)
+}
+
+/// What forgetting devices in one cloud came to.
+struct Forgotten {
+    /// Local positions changed.
+    moved: bool,
+    /// Some devices stay, since not all that their files say was taken over.
+    stay: bool,
+}
+
+/// Forgets in one cloud those of these devices whose corrections and catalogs
+/// were taken over whole; the others stay with all their files.
+fn forget_taken(store: &Store, cloud: &Cloud, own: &str, gone: &[String], corrections: &Synced, catalogs: &Synced) -> Result<Forgotten, SyncError> {
+    let mut stay = Vec::new();
+    if cloud.files {
+        stay.extend(cloud::not_taken(cloud.store, &cloud::corrections_layout(), gone, corrections)?);
+    }
+    if cloud.catalogs {
+        stay.extend(cloud::not_taken(cloud.store, &cloud::catalogs_layout(), gone, catalogs)?);
+    }
+    let gone: Vec<String> = gone.iter().filter(|id| !stay.contains(id)).cloned().collect();
+    let moved = !gone.is_empty() && forget_in(store, cloud, own, &gone)?;
+    Ok(Forgotten { moved, stay: !stay.is_empty() })
 }
 
 /// Forgets devices in one cloud. The positions that moved here join the local
@@ -149,6 +172,8 @@ fn forget_in(store: &Store, cloud: &Cloud, own: &str, gone: &[String]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cloud::mem::MemCloud;
+    use std::collections::HashSet;
 
     #[test]
     fn only_devices_quiet_for_180_days_are_offered_the_longest_quiet_first() {
@@ -156,5 +181,25 @@ mod tests {
         let now = 400 * day;
         let last = HashMap::from([("recent".to_string(), now - 10 * day), ("old".to_string(), now - 200 * day), ("older".to_string(), now - 300 * day), ("untimed".to_string(), 0)]);
         assert_eq!(quiet(last, now), vec![("older".to_string(), now - 300 * day), ("old".to_string(), now - 200 * day)]);
+    }
+
+    #[test]
+    fn a_device_whose_file_was_not_taken_over_whole_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load(dir.path().join("breader.json"));
+        let mem: &'static MemCloud = Box::leak(Box::new(MemCloud::new(false)));
+        for name in ["corrections-pc.json", "corrections-phone.json", "corrections-tab.json", "positions-tab.json"] {
+            mem.put(name, b"{}").unwrap();
+        }
+        let cloud = Cloud { store: mem, files: true, catalogs: false };
+        let gone = ["phone", "tab"].map(String::from);
+        let forget = |synced: &Synced| forget_taken(&store, &cloud, "pc", &gone, synced, &Synced::default());
+        assert!(forget(&Synced::default()).is_err(), "the cloud wasn't brought into step");
+        assert_eq!(mem.names().len(), 4);
+        let taken = HashMap::from([("mem", HashSet::from(["corrections-pc.json".to_string(), "corrections-phone.json".to_string()]))]);
+        assert!(forget(&Synced { changed: false, taken }).unwrap().stay);
+        let names = mem.names();
+        assert!(!names.contains(&"corrections-phone.json".to_string()));
+        assert!(["corrections-tab.json", "positions-tab.json"].iter().all(|name| names.contains(&name.to_string())), "{names:?}");
     }
 }
