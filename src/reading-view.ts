@@ -7,6 +7,7 @@ import { createSyncManager, type SyncManager } from './sync-manager'
 import { SAVE_DELAY_MS, type Settings } from './settings'
 import { bookmarkLabel, hasBookmark, toggleBookmark, upgradeBookmarks, type Bookmark } from './bookmarks'
 import { closePopup } from './book-menu'
+import { bookFile } from './carry-over'
 import { createCorrectionsView } from './corrections-view'
 import { $ } from './dom'
 import { MODULE } from './modules'
@@ -134,9 +135,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
 
   /** Reads the window's book as a file for foliate-js. */
   async function loadBook({ fileName }: BookInfo): Promise<File> {
-    const bytes = await invoke<ArrayBuffer>('read_book')
-    // foliate-js detects some formats by extension, so normalise its case.
-    return new File([bytes], fileName.toLowerCase())
+    return bookFile(await invoke<ArrayBuffer>('read_book'), fileName)
   }
 
   /** Opens the window's book at its saved position. */

@@ -3,6 +3,8 @@
 mod catalog;
 mod catalog_sync;
 mod correction_sync;
+#[cfg(desktop)]
+mod corrected_copy;
 mod cli;
 mod clock;
 mod cloud;
@@ -179,6 +181,10 @@ pub fn run() {
             tools::check_epub,
             #[cfg(desktop)]
             tools::repair_epub,
+            #[cfg(desktop)]
+            tools::check_corrections,
+            #[cfg(desktop)]
+            tools::apply_corrections,
         ])
         .on_window_event(|window, event| match event {
             #[cfg(desktop)]

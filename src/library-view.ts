@@ -18,7 +18,8 @@ import {
 } from './library'
 import type { Bookmark } from './bookmarks'
 import type { Correction } from './corrections'
-import { placesInFile, type Places } from './carry-over'
+import { applyCorrections } from './apply-corrections'
+import { bookFile, placesInFile, type Places } from './carry-over'
 import { deleteFileNote, isAndroid } from './platform'
 import { repairEpub } from './repair'
 import { Selection } from './selection'
@@ -187,9 +188,9 @@ export function cloudMark(place: CloudPlace | undefined): HTMLElement | string {
   return place ? cardMark(CLOUD_MARKS[place].icon, CLOUD_MARKS[place].label, 'cloud-mark', place) : ''
 }
 
-/** The mark of a copy the EPUB repair tool made; nothing for any other book. */
+/** The mark of a copy one of the tools made; nothing for any other book. */
 export function fixedMark(repaired: boolean): HTMLElement | string {
-  return repaired ? cardMark('wrench', 'Fixed: a repaired copy') : ''
+  return repaired ? cardMark('wrench', 'Fixed: a repaired or corrected copy') : ''
 }
 
 /** The library window: Continue reading, the book grid with its search and filters, Organize, book details and the cloud download offer. */
@@ -535,6 +536,8 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     const replace = fixed ? [{ label: 'Replace with fixed copy…', action: () => void replaceWithFixed(book, fixed) }] : []
     const repairable = deps.hasTools() && book.format === 'EPUB' && !book.disabled && !book.repaired && !fixed
     const repair = repairable ? [{ label: 'Repair EPUB…', action: () => void repairBook(book) }] : []
+    const correctable = deps.hasTools() && book.corrections > 0 && !book.disabled
+    const correct = correctable ? [{ label: 'Apply corrections…', detail: String(book.corrections), action: () => void correctBook(book) }] : []
     const choices: MenuItem[] =
       status === 'new'
         ? [{ label: 'Open', action: () => open() }, details]
@@ -546,7 +549,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     const card = {
       title: book.title,
       fingerprint: book.fingerprint,
-      menu: [...choices.filter(c => c !== details), details, ...replace, ...repair, ...bulkChoices(page, book.key, book.fingerprint, book.title, status !== 'finished')],
+      menu: [...choices.filter(c => c !== details), details, ...replace, ...repair, ...correct, ...bulkChoices(page, book.key, book.fingerprint, book.title, status !== 'finished')],
     }
     if (page) cards[page].set(book.key, card)
     const button = el(
@@ -872,11 +875,11 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
       const [from, to, old, bookmarks, corrections] = await Promise.all([
         invoke<ArrayBuffer>('read_library_book', { key: book.key }),
         invoke<ArrayBuffer>('read_library_book', { key: fixed.key }),
-        invoke<Places>('book_places', { fingerprint: book.fingerprint }),
+        invoke<Places>('book_places', { fingerprint: book.fingerprint, into: fixed.fingerprint }),
         invoke<Bookmark[]>('get_bookmarks', { fingerprint: fixed.fingerprint }),
         invoke<Correction[]>('get_corrections', { fingerprint: fixed.fingerprint }),
       ])
-      const places = await placesInFile(from, to, old, { bookmarks, corrections })
+      const places = await placesInFile(bookFile(from, book.key), bookFile(to, fixed.key), old, { bookmarks, corrections })
       // The library redraws on "library-updated".
       await invoke('replace_with_fixed', { old: book.key, new: fixed.key, ...places, clouds })
     } catch (e) {
@@ -887,10 +890,16 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
   }
 
   /** Has a broken EPUB repaired into a copy, then offers to put the copy in its place. */
-  async function repairBook(book: LibraryBook) {
+  const repairBook = (book: LibraryBook) => makeCopy(book, repairEpub, `Can't repair “${book.title}”`)
+
+  /** Has a book's corrections written into a copy, then offers to put the copy in its place. */
+  const correctBook = (book: LibraryBook) => makeCopy(book, applyCorrections, `Can't write the corrections into “${book.title}”`)
+
+  /** Runs a tool that resolves to the key of a new copy, or null for none, then offers to put the copy in the book's place. */
+  async function makeCopy(book: LibraryBook, tool: (book: LibraryBook) => Promise<string | null>, failed: string) {
     endSelection()
     try {
-      const key = await repairEpub(book)
+      const key = await tool(book)
       if (!key) return
       // A scan already under way may have passed the copy's folder.
       await scanning
@@ -898,7 +907,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
       const fixed = libraryBooks.find(b => b.key === key)
       if (fixed) await replaceWithFixed(book, fixed)
     } catch (e) {
-      deps.showError(`Can't repair “${book.title}”`, e)
+      deps.showError(failed, e)
     }
   }
 

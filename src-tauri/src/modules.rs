@@ -129,7 +129,7 @@ fn definitions() -> Vec<Def> {
             id: id::TOOLS,
             kind: ModuleKind::Capability,
             label: "Tools",
-            hint: "Repair an EPUB whose paragraphs are broken in the middle of a sentence. Needs Python.",
+            hint: "Write your corrections into a copy of a book. Repair an EPUB whose paragraphs are broken in the middle of a sentence (needs Python).",
             extensions: &[],
             needs_network: false,
             optional: true,

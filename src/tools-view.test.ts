@@ -11,11 +11,11 @@ describe('createToolsView', () => {
     expect(state.textContent).toBe('Looking for Python…')
 
     view.show({ path: 'C:\\Python\\python.exe', version: '3.14' })
-    expect(state.textContent).toContain('ready: they run with Python 3.14')
+    expect(state.textContent).toContain('ready: it runs with Python 3.14')
     expect(host.querySelector('.path')!.textContent).toBe('C:\\Python\\python.exe')
 
     view.show(null)
-    expect(state.textContent).toContain('need Python 3.10 or later')
+    expect(state.textContent).toContain('needs Python 3.10 or later')
     expect(host.querySelector('.path')!.textContent).toBe('')
     host.querySelector('button')!.click()
     expect(pickPython).toHaveBeenCalledOnce()

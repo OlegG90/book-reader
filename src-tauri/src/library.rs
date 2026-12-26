@@ -89,7 +89,7 @@ pub fn organize_plan(root: &Path, books: &[Entry]) -> io::Result<Vec<(Entry, Str
 
 /// Bumped when `Entry` gains fields, so old caches rescan once instead of
 /// serving stale metadata.
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 
 #[derive(Default, Serialize, Deserialize)]
 struct CacheFile {

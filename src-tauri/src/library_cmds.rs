@@ -255,8 +255,10 @@ pub(crate) struct LibraryBook {
     /// When the book came into the library (ms), for "recently added".
     added: u64,
     has_cover: bool,
-    /// A copy the EPUB repair tool made (see `metadata::Book`).
+    /// A copy a tool made (see `metadata::Book`).
     repaired: bool,
+    /// How many corrections the reader noted in it.
+    corrections: usize,
     /// Its format is turned off in Modules: shown, but it won't open.
     disabled: bool,
 }
@@ -311,6 +313,7 @@ pub(crate) fn scan_library(
                     added: e.added,
                     has_cover: e.cover.is_some(),
                     repaired: e.book.repaired,
+                    corrections: s.corrections.get(&e.fingerprint).map_or(0, Vec::len),
                 }
             })
             .collect()
@@ -742,8 +745,9 @@ pub(crate) struct Places {
 
 /// A book's places, after asking the clouds whether it was read on or
 /// corrected elsewhere, so that what goes over to a repaired copy is the latest.
+/// For the copy `into`, without the corrections that it has in its text.
 #[tauri::command(async)]
-pub(crate) fn book_places(app: AppHandle, store: State<Store>, books: State<LibraryBooks>, fingerprint: String) -> Places {
+pub(crate) fn book_places(app: AppHandle, store: State<Store>, books: State<LibraryBooks>, fingerprint: String, into: Option<String>) -> Places {
     freshen_positions(&store, &books);
     // Without the clouds, what this device knows goes over.
     if correction_sync::sync(&store).is_ok_and(|synced| synced.changed) {
@@ -752,7 +756,14 @@ pub(crate) fn book_places(app: AppHandle, store: State<Store>, books: State<Libr
     store.read(|s| Places {
         position: s.positions.get(&fingerprint).cloned(),
         bookmarks: s.bookmarks.get(&fingerprint).cloned().unwrap_or_else(|| Value::Array(vec![])),
-        corrections: s.corrections.get(&fingerprint).cloned().unwrap_or_default(),
+        corrections: s
+            .corrections
+            .get(&fingerprint)
+            .into_iter()
+            .flatten()
+            .filter(|c| into.as_ref().is_none_or(|copy| correction_sync::comes_over(s, copy, c)))
+            .cloned()
+            .collect(),
     })
 }
 
