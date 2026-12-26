@@ -104,9 +104,9 @@ export function createSyncManager(deps: SyncDeps): SyncManager {
     if (!fell || !book) return
     // The same file on both devices, so the CFI should resolve; the share read is the fallback.
     // foliate-js doesn't reject when it can't: it resolves with nothing, or with a section the book hasn't got.
-    const found = (await book.view.goTo(fell.cfi).catch(() => undefined)) as { index: number } | undefined
+    const target = (await book.view.goTo(fell.cfi).catch(() => undefined)) as { index: number } | undefined
     const { sections } = book.view.book as { sections?: unknown[] }
-    if (found && sections?.[found.index]) return
+    if (target && sections?.[target.index]) return
     // Closed meanwhile: there is nothing left to turn.
     if (deps.book() === book) await book.view.goToFraction(fell.fraction)
   }
