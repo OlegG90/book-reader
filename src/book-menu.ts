@@ -75,8 +75,24 @@ export function closePopup() {
   return true
 }
 
-/** The open question, if any. */
+/** The open dialog, if any. */
 let asking: HTMLDialogElement | null = null
+
+/** Opens a dialog over the window with `children` in it. */
+function openDialog(...children: (Node | string)[]) {
+  const dialog = el('dialog', { className: 'confirm' }, ...children)
+  document.body.append(dialog)
+  dialog.showModal()
+  asking = dialog
+  return dialog
+}
+
+/** Takes a dialog away. */
+function dropDialog(dialog: HTMLDialogElement) {
+  asking = null
+  dialog.close()
+  dialog.remove()
+}
 
 /** A question's words: its title, what will happen, the button that does it, and a choice to tick (off at first). */
 interface Question {
@@ -84,6 +100,8 @@ interface Question {
   text: string
   confirm: string
   option?: string
+  /** Nothing is lost by it: the button isn't in the danger colour. */
+  harmless?: boolean
 }
 
 /**
@@ -95,24 +113,21 @@ export async function confirmDialog(question: Question): Promise<boolean> {
 }
 
 /** Asks like `confirmDialog`: resolves whether the option was ticked, or null for Cancel or Esc. */
-export function confirmWithOption({ title, text, confirm, option }: Question): Promise<boolean | null> {
+export function confirmWithOption({ title, text, confirm, option, harmless }: Question): Promise<boolean | null> {
   return new Promise(resolve => {
-    const dialog = el('dialog', { className: 'confirm' })
     const tick = el('input', { type: 'checkbox' })
     const done = (yes: boolean) => {
-      asking = null
-      dialog.close()
-      dialog.remove()
+      dropDialog(dialog)
       resolve(yes ? tick.checked : null)
     }
-    dialog.append(
+    const dialog = openDialog(
       el('h2', { textContent: title }),
       el('p', { className: 'muted', textContent: text }),
       option ? el('label', {}, tick, option) : '',
       el(
         'p',
         { className: 'buttons' },
-        el('button', { type: 'button', className: 'danger', textContent: confirm, onclick: () => done(true) }),
+        el('button', { type: 'button', className: harmless ? 'primary' : 'danger', textContent: confirm, onclick: () => done(true) }),
         el('button', { type: 'button', textContent: 'Cancel', onclick: () => done(false) }),
       ),
     )
@@ -120,12 +135,37 @@ export function confirmWithOption({ title, text, confirm, option }: Question): P
       e.preventDefault()
       done(false)
     })
-    document.body.append(dialog)
-    dialog.showModal()
-    asking = dialog
     // Cancel first: the safe choice under the keyboard.
     dialog.querySelectorAll('button')[1]?.focus()
   })
+}
+
+/** Says something the reader asked to know; resolves when they close it. */
+export function tellDialog({ title, text }: Pick<Question, 'title' | 'text'>): Promise<void> {
+  return new Promise(resolve => {
+    const dialog = openDialog(
+      el('h2', { textContent: title }),
+      el('p', { className: 'muted', textContent: text }),
+      el('p', { className: 'buttons' }, el('button', { type: 'button', textContent: 'OK', onclick: () => dialog.dispatchEvent(new Event('cancel')) })),
+    )
+    dialog.addEventListener('cancel', () => {
+      dropDialog(dialog)
+      resolve()
+    })
+  })
+}
+
+/** Shows `text` over the window until `work` ends, so nothing else is started meanwhile; settles as `work` does. */
+export async function busyDialog<T>(text: string, work: Promise<T>): Promise<T> {
+  const dialog = openDialog(el('p', { textContent: text }))
+  dialog.setAttribute('aria-label', text)
+  // Esc doesn't stop the work, so it doesn't hide it either.
+  dialog.addEventListener('cancel', e => e.preventDefault())
+  try {
+    return await work
+  } finally {
+    dropDialog(dialog)
+  }
 }
 
 /** Long press (a finger held still) on `target`: `action` at the finger; the click that follows is swallowed. */

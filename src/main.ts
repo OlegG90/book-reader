@@ -32,6 +32,7 @@ import { createSourcesPanel } from './sources-panel'
 import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type QuietDevice, type SettingsSection } from './settings-panel'
 import { createRemovedView, type RemovedBook } from './removed-view'
 import { initBackButton, initBrightness, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, pollOauthAnswer, setNavigationBar, setReading } from './platform'
+import { createToolsView, type Python } from './tools-view'
 import { createReadingView, type AddMode, type Offer } from './reading-view'
 import { createLibraryView, type View } from './library-view'
 import { SYNC_EVERY_MS, SYNC_ON_CLOSE_MS } from './sync-manager'
@@ -73,6 +74,7 @@ const library = createLibraryView({
   setTitle: title => void appWindow.setTitle(title).catch(console.error),
   setLibraryFolder: folder => settingsPage.setLibraryFolder(folder),
   hasBook: () => reading.book !== null,
+  hasTools,
   getView: () => view,
   backInCatalogs: () => catalogView.back(),
   backInSeries: () => seriesView.back(),
@@ -519,6 +521,37 @@ const removedView = createRemovedView($('removed-view'), {
   restore: fingerprints => void changeRemoved('sync_restore_books', fingerprints),
 })
 
+const toolsView = createToolsView($('tools-view'), {
+  pickPython: () =>
+    void invoke<Python | null>('pick_python').then(
+      python => python && showPython(python),
+      e => showError("Can't use that program", e),
+    ),
+})
+
+/** Whether the tools for book files are here (the desktop) and turned on. */
+function hasTools() {
+  return !isAndroid && !settings.disabledModules.includes(MODULE.tools)
+}
+
+/** How many times the Tools page was told of a Python: a search that ends after a later answer is out of date. */
+let pythonAnswers = 0
+
+/** Shows on the Tools page which Python the tools run with. */
+function showPython(python: Python | null) {
+  pythonAnswers++
+  toolsView.show(python)
+}
+
+/** Looks for the Python the tools run with, for the Tools page. */
+function refreshTools() {
+  const answers = pythonAnswers
+  void invoke<Python | null>('tools_python').then(
+    python => answers === pythonAnswers && showPython(python),
+    e => showError("Can't look for Python", e),
+  )
+}
+
 /** Runs a Removed command on its books, then shows the list as it now stands. */
 function changeRemoved(command: 'sync_remove_from_clouds' | 'sync_restore_books', fingerprints: string[]) {
   const failed = command === 'sync_remove_from_clouds' ? "Can't remove the books from the clouds" : "Can't bring the books back"
@@ -588,7 +621,7 @@ function showView(to: View) {
     }
     settingsPage.showSection(to.slice('settings:'.length) as SettingsSection)
   } else if (library.isReady()) {
-    showTab(to === 'catalogs' || to === 'series' || to === 'removed' ? to : 'books')
+    showTab(to === 'catalogs' || to === 'series' || to === 'removed' || to === 'tools' ? to : 'books')
     // The history and the books are separate pages.
     $('books-view').dataset.show = to === 'recent' ? 'recent' : 'all'
     if (to === 'removed' && was !== 'removed') void refreshCloudStatus()
@@ -626,14 +659,16 @@ function setNavOpen(open: boolean) {
   $('nav-button').setAttribute('aria-expanded', String(open))
 }
 
-/** The library's parts: the books on disk, their series, the books removed here, and the catalogs to get more from. */
-function showTab(tab: 'books' | 'series' | 'removed' | 'catalogs') {
+/** The library's parts: the books on disk, their series, the books removed here, the catalogs to get more from, and the tools. */
+function showTab(tab: 'books' | 'series' | 'removed' | 'catalogs' | 'tools') {
   $('books-view').hidden = tab !== 'books'
   $('series-view').hidden = tab !== 'series'
   $('removed-view').hidden = tab !== 'removed'
   $('catalog-view').hidden = tab !== 'catalogs'
+  $('tools-view').hidden = tab !== 'tools'
   if (tab === 'catalogs') void catalogView.show()
   if (tab === 'series') seriesView.show()
+  if (tab === 'tools') refreshTools()
 }
 
 const resolvedTheme = (): ResolvedTheme =>
@@ -730,11 +765,14 @@ function applyCapabilities() {
   // The desktop counts every network as unmetered, so the Wi-Fi rule means nothing there.
   settingsPage.setOnPhone(isAndroid)
   settingsPage.setUpdatesVisible(!off.has(MODULE.updateCheck))
+  setNavVisible('tools', hasTools())
   showRemovedItem()
-  if (!catalogs && view === 'catalogs') showView('books')
+  if ((!catalogs && view === 'catalogs') || (!hasTools() && view === 'tools')) showView('books')
   const key = [...off].sort().join(',')
   if (key !== lastCapabilities) {
     lastCapabilities = key
+    // The books' menus offer the tools.
+    library.render()
     void sourcesPanel.refresh()
   }
 }

@@ -6,6 +6,7 @@ export const MODULE = {
   catalogs: 'capability:catalogs',
   progressSync: 'capability:progress-sync',
   organize: 'capability:organize',
+  tools: 'capability:tools',
   fileTypes: 'capability:file-types',
   updateCheck: 'capability:update-check',
   dropbox: 'capability:dropbox',

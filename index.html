@@ -15,7 +15,7 @@
            out to its pages, Catalogs, and Settings folding out to its
            sections; the content beside it shows the one chosen. On the phone
            the same pane is a drawer from the left. -->
-      <nav id="sidebar" aria-label="Library, catalogs and settings">
+      <nav id="sidebar" aria-label="Library, catalogs, tools and settings">
         <h3><button type="button" class="section-head" aria-expanded="true" aria-controls="library-nav"><svg class="icon" aria-hidden="true"><use href="#i-library"/></svg><span>Library</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></h3>
         <ul id="library-nav" class="section">
           <li><button type="button" class="side-item" data-nav="recent"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>Continue reading</span></button></li>
@@ -25,6 +25,7 @@
         </ul>
         <ul>
           <li><button type="button" class="side-item" data-nav="catalogs"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Catalogs</span></button></li>
+          <li class="desktop-only"><button type="button" class="side-item" data-nav="tools"><svg class="icon" aria-hidden="true"><use href="#i-wrench"/></svg><span>Tools</span></button></li>
         </ul>
         <h3><button type="button" class="section-head" aria-expanded="false" aria-controls="settings-nav" title="Settings (Ctrl+,)"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></h3>
         <ul id="settings-nav" class="section" hidden>
@@ -95,6 +96,8 @@
         </div>
         <!-- Books deleted here that the clouds still hold (src/removed-view.ts) -->
         <div id="removed-view" hidden></div>
+        <!-- The desktop's tools for book files (src/tools-view.ts) -->
+        <div id="tools-view" hidden></div>
       </section>
       </div>
     </div>

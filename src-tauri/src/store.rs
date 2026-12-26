@@ -57,6 +57,8 @@ pub struct State {
     /// The sync stores set up on this device besides the clouds: a WebDAV
     /// server and a folder (the WebDAV password is in the OS credential store).
     pub sync_stores: SyncStores,
+    /// The Python the reader picked to run the tools with; without one the app looks for it.
+    pub python: Option<PathBuf>,
 }
 
 /// The WebDAV server and the folder sync runs through, when set up.

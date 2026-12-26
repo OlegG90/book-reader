@@ -19,6 +19,7 @@ import {
 import type { Bookmark } from './bookmarks'
 import { placesInFile, type Places } from './carry-over'
 import { deleteFileNote, isAndroid } from './platform'
+import { repairEpub } from './repair'
 import { Selection } from './selection'
 import type { Settings } from './settings'
 import type { SettingsSection } from './settings-panel'
@@ -28,8 +29,8 @@ import { icon } from './icons'
 /** How far a book is read, as the library shows it: at least 1% once started. */
 const percent = (fraction: number) => `${Math.max(1, Math.round(fraction * 100))}%`
 
-/** What the library window shows: the reading history, the books, the series, the books removed here, the catalogs, or a settings section. */
-export type View = 'recent' | 'books' | 'series' | 'removed' | 'catalogs' | `settings:${SettingsSection}`
+/** What the library window shows: the reading history, the books, the series, the books removed here, the catalogs, the tools, or a settings section. */
+export type View = 'recent' | 'books' | 'series' | 'removed' | 'catalogs' | 'tools' | `settings:${SettingsSection}`
 
 interface RecentBook {
   key: string
@@ -90,6 +91,8 @@ export interface LibraryDeps {
   setTitle(title: string): void
   setLibraryFolder(folder: string | null): void
   hasBook(): boolean
+  /** The tools for book files are here (the desktop) and turned on. */
+  hasTools(): boolean
   getView(): View | null
   backInCatalogs(): boolean
   backInSeries(): boolean
@@ -529,6 +532,8 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     const details = { label: 'Book details', action: () => void showBookDetails(book.fingerprint, book.title) }
     const fixed = fixedCopyOf(book, copies)
     const replace = fixed ? [{ label: 'Replace with fixed copy…', action: () => void replaceWithFixed(book, fixed) }] : []
+    const repairable = deps.hasTools() && book.format === 'EPUB' && !book.disabled && !book.repaired && !fixed
+    const repair = repairable ? [{ label: 'Repair EPUB…', action: () => void repairBook(book) }] : []
     const choices: MenuItem[] =
       status === 'new'
         ? [{ label: 'Open', action: () => open() }, details]
@@ -540,7 +545,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     const card = {
       title: book.title,
       fingerprint: book.fingerprint,
-      menu: [...choices.filter(c => c !== details), details, ...replace, ...bulkChoices(page, book.key, book.fingerprint, book.title, status !== 'finished')],
+      menu: [...choices.filter(c => c !== details), details, ...replace, ...repair, ...bulkChoices(page, book.key, book.fingerprint, book.title, status !== 'finished')],
     }
     if (page) cards[page].set(book.key, card)
     const button = el(
@@ -876,6 +881,22 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
       deps.showError(`Can't replace “${book.title}”`, e)
     } finally {
       $('library-books').removeAttribute('aria-busy')
+    }
+  }
+
+  /** Has a broken EPUB repaired into a copy, then offers to put the copy in its place. */
+  async function repairBook(book: LibraryBook) {
+    endSelection()
+    try {
+      const key = await repairEpub(book)
+      if (!key) return
+      // A scan already under way may have passed the copy's folder.
+      await scanning
+      await refreshLibrary(true)
+      const fixed = libraryBooks.find(b => b.key === key)
+      if (fixed) await replaceWithFixed(book, fixed)
+    } catch (e) {
+      deps.showError(`Can't repair “${book.title}”`, e)
     }
   }
 

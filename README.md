@@ -70,7 +70,8 @@ Sample books are in [samples/](samples/): public-domain EPUBs from Project Guten
 
 [tools/epub_repair.py](tools/epub_repair.py) repairs an EPUB whose paragraphs were broken in the middle of a
 sentence by a conversion. It needs Python 3.10 or later, writes a new file beside the book and refuses a book
-whose paragraphs are whole. `--check` only says what it would do.
+whose paragraphs are whole. `--check` only says what it would do. The Windows app runs it from a book's menu
+(**Repair EPUB…**); see its Tools page.
 
 ```
 python tools/epub_repair.py --check book.epub

@@ -44,6 +44,8 @@ pub mod id {
     pub const CATALOGS: &str = "capability:catalogs";
     pub const PROGRESS_SYNC: &str = "capability:progress-sync";
     pub const ORGANIZE: &str = "capability:organize";
+    #[cfg_attr(mobile, allow(dead_code))]
+    pub const TOOLS: &str = "capability:tools";
     pub const FILE_TYPES: &str = "capability:file-types";
     pub const UPDATE_CHECK: &str = "capability:update-check";
     pub const DROPBOX: &str = "capability:dropbox";
@@ -118,6 +120,16 @@ fn definitions() -> Vec<Def> {
             kind: ModuleKind::Capability,
             label: "Organize",
             hint: "Rename the library's books to follow the naming pattern, with a preview.",
+            extensions: &[],
+            needs_network: false,
+            optional: true,
+        },
+        #[cfg(desktop)]
+        Def {
+            id: id::TOOLS,
+            kind: ModuleKind::Capability,
+            label: "Tools",
+            hint: "Repair an EPUB whose paragraphs are broken in the middle of a sentence. Needs Python.",
             extensions: &[],
             needs_network: false,
             optional: true,
@@ -278,7 +290,7 @@ mod tests {
     }
 
     /// How many modules this build has: the sync stores come with SyncKit.
-    const MODULES: usize = if cfg!(feature = "sync") { 13 } else { 11 };
+    const MODULES: usize = if cfg!(feature = "sync") { 14 } else { 12 };
 
     #[test]
     fn list_reflects_settings() {
@@ -343,6 +355,7 @@ mod tests {
     fn require_names_each_system_capability() {
         for (id, label) in [
             (id::ORGANIZE, "Organize"),
+            (id::TOOLS, "Tools"),
             (id::FILE_TYPES, "File types"),
             (id::UPDATE_CHECK, "Update check"),
             (id::DROPBOX, "Dropbox"),

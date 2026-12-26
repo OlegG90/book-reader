@@ -7,7 +7,7 @@ name: Windows
 on:
   push:
     branches: ['**']
-    paths: ['src/**', 'src-tauri/**', 'index.html', 'package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', '.github/workflows/windows.yml']
+    paths: ['src/**', 'src-tauri/**', 'tools/epub_repair.py', 'index.html', 'package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', '.github/workflows/windows.yml']
   workflow_dispatch:
 
 permissions:

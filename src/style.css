@@ -1648,6 +1648,19 @@ body:has(#topbar.shown) :is(#brightness-level, #notice) {
   gap: var(--space-2);
 }
 
+/* Tools: what each does, as text to read */
+#tools-view {
+  max-width: 640px;
+}
+
+#tools-view button {
+  border-color: var(--line);
+}
+
+#tools-view .path {
+  overflow-wrap: anywhere;
+}
+
 /* The phone's header already names the page. */
 .android #removed-view h2,
 .android #recent-title {
