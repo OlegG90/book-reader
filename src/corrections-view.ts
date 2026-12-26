@@ -26,6 +26,8 @@ export function createCorrectionsView(deps: CorrectionsDeps) {
   let readOnly = false
   /** Corrections whose text isn't at its place in this book, as far as the chapters shown tell. */
   let missing = new Set<string>()
+  /** How many times the list was shown: one read before the last is out of date. */
+  let shown = 0
   let selected: TextSelection | null = null
   /** Where the book was when the text was selected: a page turn takes the button away. */
   let selectedAt: number | undefined
@@ -53,8 +55,9 @@ export function createCorrectionsView(deps: CorrectionsDeps) {
   async function refresh() {
     const of = fingerprint
     if (!of) return
+    const before = shown
     const stored = await invoke<Correction[]>('get_corrections', { fingerprint: of }).catch(() => null)
-    if (stored && of === fingerprint) show(stored)
+    if (stored && before === shown) show(stored)
   }
 
   /** The book closed, and a menu or question about its text goes with it. */
@@ -67,6 +70,7 @@ export function createCorrectionsView(deps: CorrectionsDeps) {
 
   /** Shows these corrections in the text and in the drawer. */
   function show(corrections: Correction[]) {
+    shown++
     list = inBookOrder(corrections)
     missing = new Set(list.filter(c => missing.has(c.id)).map(c => c.id))
     render()

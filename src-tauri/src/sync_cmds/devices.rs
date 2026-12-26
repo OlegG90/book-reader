@@ -7,7 +7,7 @@
 use super::{device_id, enabled, merge_remote, CloudTransport, DEVICE_NAME};
 use crate::catalog_cmds::catalogs_changed;
 use crate::catalog_sync;
-use crate::correction_sync;
+use crate::correction_sync::{self, corrections_changed};
 use crate::clock::now_ms;
 use crate::cloud::{self, CloudStore};
 use crate::store::Store;
@@ -41,8 +41,8 @@ fn clouds(store: &Store) -> Vec<Cloud> {
 }
 
 /// When each other device last wrote to the clouds (ms): the newest time in
-/// its positions and books across them. (A list of catalogs says when a
-/// catalog changed, not when it was written, so it can't tell.) A cloud that
+/// its positions and books across them. (Lists of catalogs and
+/// corrections say when one changed, not when they were written, so they can't tell.) A cloud that
 /// can't be read is passed over.
 fn last_writes(clouds: &[Cloud], own: &str) -> HashMap<String, u64> {
     let mut last: HashMap<String, u64> = HashMap::new();
@@ -99,12 +99,16 @@ pub(crate) fn sync_forget_devices(app: AppHandle, store: State<Store>, ids: Vec<
     if catalog_sync::sync(&store)? {
         catalogs_changed(&app);
     }
-    if correction_sync::sync(&store)? {
-        let _ = app.emit("corrections-changed", ());
+    let corrections = correction_sync::sync(&store)?;
+    if corrections.changed {
+        corrections_changed(&app);
     }
     let mut failed = None;
     for cloud in clouds {
-        match forget_in(&store, &cloud, &own, &gone) {
+        // Corrections only they held may still be in a cloud that wasn't brought into step.
+        let in_step = !cloud.files || corrections.in_step.contains(&cloud.store.id());
+        let forgotten = if in_step { forget_in(&store, &cloud, &own, &gone) } else { Err(SyncError::offline("The corrections there couldn't be compared.".into())) };
+        match forgotten {
             Ok(true) => {
                 let _ = app.emit("sync-positions-updated", ());
             }

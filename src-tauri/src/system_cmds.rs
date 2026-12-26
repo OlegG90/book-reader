@@ -71,7 +71,7 @@ pub(crate) fn cloud_connections(store: State<Store>, engine: State<crate::sync_c
 }
 
 /// Sets up a WebDAV server to sync through (positions, corrections, books, catalogs),
-/// beside the clouds. The catalogs of the devices already there come at once.
+/// beside the clouds. The catalogs and corrections of the devices already there come at once.
 #[tauri::command(async)]
 pub(crate) fn webdav_connect(
     store: State<Store>,
@@ -110,7 +110,7 @@ fn cloud_by_id(id: &str) -> CmdResult<&'static dyn CloudStore> {
 /// Connects a cloud on the desktop: opens its login in the browser, waits
 /// for the answer and keeps the refresh token like a catalog password. (A
 /// phone's Google login comes back on the app's scheme instead, see
-/// `google_connect_android`.) The catalogs of the devices already there come
+/// `google_connect_android`.) The catalogs and corrections of the devices already there come
 /// at once.
 #[tauri::command(async)]
 pub(crate) fn cloud_connect(store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>, id: String) -> CmdResult<()> {
@@ -139,7 +139,7 @@ pub(crate) fn google_connect_android(store: State<Store>) -> CmdResult<String> {
 }
 
 /// Finishes the phone's Google login with the address the browser came back
-/// to; the catalogs of the devices already there come at once.
+/// to; the catalogs and corrections of the devices already there come at once.
 #[tauri::command(async)]
 pub(crate) fn google_finish(answer: String, store: State<Store>, engine: State<crate::sync_cmds::SyncEngine>) -> CmdResult<()> {
     store.read(|s| modules::require(s, modules::id::GOOGLE_DRIVE))?;

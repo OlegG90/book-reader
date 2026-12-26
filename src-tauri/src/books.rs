@@ -310,15 +310,19 @@ pub(crate) fn delete_correction(window: Window, store: State<Store>, engine: Sta
     change_corrections(&window, &store, &engine, &fingerprint, |s| correction_sync::remove(s, &fingerprint, &id))
 }
 
-/// Makes a change of the corrections and returns the book's; the other windows
+/// Makes a change of the corrections and returns the book's; the windows
 /// and, through the clouds, the other devices hear of it.
 fn change_corrections(window: &Window, store: &Store, engine: &SyncEngine, fingerprint: &str, change: impl FnOnce(&mut Kept)) -> CmdResult<Vec<Correction>> {
-    store.update(change).map_err(|e| e.to_string())?;
+    let mut now = Vec::new();
+    store
+        .update(|s| {
+            change(s);
+            now = s.corrections.get(fingerprint).cloned().unwrap_or_default();
+        })
+        .map_err(|e| e.to_string())?;
     engine.request_corrections();
-    for label in window.app_handle().webview_windows().into_keys().filter(|l| l != window.label()) {
-        let _ = window.emit_to(&label, "corrections-changed", ());
-    }
-    Ok(store.read(|s| s.corrections.get(fingerprint).cloned().unwrap_or_default()))
+    correction_sync::corrections_changed(window.app_handle());
+    Ok(now)
 }
 
 /// "Never for this file": stops offering this book for the library.

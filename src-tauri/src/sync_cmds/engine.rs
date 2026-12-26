@@ -2,14 +2,14 @@
 //! keeps the sync work as jobs in `synckit.json`, retries each failure with a
 //! growing wait, holds book files on metered networks, and runs the startup
 //! pull once per start. This module is Book Reader's side of it: its datasets,
-//! what each job does, what the library and the catalogs are compared with,
+//! what each job does, what the library, the catalogs and the corrections are compared with,
 //! and what the windows hear. Windows report what happened (a position moved,
 //! a book closed, a download was asked for) by queueing jobs.
 
 use super::{book_stores, book_transfer_allowed, cloud_books, enabled, latest_of, pull_all_clouds, pull_book_from_cloud, push_book_to_cloud, transports, BookKey, Transport};
 use crate::catalog_cmds::catalogs_changed;
 use crate::catalog_sync;
-use crate::correction_sync;
+use crate::correction_sync::{self, corrections_changed};
 use crate::library_cmds::{delete_library_file, library_root, LibraryBooks};
 use crate::cloud::BookRecord;
 use crate::library::Entry;
@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use synckit::{Action, Dataset, StoreError};
 use tauri::{AppHandle, Emitter, Manager};
 
-/// How often the library and the catalogs are compared with the clouds with
+/// How often the library, the catalogs and the corrections are compared with the clouds with
 /// nothing asking: another device may have changed them meanwhile.
 const RECONCILE: Duration = Duration::from_secs(10 * 60);
 /// Up to this much the engine downloads new cloud books by itself; more
@@ -529,8 +529,8 @@ impl synckit::Handler for Work {
                 Vec::new()
             }
             CORRECTIONS => {
-                if correction_sync::sync(&store).unwrap_or(false) {
-                    let _ = self.app.emit("corrections-changed", ());
+                if correction_sync::sync(&store).is_ok_and(|synced| synced.changed) {
+                    corrections_changed(&self.app);
                 }
                 Vec::new()
             }

@@ -164,6 +164,19 @@ describe('corrections', () => {
     expect(stored).toEqual([other])
   })
 
+  it('drops a list read before a change made here', async () => {
+    const { view } = await setup()
+    let answer = (_: unknown) => {}
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise(resolve => (answer = resolve)))
+    const refreshing = view.refresh()
+    view.openMark('k', { left: 10, bottom: 20 } as DOMRect)
+    press('Delete')
+    await tick()
+    answer([{ ...kept }])
+    await refreshing
+    expect(element('correction-list').textContent).not.toContain('→')
+  })
+
   it('asks for nothing while no book is open', async () => {
     const { view } = await setup()
     view.close()

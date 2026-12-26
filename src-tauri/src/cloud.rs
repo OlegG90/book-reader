@@ -273,7 +273,7 @@ static POSITIONS_FILE: Mutex<()> = Mutex::new(());
 static BOOKS_FILE: Mutex<()> = Mutex::new(());
 
 /// Waits for the other writers of a file of this device's, and keeps them out.
-fn hold(file: &'static Mutex<()>) -> MutexGuard<'static, ()> {
+pub fn hold(file: &'static Mutex<()>) -> MutexGuard<'static, ()> {
     file.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

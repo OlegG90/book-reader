@@ -9,8 +9,15 @@ use crate::store::{Correction, State, Store};
 use crate::sync_cmds::device_id;
 use crate::CmdResult;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Mutex;
 use synckit::{Format, Json, Member};
+use tauri::{AppHandle, Emitter};
+
+/// Says in every window that corrections changed.
+pub fn corrections_changed(app: &AppHandle) {
+    let _ = app.emit("corrections-changed", ());
+}
 
 /// What every device calls a correction: its book and its id. (A repaired
 /// copy's corrections have the ids of the old book's.)
@@ -20,26 +27,52 @@ fn key(fingerprint: &str, id: &str) -> String {
 
 /// Keeps a correction of a book as changed here and now, in place of the one with its id.
 pub fn put(state: &mut State, fingerprint: &str, correction: Correction) {
-    let removed = state.removed_corrections.remove(&key(fingerprint, &correction.id)).unwrap_or(0);
+    let changed = time_after(last_event(state, fingerprint, &correction.id));
+    keep(state, fingerprint, Correction { changed, by: String::new(), ..correction });
+}
+
+/// Removes a correction here and for every device; a book left with none is forgotten.
+pub fn remove(state: &mut State, fingerprint: &str, id: &str) {
+    if let Some(gone) = take_out(state, fingerprint, id) {
+        state.removed_corrections.insert(key(fingerprint, id), time_after(gone.changed));
+    }
+}
+
+/// Gives a book corrections that came over from another copy of it, as old as
+/// they were: one changed or removed later in this copy stays so.
+pub fn take_over(state: &mut State, fingerprint: &str, corrections: Vec<Correction>) {
+    for correction in corrections {
+        if correction.changed > last_event(state, fingerprint, &correction.id) {
+            keep(state, fingerprint, correction);
+        }
+    }
+}
+
+/// When a correction was last changed or removed, as this device knows; 0 for one it never had.
+fn last_event(state: &State, fingerprint: &str, id: &str) -> u64 {
+    let changed = state.corrections.get(fingerprint).and_then(|list| list.iter().find(|c| c.id == id)).map_or(0, |c| c.changed);
+    let removed = state.removed_corrections.get(&key(fingerprint, id)).copied().unwrap_or(0);
+    changed.max(removed)
+}
+
+/// Puts a correction in a book's list, in place of the one with its id or its removal.
+fn keep(state: &mut State, fingerprint: &str, correction: Correction) {
+    state.removed_corrections.remove(&key(fingerprint, &correction.id));
     let list = state.corrections.entry(fingerprint.into()).or_default();
-    let known = list.iter_mut().find(|c| c.id == correction.id);
-    let changed = time_after(known.as_ref().map_or(0, |c| c.changed).max(removed));
-    let correction = Correction { changed, by: String::new(), ..correction };
-    match known {
+    match list.iter_mut().find(|c| c.id == correction.id) {
         Some(known) => *known = correction,
         None => list.push(correction),
     }
 }
 
-/// Removes a correction here and for every device; a book left with none is forgotten.
-pub fn remove(state: &mut State, fingerprint: &str, id: &str) {
-    let Some(list) = state.corrections.get_mut(fingerprint) else { return };
-    let Some(i) = list.iter().position(|c| c.id == id) else { return };
-    let gone = list.remove(i);
+/// Takes a correction out of a book's list, and the list too once it is empty.
+fn take_out(state: &mut State, fingerprint: &str, id: &str) -> Option<Correction> {
+    let list = state.corrections.get_mut(fingerprint)?;
+    let gone = list.remove(list.iter().position(|c| c.id == id)?);
     if list.is_empty() {
         state.corrections.remove(fingerprint);
     }
-    state.removed_corrections.insert(key(fingerprint, id), time_after(gone.changed));
+    Some(gone)
 }
 
 /// A correction as the clouds keep it, `device` its writer when it was changed here.
@@ -83,54 +116,61 @@ fn parse(body: &[u8]) -> Vec<Member> {
     Json.parse(body).unwrap_or_default()
 }
 
-/// Merges other members into this device's; true when its corrections
-/// changed. A removal older than `synckit::KEEP_MS` is forgotten once no
-/// file still has the correction, or it would come back; `all` says that
-/// every cloud could be asked.
-fn merge(state: &mut State, others: &[Member], device: &str, all: bool, now: u64) -> CmdResult<bool> {
-    let mut merged = known(state, device)?;
-    for other in others.iter().filter(|m| !m.present() || correction(m, device).is_some()) {
-        if merged.get(&other.key).is_none_or(|have| other.beats(have)) {
-            merged.insert(other.key.clone(), other.clone());
-        }
-    }
-    let old = |m: &Member| !m.present() && m.event_time().saturating_add(synckit::KEEP_MS) < now;
-    let still_there = |key: &str| others.iter().any(|m| m.key == key && m.present());
-    merged.retain(|key, m| !(all && old(m)) || still_there(key));
-    let mut changed = false;
-    let mut removed = BTreeMap::new();
-    for (key, member) in merged {
-        let Some((book, id)) = key.split_once('/') else { continue };
-        if !member.present() {
-            if let Some(list) = state.corrections.get_mut(book) {
-                let before = list.len();
-                list.retain(|c| c.id != id);
-                changed |= list.len() < before;
-            }
-            removed.insert(key, member.event_time());
-        } else if let Some((book, correction)) = correction(&member, device) {
-            let list = state.corrections.entry(book).or_default();
-            match list.iter_mut().find(|c| c.id == correction.id) {
-                Some(have) if (have.changed, &have.by) == (correction.changed, &correction.by) => {}
-                Some(have) => {
-                    *have = correction;
-                    changed = true;
-                }
-                None => {
-                    list.push(correction);
-                    changed = true;
-                }
-            }
-        }
-    }
-    state.corrections.retain(|_, list| !list.is_empty());
-    state.removed_corrections = removed;
-    Ok(changed)
+/// What merging the clouds' corrections did here.
+#[derive(Default)]
+struct Merged {
+    /// Corrections came, changed or went.
+    corrections: bool,
+    /// Something is to be saved: those, or the record of a removal.
+    state: bool,
 }
 
-/// Brings this device's corrections and the clouds' into step; true when the
-/// corrections here changed.
-pub fn sync(store: &Store) -> CmdResult<bool> {
+/// Merges other members into this device's. A removal older than
+/// `synckit::KEEP_MS` is forgotten once no file still has the correction, or
+/// it would come back; `all_read` says that every cloud could be asked.
+// SYNCKIT-CANDIDATE: merging a set's members from several stores with those an app keeps itself, old removals included.
+fn merge(state: &mut State, others: &[Member], device: &str, all_read: bool, now: u64) -> CmdResult<Merged> {
+    let mine = known(state, device)?;
+    let still_there: HashSet<&str> = others.iter().filter(|m| m.present()).map(|m| m.key.as_str()).collect();
+    let expired = |key: &str, removed: u64| all_read && removed.saturating_add(synckit::KEEP_MS) < now && !still_there.contains(key);
+    let mut newer: BTreeMap<&str, &Member> = BTreeMap::new();
+    for other in others.iter().filter(|m| m.present() || !expired(&m.key, m.event_time())) {
+        let have = newer.get(other.key.as_str()).copied().or_else(|| mine.get(&other.key));
+        if have.is_none_or(|have| other.beats(have)) && (!other.present() || correction(other, device).is_some()) {
+            newer.insert(&other.key, other);
+        }
+    }
+    let mut merged = Merged { state: !newer.is_empty(), corrections: false };
+    for (key, member) in newer {
+        if !member.present() {
+            let gone = key.split_once('/').and_then(|(book, id)| take_out(state, book, id));
+            merged.corrections |= gone.is_some();
+            state.removed_corrections.insert(key.into(), member.event_time());
+        } else if let Some((book, correction)) = correction(member, device) {
+            keep(state, &book, correction);
+            merged.corrections = true;
+        }
+    }
+    let before = state.removed_corrections.len();
+    state.removed_corrections.retain(|key, at| !expired(key, *at));
+    merged.state |= state.removed_corrections.len() < before;
+    Ok(merged)
+}
+
+/// One comparison at a time, so an older list never lands over a newer one.
+static COMPARING: Mutex<()> = Mutex::new(());
+
+/// What a comparison with the clouds came to.
+#[derive(Default)]
+pub struct Synced {
+    /// The corrections here changed.
+    pub changed: bool,
+    /// The clouds that were read and hold all this device knows now.
+    pub in_step: Vec<&'static str>,
+}
+
+/// Brings this device's corrections and the clouds' into step.
+pub fn sync(store: &Store) -> CmdResult<Synced> {
     let clouds: Vec<_> = cloud::stores().into_iter().filter(|cloud| store.read(|s| cloud.carries_reading(s)) && cloud.connected()).collect();
     sync_through(store, &clouds, now_ms())
 }
@@ -138,34 +178,35 @@ pub fn sync(store: &Store) -> CmdResult<bool> {
 /// Merges the corrections in these clouds into this device's, then writes them
 /// to each cloud where this device's file says otherwise. A cloud that can't
 /// be read is left for the next time; its failure shows in the settings.
-fn sync_through(store: &Store, clouds: &[&dyn CloudStore], now: u64) -> CmdResult<bool> {
+fn sync_through(store: &Store, clouds: &[&dyn CloudStore], now: u64) -> CmdResult<Synced> {
+    let _one = cloud::hold(&COMPARING);
     let layout = cloud::corrections_layout();
     let read: Vec<_> = clouds.iter().filter_map(|cloud| Some((*cloud, cloud::device_files(*cloud, &layout)?))).collect();
     if read.is_empty() {
-        return Ok(false);
+        return Ok(Synced::default());
     }
     let device = device_id(store)?;
     let others: Vec<Member> = read.iter().flat_map(|(_, files)| files.values()).flat_map(|body| parse(body)).collect();
-    let all = read.len() == clouds.len();
-    // Tried on a copy first: the config is written only when something changed.
-    let before = store.read(State::clone);
-    let mut after = before.clone();
-    merge(&mut after, &others, &device, all, now)?;
-    let mut changed = Ok(false);
-    if after != before {
-        store.update(|s| changed = merge(s, &others, &device, all, now)).map_err(|e| e.to_string())?;
-    }
+    let mut merged = Ok(Merged::default());
+    store
+        .update_if(|s| {
+            merged = merge(s, &others, &device, read.len() == clouds.len(), now);
+            merged.as_ref().is_ok_and(|m| m.state)
+        })
+        .map_err(|e| e.to_string())?;
     let mine: Vec<Member> = store.read(|s| known(s, &device))?.into_values().collect();
     let body = Json.render(&mine)?;
     let own = layout.own(&device);
+    let mut in_step = Vec::new();
     for (cloud, files) in read {
         let written = files.get(&own);
         // A device that never had a correction has nothing to say.
-        if written != Some(&body) && (written.is_some() || !mine.is_empty()) {
-            let _ = cloud::put_file(cloud, &own, &body);
+        let settled = written == Some(&body) || (written.is_none() && mine.is_empty());
+        if settled || cloud::put_file(cloud, &own, &body).is_ok() {
+            in_step.push(cloud.id());
         }
     }
-    changed
+    Ok(Synced { changed: merged?.corrections, in_step })
 }
 
 #[cfg(test)]
@@ -210,7 +251,7 @@ mod tests {
         let (cloud, down) = (MemCloud::new(false), MemCloud::new(true));
         let clouds: [&dyn CloudStore; 2] = [&down, &cloud];
         let (pc, phone) = (device(&dir, "pc"), device(&dir, "phone"));
-        let sync = |store: &Store| sync_through(store, &clouds, now_ms()).unwrap();
+        let sync = |store: &Store| sync_through(store, &clouds, now_ms()).unwrap().changed;
 
         assert!(!sync(&pc));
         assert!(cloud.names().is_empty(), "a device without corrections has nothing to say");
@@ -241,7 +282,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cloud = MemCloud::new(false);
         let (pc, phone) = (device(&dir, "pc"), device(&dir, "phone"));
-        let sync = |store: &Store| sync_through(store, &[&cloud], now_ms()).unwrap();
+        let sync = |store: &Store| sync_through(store, &[&cloud], now_ms()).unwrap().changed;
         save(&phone, "a", "wrong");
         save(&phone, "b", "two");
         sync(&phone);
@@ -276,7 +317,7 @@ mod tests {
         sync_through(&pc, &[&cloud], later).unwrap();
         assert_eq!((fixes(&pc).len(), removals(&pc)), (0, 1));
         // A cloud that can't be asked might have it too.
-        assert!(sync_through(&phone, &[&cloud, &MemCloud::new(true)], later).unwrap());
+        assert!(sync_through(&phone, &[&cloud, &MemCloud::new(true)], later).unwrap().changed);
         assert_eq!((fixes(&phone).len(), removals(&phone)), (0, 1));
         for store in [&pc, &phone, &pc, &phone] {
             sync_through(store, &[&cloud], later).unwrap();
@@ -300,10 +341,31 @@ mod tests {
                 {"key":"no-book","added":5,"removed":null,"device":"tab","data":{"cfi":"epubcfi(/6/2!/4)","text":"teh"}}
             ]}"#,
         );
-        assert!(sync_through(&pc, &[&cloud], now_ms()).unwrap());
+        assert!(sync_through(&pc, &[&cloud], now_ms()).unwrap().changed);
         assert_eq!(fixes(&pc), [pair("a", "the")]);
         assert_eq!(pc.read(|s| s.corrections["book"][0].by.clone()), "tab");
-        assert!(!sync_through(&pc, &[&MemCloud::new(true)], now_ms()).unwrap(), "no cloud to read, nothing changes");
+        assert!(!sync_through(&pc, &[&MemCloud::new(true)], now_ms()).unwrap().changed, "no cloud to read, nothing changes");
         assert_eq!(fixes(&pc).len(), 1);
+    }
+
+    #[test]
+    fn corrections_from_the_old_copy_yield_to_what_was_done_later() {
+        let mut s = State::default();
+        let at = |id: &str, fix: &str, changed: u64| Correction { changed, ..slip(id, fix) };
+        s.corrections.insert("book".into(), vec![at("edited", "copy", 5), at("stale", "copy", 5), at("own", "copy", 5)]);
+        s.removed_corrections.extend([("book/removed".into(), 5), ("book/back".into(), 5)]);
+        take_over(&mut s, "book", vec![at("edited", "old", 5), at("stale", "old", 6), at("removed", "old", 5), at("back", "old", 6), at("new", "old", 1)]);
+        let fixes: Vec<_> = s.corrections["book"].iter().map(|c| (c.id.as_str(), c.fix.as_str(), c.changed)).collect();
+        assert_eq!(fixes, [("edited", "copy", 5), ("stale", "old", 6), ("own", "copy", 5), ("back", "old", 6), ("new", "old", 1)]);
+        assert_eq!(s.removed_corrections.keys().collect::<Vec<_>>(), ["book/removed"]);
+    }
+
+    #[test]
+    fn a_cloud_is_in_step_only_when_it_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let pc = device(&dir, "pc");
+        save(&pc, "a", "right");
+        assert!(sync_through(&pc, &[&MemCloud::new(true)], now_ms()).unwrap().in_step.is_empty());
+        assert_eq!(sync_through(&pc, &[&MemCloud::new(true), &MemCloud::new(false)], now_ms()).unwrap().in_step, ["mem"]);
     }
 }
