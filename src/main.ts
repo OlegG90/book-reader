@@ -501,7 +501,7 @@ const settingsPage = createSettingsPage($('settings'), settings, changes => void
     const named = devices.map(d => `${d.name ?? 'A device without a name'} (last wrote on ${new Date(d.last).toLocaleDateString()})`)
     void confirmDialog({
       title: `Forget ${n === 1 ? 'the device' : `${n} devices`}?`,
-      text: `${named.join('; ')}. Their files leave the clouds; positions, books and catalogs that only they held are kept by this device. A device that comes back later syncs again as before.`,
+      text: `${named.join('; ')}. Their files leave the clouds; positions, corrections, books and catalogs that only they held are kept by this device. A device that comes back later syncs again as before.`,
       confirm: 'Forget',
     }).then(ok => {
       if (ok) void invoke('sync_forget_devices', { ids: devices.map(d => d.id) }).then(checkDevices, e => showError("Can't forget the devices", e))
@@ -1107,6 +1107,8 @@ void appWindow.listen('sync-positions-updated', () => void library.refreshScreen
     if (pulled) void library.refreshScreen(true)
   }),
 )
+// Another window or device changed corrections: the open book shows them.
+appWindow.listen('corrections-changed', () => void reading.refreshCorrections())
 // Books downloaded from a cloud have landed in the library.
 appWindow.listen('sync-books-arrived', () => void library.refreshScreen(true))
 // The app's state file can't be written (a full disk, a read-only folder), or

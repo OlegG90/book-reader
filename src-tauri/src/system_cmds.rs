@@ -70,7 +70,7 @@ pub(crate) fn cloud_connections(store: State<Store>, engine: State<crate::sync_c
         .collect()
 }
 
-/// Sets up a WebDAV server to sync through (positions, books, catalogs),
+/// Sets up a WebDAV server to sync through (positions, corrections, books, catalogs),
 /// beside the clouds. The catalogs of the devices already there come at once.
 #[tauri::command(async)]
 pub(crate) fn webdav_connect(
@@ -84,7 +84,7 @@ pub(crate) fn webdav_connect(
     crate::platform::may_reach(&address)?;
     crate::kit_stores::connect_webdav(&store, &address, &user, &password)?;
     engine.unblock("webdav");
-    engine.request_catalogs();
+    engine.request_lists();
     engine.request_reconcile();
     Ok(())
 }
@@ -97,7 +97,7 @@ pub(crate) fn folder_connect(window: Window, store: State<Store>, engine: State<
     let Some(path) = Active::chosen_library(&window, true)? else { return Ok(false) };
     crate::kit_stores::connect_folder(&store, &path)?;
     engine.unblock("folder");
-    engine.request_catalogs();
+    engine.request_lists();
     engine.request_reconcile();
     Ok(true)
 }
@@ -118,7 +118,7 @@ pub(crate) fn cloud_connect(store: State<Store>, engine: State<crate::sync_cmds:
     store.read(|s| modules::require(s, cloud.module()))?;
     kit_stores::sign_in(cloud.id())?;
     engine.unblock(cloud.id());
-    engine.request_catalogs();
+    engine.request_lists();
     Ok(())
 }
 
@@ -145,7 +145,7 @@ pub(crate) fn google_finish(answer: String, store: State<Store>, engine: State<c
     store.read(|s| modules::require(s, modules::id::GOOGLE_DRIVE))?;
     kit_stores::finish_sign_in("google", &answer)?;
     engine.unblock("google");
-    engine.request_catalogs();
+    engine.request_lists();
     Ok(())
 }
 

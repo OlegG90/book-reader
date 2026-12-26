@@ -118,7 +118,7 @@ export interface QuietDevice {
 export interface PanelActions {
   /** Turns a layer-1 module off (or back on) in Settings › Modules. */
   toggleModule(id: string, off: boolean): void
-  /** Connects a cloud (positions and books sync through it, beside the others). */
+  /** Connects a cloud (positions, corrections and books sync through it, beside the others). */
   connectCloud(provider: CloudProviderId): void
   /** Forgets a cloud's login; connecting again starts over. */
   disconnectCloud(provider: CloudProviderId): void
@@ -390,7 +390,7 @@ function listText(items: string[]) {
 function syncStatusLine(progressOn: boolean, catalogsOn: boolean, cloudsOn: boolean, through: string[]) {
   if (!progressOn) {
     return catalogsOn
-      ? 'Progress sync is turned off: reading positions and books stay on this device; the list of catalogs still syncs.'
+      ? 'Progress sync is turned off: reading positions, corrections and books stay on this device; the list of catalogs still syncs.'
       : 'Nothing syncs: progress sync and catalogs are turned off.'
   }
   if (through.length) return `Syncs through ${listText(through)}.`
@@ -456,9 +456,9 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   const refreshSync = () => {
     const progressOn = !modulesOff.includes(MODULE.progressSync)
     const catalogsOn = !modulesOff.includes(MODULE.catalogs)
-    // What a cloud carries: positions and books with progress sync, the list of catalogs with catalogs.
+    // What a cloud carries: positions, corrections and books with progress sync, the list of catalogs with catalogs.
     const carries = progressOn || catalogsOn
-    const carried = progressOn ? (catalogsOn ? 'Reading positions, books and the list of catalogs sync' : 'Reading positions and books sync') : 'The list of catalogs syncs'
+    const carried = progressOn ? (catalogsOn ? 'Reading positions, corrections, books and the list of catalogs sync' : 'Reading positions, corrections and books sync') : 'The list of catalogs syncs'
     const through: string[] = []
     let cloudsOn = false
     let cloudShown = false

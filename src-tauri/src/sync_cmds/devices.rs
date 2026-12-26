@@ -7,6 +7,7 @@
 use super::{device_id, enabled, merge_remote, CloudTransport, DEVICE_NAME};
 use crate::catalog_cmds::catalogs_changed;
 use crate::catalog_sync;
+use crate::correction_sync;
 use crate::clock::now_ms;
 use crate::cloud::{self, CloudStore};
 use crate::store::Store;
@@ -19,7 +20,7 @@ use tauri::{AppHandle, Emitter, State};
 /// A connected cloud, and which of this device's files go through it.
 struct Cloud {
     store: &'static dyn CloudStore,
-    /// Positions and books (its module and Progress sync are on).
+    /// Positions, books and corrections (its module and Progress sync are on).
     files: bool,
     /// The list of catalogs (its module and Catalogs are on).
     catalogs: bool,
@@ -83,8 +84,8 @@ pub(crate) fn sync_quiet_devices(store: State<Store>) -> CmdResult<Vec<QuietDevi
 }
 
 /// Forgets these devices in every cloud, those of them still quiet (one may
-/// have written since the page asked): the list of catalogs is brought into
-/// step first, so this device's list keeps what theirs held; then what only
+/// have written since the page asked): the catalogs and corrections are brought
+/// into step first, so this device's files keep what theirs held; then what only
 /// they held of positions and books moves into this device's files, and their
 /// files go. A cloud that fails is left as it was; the first failure is told.
 #[tauri::command(async)]
@@ -97,6 +98,9 @@ pub(crate) fn sync_forget_devices(app: AppHandle, store: State<Store>, ids: Vec<
     }
     if catalog_sync::sync(&store)? {
         catalogs_changed(&app);
+    }
+    if correction_sync::sync(&store)? {
+        let _ = app.emit("corrections-changed", ());
     }
     let mut failed = None;
     for cloud in clouds {
@@ -130,9 +134,10 @@ fn forget_in(store: &Store, cloud: &Cloud, own: &str, gone: &[String]) -> Result
                 .map_err(|e| e.to_string())?;
             Ok(local)
         })?;
+        cloud::forget_files(cloud.store, &cloud::corrections_layout(), own, gone)?;
     }
     if cloud.catalogs {
-        cloud::forget_catalogs(cloud.store, own, gone)?;
+        cloud::forget_files(cloud.store, &cloud::catalogs_layout(), own, gone)?;
     }
     Ok(changed > 0)
 }

@@ -144,7 +144,7 @@ impl Transport for CloudTransport<'_> {
     }
 
     fn enabled(&self, state: &store::State) -> bool {
-        !modules::is_off(state, modules::id::PROGRESS_SYNC) && !modules::is_off(state, self.0.module())
+        self.0.carries_reading(state)
     }
 
     fn pull(&self, _store: &Store, book: &BookKey) -> Result<Option<kosync::Progress>, SyncError> {
@@ -809,7 +809,7 @@ pub(crate) fn sync_book_states(engine: State<SyncEngine>) -> HashMap<String, &'s
 }
 
 /// The app came back to the front: the engine looks at its outbox now, and
-/// (at most once a minute) the catalogs and positions are compared with the
+/// (at most once a minute) the catalogs, corrections and positions are compared with the
 /// clouds', so what was read or changed on another device meanwhile shows
 /// here, Continue reading's order included. The windows hear
 /// `sync-positions-updated` when positions changed.
@@ -819,7 +819,7 @@ pub(crate) fn sync_wake(app: AppHandle, store: State<Store>, books: State<Librar
     if !engine.come_back(now_ms()) {
         return;
     }
-    engine.request_catalogs();
+    engine.request_lists();
     if pull_all_clouds(&store, &books, &transports()).is_ok_and(|updated| updated > 0) {
         let _ = app.emit("sync-positions-updated", ());
     }

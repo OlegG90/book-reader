@@ -800,6 +800,7 @@ pub(crate) fn replace_with_fixed(
         jobs.push(Job::Remove { fingerprint });
     }
     engine.queue(&store, jobs);
+    engine.request_corrections();
     let _ = app.emit("library-updated", ());
     deleted?;
     if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }

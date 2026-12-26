@@ -28,6 +28,9 @@ pub struct State {
     pub bookmarks: HashMap<String, Value>,
     /// What the reader noted to correct in books' text, by book fingerprint.
     pub corrections: HashMap<String, Vec<Correction>>,
+    /// Corrections removed on any device, as `<fingerprint>/<id>`, and when
+    /// (ms): another device's older record of one doesn't bring it back.
+    pub removed_corrections: BTreeMap<String, u64>,
     /// OPDS catalogs (their passwords are in the OS credential store).
     pub sources: Vec<crate::catalog::Source>,
     /// Catalogs removed on any device, by id, and when (ms): another device's
@@ -81,6 +84,9 @@ pub struct Correction {
     pub after: String,
     /// When it was last changed (ms).
     pub changed: u64,
+    /// The device that changed it, when it wasn't this one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub by: String,
 }
 
 /// The WebDAV server and the folder sync runs through, when set up.

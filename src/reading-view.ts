@@ -75,10 +75,12 @@ export interface ReadingView {
   relocated(location: Relocation): void
   /** Bookmarks the current page, or removes the bookmark that is there. */
   toggleBookmark: () => void
+  /** Corrections changed elsewhere: the open book shows them as they are now. */
+  refreshCorrections(): Promise<void>
   showTrackAt(fraction: number): void
 }
 
-/** The reading window: opens a book, keeps and syncs its position, keeps its bookmarks and corrections, and runs the progress row and contents. */
+/** The reading window: opens a book, keeps and syncs its position, keeps its bookmarks, shows its corrections, and runs the progress row and contents. */
 export function createReadingView(deps: ReadingDeps): ReadingView {
   let book: BookView | null = null
   let fingerprint = ''
@@ -372,6 +374,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     close,
     relocated,
     toggleBookmark: toggleCurrentBookmark,
+    refreshCorrections: corrections.refresh,
     showTrackAt,
   }
 }

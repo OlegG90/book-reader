@@ -49,6 +49,14 @@ export function createCorrectionsView(deps: CorrectionsDeps) {
     show(stored)
   }
 
+  /** Corrections changed in another window or on another device: the open book shows them. */
+  async function refresh() {
+    const of = fingerprint
+    if (!of) return
+    const stored = await invoke<Correction[]>('get_corrections', { fingerprint: of }).catch(() => null)
+    if (stored && of === fingerprint) show(stored)
+  }
+
   /** The book closed, and a menu or question about its text goes with it. */
   function close() {
     if (fingerprint) closePopup()
@@ -118,7 +126,7 @@ export function createCorrectionsView(deps: CorrectionsDeps) {
     const fix = answer?.trim()
     if (fix === undefined || of !== fingerprint) return
     if (fix !== oneLine(correction.text)) await change('save_correction', { correction: { ...correction, fix } })
-    else if (list.includes(correction)) await remove(correction)
+    else if (list.some(c => c.id === correction.id)) await remove(correction)
   }
 
   /** Forgets a correction. */
@@ -193,5 +201,5 @@ export function createCorrectionsView(deps: CorrectionsDeps) {
     )
   }
 
-  return { open, close, select, moved, openMark, markMissing }
+  return { open, refresh, close, select, moved, openMark, markMissing }
 }

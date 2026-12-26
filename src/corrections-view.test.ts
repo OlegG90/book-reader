@@ -148,6 +148,30 @@ describe('corrections', () => {
     expect(element('correct-button').hidden).toBe(true)
   })
 
+  it('shows what another device changed, also under an open question', async () => {
+    const { book, view } = await setup()
+    view.openMark('k', { left: 10, bottom: 20 } as DOMRect)
+    press('Edit…')
+    const other = { ...kept, id: 'phone', cfi: cfi(30, 34), text: 'form', fix: 'from' }
+    stored = [{ ...kept }, other]
+    await view.refresh()
+    expect(element('correction-list').textContent).toContain('form → from')
+    expect(book.setMarks.mock.lastCall![0]).toHaveLength(2)
+    // The book's own text again deletes the correction, though the list was read anew.
+    input().value = 'teh'
+    press('Save')
+    await tick()
+    expect(stored).toEqual([other])
+  })
+
+  it('asks for nothing while no book is open', async () => {
+    const { view } = await setup()
+    view.close()
+    vi.mocked(invoke).mockClear()
+    await view.refresh()
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
   it('changes nothing in a --no-save window', async () => {
     const { view } = await setup(true)
     view.select(wrong)

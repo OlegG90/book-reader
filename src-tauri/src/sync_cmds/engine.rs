@@ -9,6 +9,7 @@
 use super::{book_stores, book_transfer_allowed, cloud_books, enabled, latest_of, pull_all_clouds, pull_book_from_cloud, push_book_to_cloud, transports, BookKey, Transport};
 use crate::catalog_cmds::catalogs_changed;
 use crate::catalog_sync;
+use crate::correction_sync;
 use crate::library_cmds::{delete_library_file, library_root, LibraryBooks};
 use crate::cloud::BookRecord;
 use crate::library::Entry;
@@ -39,11 +40,12 @@ const CLOSE_WAIT: Duration = Duration::from_secs(3);
 
 /// Book Reader's datasets: a position per transport; book files (held on
 /// metered networks); the books' removals from the clouds, with the library
-/// compared on a timer; the list of catalogs, compared on a timer.
+/// compared on a timer; the list of catalogs and the corrections, compared on a timer.
 const POSITIONS: &str = "positions";
 const BOOK_FILES: &str = "book-files";
 const BOOKS: &str = "books";
 const CATALOGS: &str = "catalogs";
+const CORRECTIONS: &str = "corrections";
 
 /// The datasets as SyncKit's engine knows them. Positions go at once: a
 /// window already sends them only when the reader stops turning pages.
@@ -53,6 +55,7 @@ fn datasets() -> Vec<Dataset> {
         Dataset { name: BOOK_FILES, settle: Duration::ZERO, wifi_only: true, reconcile_every: None },
         Dataset { name: BOOKS, settle: Duration::ZERO, wifi_only: false, reconcile_every: Some(RECONCILE) },
         Dataset { name: CATALOGS, settle: Duration::ZERO, wifi_only: false, reconcile_every: Some(RECONCILE) },
+        Dataset { name: CORRECTIONS, settle: Duration::ZERO, wifi_only: false, reconcile_every: Some(RECONCILE) },
     ]
 }
 
@@ -382,6 +385,20 @@ impl SyncEngine {
         }
     }
 
+    /// Asks for the corrections to be compared with the clouds, and wakes the worker.
+    pub(crate) fn request_corrections(&self) {
+        if let Some(kit) = self.kit.get() {
+            kit.request_reconcile(CORRECTIONS);
+        }
+    }
+
+    /// Asks for all that every device keeps alike beside the library: the
+    /// catalogs and the corrections.
+    pub(crate) fn request_lists(&self) {
+        self.request_catalogs();
+        self.request_corrections();
+    }
+
     /// The app came back to the front: whether it's time to read the clouds
     /// again, so a change made on another device meanwhile shows without
     /// waiting for the 10-minute round. True at most once a minute.
@@ -485,7 +502,7 @@ impl synckit::Handler for Work {
         Vec::new()
     }
 
-    /// The library against the clouds, and the list of catalogs; quiet like
+    /// The library against the clouds, the list of catalogs and the corrections; quiet like
     /// the rest: a failure is in the settings, and the next time tries again.
     fn reconcile(&self, dataset: &str) -> Vec<synckit::Job> {
         let store = self.app.state::<Store>();
@@ -508,6 +525,12 @@ impl synckit::Handler for Work {
             CATALOGS => {
                 if catalog_sync::sync(&store).unwrap_or(false) {
                     catalogs_changed(&self.app);
+                }
+                Vec::new()
+            }
+            CORRECTIONS => {
+                if correction_sync::sync(&store).unwrap_or(false) {
+                    let _ = self.app.emit("corrections-changed", ());
                 }
                 Vec::new()
             }
@@ -555,7 +578,7 @@ impl synckit::Handler for Work {
 /// the clouds already know. Work an earlier version left in the config's
 /// outbox moves into the engine's. The windows hear `sync-positions-updated`
 /// after the startup pull changed positions, `catalogs-changed` when another
-/// device changed the catalogs, and `sync-books-arrived` when downloaded
+/// device changed the catalogs, `corrections-changed` when it changed corrections, and `sync-books-arrived` when downloaded
 /// books land in the library.
 pub(crate) fn start(app: &AppHandle) {
     app.manage(SyncEngine::default());
