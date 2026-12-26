@@ -113,6 +113,48 @@ describe('createSyncManager', () => {
     warn.mockRestore()
   })
 
+  describe('jump', () => {
+    /** Takes an offer of CFI "b" at 70% in a two-section book whose `goTo` answers as given; `away` closes the book meanwhile. */
+    const jumped = async (goTo: () => Promise<unknown>, away = false) => {
+      const view = { book: { sections: [{}, {}] }, goTo: vi.fn(goTo), goToFraction: vi.fn(() => Promise.resolve()) }
+      let open: BookView | null = { view } as unknown as BookView
+      const sync = manager({ book: () => open })
+      invokeMock.mockImplementation((command: string) => {
+        if (command === 'sync_document') return Promise.resolve('doc1')
+        if (command === 'sync_pull') return Promise.resolve({ offer: { cfi: 'b', fraction: 0.7, device: 'Phone', time: Date.now() }, push: false })
+        throw new Error(`unexpected ${command}`)
+      })
+      await sync.pull()
+      const jump = sync.jump()
+      if (away) open = null
+      await jump
+      expect(view.goTo).toHaveBeenCalledWith('b')
+      return view.goToFraction.mock.calls
+    }
+
+    it('stays at the offered position when it is found', async () => {
+      expect(await jumped(() => Promise.resolve({ index: 1 }))).toEqual([])
+    })
+
+    // foliate-js logs what went wrong and resolves with nothing.
+    it('goes to the share read when the position leads nowhere', async () => {
+      expect(await jumped(() => Promise.resolve(undefined))).toEqual([[0.7]])
+    })
+
+    // foliate-js stays where it is, and still answers with the section it looked for.
+    it.each([-1, 2])('goes to the share read when the book has no section %i', async index => {
+      expect(await jumped(() => Promise.resolve({ index }))).toEqual([[0.7]])
+    })
+
+    it('goes to the share read when the jump fails', async () => {
+      expect(await jumped(() => Promise.reject(new Error('no such place')))).toEqual([[0.7]])
+    })
+
+    it('leaves a book closed meanwhile alone', async () => {
+      expect(await jumped(() => Promise.resolve(undefined), true)).toEqual([])
+    })
+  })
+
   it('pull and jump resolve quietly with no book', async () => {
     const sync = manager()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
