@@ -402,7 +402,7 @@ describe('settings page', () => {
     panel.setOnPhone(true)
     panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }])
     panel.show({ ...initial, disabledModules: ['capability:progress-sync'] })
-    expect(syncStatus(host)).toBe('Progress sync is turned off: reading positions and books stay on this device; the list of catalogs still syncs.')
+    expect(syncStatus(host)).toBe('Progress sync is turned off: reading positions, corrections and books stay on this device; the list of catalogs still syncs.')
     expect(host.querySelector<HTMLElement>('.sync-status button')?.hidden).toBe(false)
     expect(rowByLabel(host, 'Dropbox').hint).toBe('The list of catalogs syncs through it.')
     expect(rowByLabel(host, 'OneDrive').row.hidden).toBe(false)
@@ -414,7 +414,7 @@ describe('settings page', () => {
     const { host, panel } = page()
     panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }])
     panel.show({ ...initial, disabledModules: ['capability:catalogs'] })
-    expect(rowByLabel(host, 'Dropbox').hint).toBe('Reading positions and books sync through it.')
+    expect(rowByLabel(host, 'Dropbox').hint).toBe('Reading positions, corrections and books sync through it.')
     expect(rowByLabel(host, 'KOSync').row.hidden).toBe(true)
     expect(syncStatus(host)).toBe('Syncs through Dropbox.')
   })
@@ -476,7 +476,7 @@ describe('settings page', () => {
       { id: 'webdav', connected: true, lastError: null, detail: 'http://nas:5000/Sync (me)', space: [1024 ** 3, 4 * 1024 ** 4] },
       { id: 'folder', connected: false, lastError: null },
     ])
-    expect(rowByLabel(host, 'WebDAV').hint).toBe('http://nas:5000/Sync (me). Reading positions, books and the list of catalogs sync through it. 1 GB of 4 TB used.')
+    expect(rowByLabel(host, 'WebDAV').hint).toBe('http://nas:5000/Sync (me). Reading positions, corrections, books and the list of catalogs sync through it. 1 GB of 4 TB used.')
     expect(rowByLabel(host, 'Sync folder').button.textContent).toBe('Choose…')
   })
 
@@ -528,7 +528,7 @@ describe('settings page', () => {
       { id: 'google', connected: true, lastError: null, space: [3.2 * 1024 ** 3, 15 * 1024 ** 3] },
     ])
     expect(rowByLabel(host, 'Dropbox').hint).toBe('Dropbox upload failed (401)')
-    expect(rowByLabel(host, 'Google Drive').hint).toBe('Reading positions, books and the list of catalogs sync through it. 3.2 GB of 15 GB used.')
+    expect(rowByLabel(host, 'Google Drive').hint).toBe('Reading positions, corrections, books and the list of catalogs sync through it. 3.2 GB of 15 GB used.')
     expect(rowByLabel(host, 'OneDrive').hint).toBe('Not connected')
     expect(rowByLabel(host, 'OneDrive').button.disabled).toBe(false)
   })

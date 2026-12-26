@@ -2,6 +2,7 @@
 
 use crate::books::history_entry;
 use crate::formats;
+use crate::correction_sync::{self, corrections_changed};
 use crate::library;
 use crate::metadata;
 use crate::modules;
@@ -537,7 +538,7 @@ mod tests {
     fn a_repaired_copy_takes_over_from_the_old_book() {
         let mut s = Kept { recent: vec![recent("other", 9), recent("old", 7)], ..Default::default() };
         s.positions.insert("old".into(), at("old place", 0.3));
-        let taken = take_over(&mut s, "old", recent("new", 0), Some(at("place", 0.31)), vec!["mark".into()], vec![Correction { id: "c".into(), ..Default::default() }]).unwrap();
+        let taken = take_over(&mut s, "old", recent("new", 0), Some(at("place", 0.31)), vec!["mark".into()], vec![Correction { id: "c".into(), changed: 1, ..Default::default() }]).unwrap();
         assert_eq!((taken.cfi.as_str(), taken.fraction), ("place", 0.31));
         assert_eq!(s.positions["new"], taken);
         assert_eq!(s.bookmarks["new"], serde_json::json!(["mark"]));
@@ -739,11 +740,15 @@ pub(crate) struct Places {
     corrections: Vec<Correction>,
 }
 
-/// A book's places, after asking the clouds whether it was read on elsewhere,
-/// so that a place about to go over to a repaired copy is the latest one.
+/// A book's places, after asking the clouds whether it was read on or
+/// corrected elsewhere, so that what goes over to a repaired copy is the latest.
 #[tauri::command(async)]
-pub(crate) fn book_places(store: State<Store>, books: State<LibraryBooks>, fingerprint: String) -> Places {
+pub(crate) fn book_places(app: AppHandle, store: State<Store>, books: State<LibraryBooks>, fingerprint: String) -> Places {
     freshen_positions(&store, &books);
+    // Without the clouds, what this device knows goes over.
+    if correction_sync::sync(&store).is_ok_and(|synced| synced.changed) {
+        corrections_changed(&app);
+    }
     store.read(|s| Places {
         position: s.positions.get(&fingerprint).cloned(),
         bookmarks: s.bookmarks.get(&fingerprint).cloned().unwrap_or_else(|| Value::Array(vec![])),
@@ -800,6 +805,7 @@ pub(crate) fn replace_with_fixed(
         jobs.push(Job::Remove { fingerprint });
     }
     engine.queue(&store, jobs);
+    engine.request_corrections();
     let _ = app.emit("library-updated", ());
     deleted?;
     if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
@@ -821,9 +827,7 @@ fn take_over(
     if !bookmarks.is_empty() {
         s.bookmarks.insert(fingerprint.clone(), Value::Array(bookmarks));
     }
-    if !corrections.is_empty() {
-        s.corrections.insert(fingerprint.clone(), corrections);
-    }
+    correction_sync::take_over(s, &fingerprint, corrections);
     let known = s.in_history(&fingerprint);
     if let Some(book) = s.recent.iter_mut().find(|r| r.fingerprint == old).filter(|_| !known) {
         *book = RecentBook { opened: book.opened, ..new };

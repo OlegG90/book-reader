@@ -8,7 +8,8 @@
 
 use crate::kosync;
 use crate::platform::{Active, Platform};
-use crate::store::Position;
+use crate::modules;
+use crate::store::{Position, State};
 use crate::sync_error::{Kind, SyncError};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -49,6 +50,12 @@ pub trait CloudStore: Sync {
         Active::has_password(self.token_id())
     }
 
+    /// Whether what the reader does in books goes through this cloud while it
+    /// is connected: its module and Progress sync are on.
+    fn carries_reading(&self, state: &State) -> bool {
+        !modules::is_off(state, modules::id::PROGRESS_SYNC) && !modules::is_off(state, self.module())
+    }
+
     /// Whether file calls can go: `NotConnected` when no login is kept.
     fn ready(&self) -> Result<(), SyncError>;
 
@@ -56,7 +63,8 @@ pub trait CloudStore: Sync {
 
 /// Each device writes only its own files in a cloud's app folder, so two
 /// devices never overwrite each other: `positions-<device id>.json`,
-/// `books-<device id>.json` and `catalogs-<device id>.json`. Readers merge
+/// `books-<device id>.json`, `catalogs-<device id>.json` and
+/// `corrections-<device id>.json`. Readers merge
 /// every device's file, and the shared files earlier versions wrote
 /// (`sync-state.json`, `sync-books.json`), still read so nothing they hold
 /// is lost, and never written again.
@@ -75,8 +83,13 @@ fn books_layout() -> Layout {
 }
 
 /// Where the lists of catalogs are.
-fn catalogs_layout() -> Layout {
+pub fn catalogs_layout() -> Layout {
     layout("catalogs-", None)
+}
+
+/// Where the corrections are.
+pub fn corrections_layout() -> Layout {
+    layout("corrections-", None)
 }
 
 /// The positions file's envelope version.
@@ -260,7 +273,7 @@ static POSITIONS_FILE: Mutex<()> = Mutex::new(());
 static BOOKS_FILE: Mutex<()> = Mutex::new(());
 
 /// Waits for the other writers of a file of this device's, and keeps them out.
-fn hold(file: &'static Mutex<()>) -> MutexGuard<'static, ()> {
+pub fn hold(file: &'static Mutex<()>) -> MutexGuard<'static, ()> {
     file.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -328,17 +341,12 @@ pub fn book_manifest(store: &dyn CloudStore) -> Option<HashMap<String, BookRecor
     settle(store, book_events(store)).ok().flatten()
 }
 
-/// The name of a device's list of catalogs in a cloud.
-pub fn catalogs_file(device_id: &str) -> String {
-    catalogs_layout().own(device_id)
-}
-
-/// Every device's list of catalogs in the cloud, by file name; `None` when
+/// Every device's file of a layout in the cloud, whole, by name; `None` when
 /// the cloud couldn't be read whole (its failure goes to the settings).
-pub fn catalog_files(store: &dyn CloudStore) -> Option<HashMap<String, Vec<u8>>> {
+pub fn device_files(store: &dyn CloudStore, layout: &Layout) -> Option<HashMap<String, Vec<u8>>> {
     let read = store.ready().and_then(|()| {
         let mut files = HashMap::new();
-        for name in catalogs_layout().files(&store.list("")?) {
+        for name in layout.files(&store.list("")?) {
             if let Some(body) = store.get(&name)? {
                 files.insert(name, body);
             }
@@ -348,8 +356,8 @@ pub fn catalog_files(store: &dyn CloudStore) -> Option<HashMap<String, Vec<u8>>>
     settle(store, read).ok()
 }
 
-/// Writes this device's list of catalogs, under the name `catalogs_file` gives.
-pub fn put_catalogs(store: &dyn CloudStore, name: &str, body: &[u8]) -> Result<(), SyncError> {
+/// Writes this device's own file of a layout, under its `own` name.
+pub fn put_file(store: &dyn CloudStore, name: &str, body: &[u8]) -> Result<(), SyncError> {
     settle(store, store.ready().and_then(|()| store.put(name, body)))
 }
 
@@ -469,16 +477,17 @@ pub fn forget_devices(
     settle(store, forgot)
 }
 
-/// Deletes devices' lists of catalogs from the cloud, once this device's own
-/// list is there: written after merging theirs, it keeps what they held. A
-/// cloud without it keeps theirs too.
-pub fn forget_catalogs(store: &dyn CloudStore, device_id: &str, gone: &[String]) -> Result<(), SyncError> {
+/// Deletes devices' files of a layout whose files hold all their device knows
+/// (the catalogs, the corrections) from the cloud, once this device's own is
+/// there: written after merging theirs, it keeps what they held. A cloud
+/// without it keeps theirs too.
+pub fn forget_files(store: &dyn CloudStore, layout: &Layout, device_id: &str, gone: &[String]) -> Result<(), SyncError> {
     let forgot = store.ready().and_then(|()| {
-        let listed = store.list(&catalogs_layout().prefix)?;
-        if !listed.contains(&catalogs_file(device_id)) {
+        let listed = store.list(&layout.prefix)?;
+        if !listed.contains(&layout.own(device_id)) {
             return Ok(());
         }
-        for name in gone.iter().map(|id| catalogs_file(id)).filter(|name| listed.contains(name)) {
+        for name in gone.iter().map(|id| layout.own(id)).filter(|name| listed.contains(name)) {
             store.delete(&name)?;
         }
         Ok(())
@@ -835,7 +844,7 @@ mod tests {
             Ok(local.clone())
         })
         .unwrap();
-        forget_catalogs(&cloud, "pc", &["phone".to_string()]).unwrap();
+        forget_files(&cloud, &catalogs_layout(), "pc", &["phone".to_string()]).unwrap();
         assert_eq!(moved, ["only"], "only the position no one else holds newer moves");
         assert!(cloud.names().iter().all(|name| !name.contains("phone")), "{:?}", cloud.names());
         // The positions file is written from what this device keeps, so the

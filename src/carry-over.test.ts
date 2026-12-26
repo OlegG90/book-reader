@@ -141,6 +141,18 @@ describe('moveCorrections', () => {
     expect(await Promise.all(moved.map(c => held(to, c.cfi)))).toEqual(['ferry', 'gone', 'from'])
   })
 
+  it('keeps the later version of a correction the copy has already', async () => {
+    const from = book('<p>In the morning the fer- ry had already gone from the harbour, and nobody knew.</p>')
+    const to = book('<p>In the morning the ferry had already gone from the harbour, and nobody knew.</p>')
+    const [older, newer] = [5, 6].map(changed => ({ id: 'same', fix: `at ${changed}`, changed }))
+    const old = { ...(await correction(from, 'fer- ry')), ...newer }
+    const own = { ...(await correction(to, 'ferry')), ...older }
+    const join = async (a: typeof old, b: typeof own) =>
+      (await placesFor(from, to, { position: null, bookmarks: [], corrections: [a] }, { bookmarks: [], corrections: [b] })).corrections.map(c => c.fix)
+    expect(await join(old, own)).toEqual(['at 6'])
+    expect(await join({ ...old, ...older }, { ...own, ...newer })).toEqual(['at 6'])
+  })
+
   it('joins both copies\' corrections, those not found too', async () => {
     const from = book('<p>In the morning the fer- ry and the oth- er boat had gone from the harbour, and nobody knew.</p>')
     const to = book('<p>In the morning the ferry and the other boat had gone from the harbour, and nobody knew.</p>')

@@ -2,6 +2,7 @@
 #[cfg_attr(mobile, allow(dead_code))]
 mod catalog;
 mod catalog_sync;
+mod correction_sync;
 mod cli;
 mod clock;
 mod cloud;

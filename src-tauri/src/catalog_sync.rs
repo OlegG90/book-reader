@@ -4,7 +4,7 @@
 //! catalog syncs its reading progress.
 
 use crate::catalog::{self, Source};
-use crate::clock::{now_ms, now_nanos};
+use crate::clock::{now_nanos, time_after};
 use crate::cloud::{self, CloudStore};
 use crate::modules;
 use crate::opds::Version;
@@ -286,7 +286,8 @@ pub fn sync(store: &Store) -> CmdResult<bool> {
 /// cloud that holds another one. A cloud that can't be read is left for the
 /// next time; its failure shows in the settings.
 fn sync_through(store: &Store, clouds: &[&dyn CloudStore]) -> CmdResult<bool> {
-    let read: Vec<_> = clouds.iter().filter_map(|cloud| Some((*cloud, cloud::catalog_files(*cloud)?))).collect();
+    let layout = cloud::catalogs_layout();
+    let read: Vec<_> = clouds.iter().filter_map(|cloud| Some((*cloud, cloud::device_files(*cloud, &layout)?))).collect();
     if read.is_empty() {
         return Ok(false);
     }
@@ -295,21 +296,15 @@ fn sync_through(store: &Store, clouds: &[&dyn CloudStore]) -> CmdResult<bool> {
     let changed = apply(store, others)?;
     let mine = store.read(Catalogs::of);
     let body = mine.render()?;
-    let own = cloud::catalogs_file(&device_id(store)?);
+    let own = layout.own(&device_id(store)?);
     for (cloud, files) in read {
         let written = files.get(&own);
         // A device that never had a catalog has nothing to say.
         if written != Some(&body) && (written.is_some() || mine != Catalogs::default()) {
-            let _ = cloud::put_catalogs(cloud, &own, &body);
+            let _ = cloud::put_file(cloud, &own, &body);
         }
     }
     Ok(changed)
-}
-
-/// A time for a change made here: now, but always after what this device saw
-/// last, so another device's fast clock can't undo it.
-fn time_after(seen: u64) -> u64 {
-    now_ms().max(seen.saturating_add(1))
 }
 
 /// Stamps a source about to be saved here. A change the devices don't share
@@ -340,6 +335,7 @@ pub fn source_now<'a>(state: &'a State, id: &str) -> Option<&'a Source> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::now_ms;
     use crate::cloud::mem::MemCloud;
 
     fn source(id: &str, url: &str, changed: u64) -> Source {

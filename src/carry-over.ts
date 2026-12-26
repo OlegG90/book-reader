@@ -236,10 +236,13 @@ export interface Places {
 export async function placesFor(from: OpenedBook, to: OpenedBook, old: Places, own: Omit<Places, 'position'>): Promise<Places> {
   const moved = await movePlaces<Place>(from, to, [...(old.position ? [old.position] : []), ...old.bookmarks])
   const position = old.position ? moved.shift()! : null
+  // The copy may have a correction already, from a device that replaced the book earlier: its later version counts.
+  const later = (await moveCorrections(from, to, old.corrections)).filter(c => !own.corrections.some(o => o.id === c.id && (o.changed ?? 0) >= (c.changed ?? 0)))
+  const kept = own.corrections.filter(o => !later.some(c => c.id === o.id))
   return {
     position,
     bookmarks: joined(own.bookmarks, moved as Bookmark[], (a, b) => a.cfi === b.cfi),
-    corrections: joined(own.corrections, await moveCorrections(from, to, old.corrections), (a, b) => a.cfi === b.cfi && a.text === b.text),
+    corrections: joined(kept, later, (a, b) => a.cfi === b.cfi && a.text === b.text),
   }
 }
 
