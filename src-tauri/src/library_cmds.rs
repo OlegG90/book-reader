@@ -255,8 +255,10 @@ pub(crate) struct LibraryBook {
     /// When the book came into the library (ms), for "recently added".
     added: u64,
     has_cover: bool,
-    /// A copy the EPUB repair tool made (see `metadata::Book`).
+    /// A copy a tool made (see `metadata::Book`).
     repaired: bool,
+    /// How many corrections the reader noted in it.
+    corrections: usize,
     /// Its format is turned off in Modules: shown, but it won't open.
     disabled: bool,
 }
@@ -311,6 +313,7 @@ pub(crate) fn scan_library(
                     added: e.added,
                     has_cover: e.cover.is_some(),
                     repaired: e.book.repaired,
+                    corrections: s.corrections.get(&e.fingerprint).map_or(0, Vec::len),
                 }
             })
             .collect()

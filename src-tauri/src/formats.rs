@@ -77,12 +77,17 @@ impl FormatReader for Fb2Reader {
             return metadata::fb2(&std::fs::read(path)?);
         }
         let mut zip = ZipArchive::new(BufReader::new(File::open(path)?)).map_err(metadata::zip_error)?;
-        let entry = (0..zip.len())
-            .filter_map(|i| zip.name_for_index(i)?.ok().map(|n| n.into_owned()))
-            .find(|n| n.to_lowercase().ends_with(".fb2"))
-            .ok_or_else(|| invalid("no .fb2 file inside"))?;
+        let entry = fb2_entry(&zip)?;
         metadata::fb2(&metadata::read_entry(&mut zip, &entry)?)
     }
+}
+
+/// The name of the FB2 file inside an archive.
+pub fn fb2_entry<R: io::Read + io::Seek>(zip: &ZipArchive<R>) -> io::Result<String> {
+    (0..zip.len())
+        .filter_map(|i| zip.name_for_index(i)?.ok().map(|n| n.into_owned()))
+        .find(|n| n.to_lowercase().ends_with(".fb2"))
+        .ok_or_else(|| invalid("no .fb2 file inside"))
 }
 
 impl FormatReader for PdfReader {

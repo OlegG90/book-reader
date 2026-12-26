@@ -1107,8 +1107,12 @@ void appWindow.listen('sync-positions-updated', () => void library.refreshScreen
     if (pulled) void library.refreshScreen(true)
   }),
 )
-// Another window or device changed corrections: the open book shows them.
-appWindow.listen('corrections-changed', () => void reading.refreshCorrections())
+// Another window or device changed corrections: the open book and the library show them.
+appWindow.listen('corrections-changed', () => {
+  void reading.refreshCorrections()
+  // The books' menus offer to write them in.
+  if (libraryVisible()) void library.refreshScreen(true)
+})
 // Books downloaded from a cloud have landed in the library.
 appWindow.listen('sync-books-arrived', () => void library.refreshScreen(true))
 // The app's state file can't be written (a full disk, a read-only folder), or

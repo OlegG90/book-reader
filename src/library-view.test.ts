@@ -79,7 +79,7 @@ describe('selection', () => {
 
   it('chooses the cards with a click while it lasts', () => {
     const { library } = setup('books')
-    const book = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, disabled: false }
+    const book = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, corrections: 0, disabled: false }
     const card = library.bookCard(book, 'books')
     document.getElementById('library-books')!.append(card)
     document.getElementById('library-select')!.click()
@@ -94,22 +94,28 @@ describe('selection', () => {
 })
 
 describe('the menu of a book', () => {
-  it('offers the repair of an EPUB that is no repaired copy, with the tools on', () => {
-    const epub = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, disabled: false }
-    const offered = (book: typeof epub, hasTools = true) => {
+  it('offers the tools that fit the book, while they are on', () => {
+    const epub = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, corrections: 0, disabled: false }
+    const offered = (book: typeof epub, hasTools = true, item = 'Repair EPUB…') => {
       const { library } = setup('books', false, false, false, hasTools)
       const card = library.bookCard(book)
       document.body.append(card)
       card.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
       const labels = [...document.querySelectorAll('.popup-menu button')].map(b => b.textContent)
       expect(labels).toContain('Open')
-      return labels.includes('Repair EPUB…')
+      return labels.includes(item)
     }
     expect(offered(epub)).toBe(true)
     expect(offered(epub, false)).toBe(false)
     expect(offered({ ...epub, repaired: true })).toBe(false)
     expect(offered({ ...epub, format: 'FB2' })).toBe(false)
     expect(offered({ ...epub, disabled: true })).toBe(false)
+    // The corrections, for a book that has some; also a repaired one, or an FB2.
+    const apply = 'Apply corrections…3'
+    expect(offered({ ...epub, corrections: 3 }, true, apply)).toBe(true)
+    expect(offered({ ...epub, corrections: 3, repaired: true, format: 'FB2' }, true, apply)).toBe(true)
+    expect(offered({ ...epub, corrections: 3 }, false, apply)).toBe(false)
+    expect(offered(epub, true, 'Apply corrections…0')).toBe(false)
   })
 })
 

@@ -14,8 +14,10 @@ export interface LibraryBook {
   /** When the book came into the library (ms). */
   added: number
   hasCover: boolean
-  /** A copy the EPUB repair tool made: its broken paragraphs are joined. */
+  /** A copy a tool made: its broken paragraphs joined, or the corrections written in. */
   repaired: boolean
+  /** How many corrections the reader noted in it. */
+  corrections: number
   /** Its format is turned off in Settings › Modules: listed, but it won't open. */
   disabled: boolean
 }
@@ -94,9 +96,9 @@ export function sortBooks(books: LibraryBook[], sort: Sort): LibraryBook[] {
   return [...books].sort(COMPARE[sort])
 }
 
-/** What a book and its repaired copy have in common: the title, the authors in any order, and the place in a series. */
+/** What a book and its repaired copy have in common: the format, the title, the authors in any order, and the place in a series. */
 const nameOf = (book: LibraryBook) =>
-  fold([book.title.trim(), book.series ?? '', book.seriesIndex ?? '', ...[...book.authors].sort()].join('\n'))
+  fold([book.format, book.title.trim(), book.series ?? '', book.seriesIndex ?? '', ...[...book.authors].sort()].join('\n'))
 
 /** The library's repaired copies, for `fixedCopyOf`: the newest of each book. */
 export function fixedCopies(books: LibraryBook[]): Map<string, LibraryBook> {
@@ -104,9 +106,10 @@ export function fixedCopies(books: LibraryBook[]): Map<string, LibraryBook> {
   return new Map(sortBooks(books.filter(b => b.repaired), 'added').reverse().map(b => [nameOf(b), b]))
 }
 
-/** The repaired copy that can take the place of an EPUB, unless the book is one itself. */
+/** The repaired copy that can take a book's place: the newest one, also when the book is an older one itself. */
 export function fixedCopyOf(book: LibraryBook, copies: Map<string, LibraryBook>): LibraryBook | undefined {
-  return copies.size && !book.repaired && book.format === 'EPUB' ? copies.get(nameOf(book)) : undefined
+  const copy = copies.size ? copies.get(nameOf(book)) : undefined
+  return copy && copy.fingerprint !== book.fingerprint ? copy : undefined
 }
 
 /** "Discworld #3", "Discworld", or "". */

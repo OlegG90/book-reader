@@ -13,13 +13,14 @@ export interface Place {
 
 /** What is used of a book foliate-js opened. */
 export interface OpenedBook {
-  sections: { createDocument?: () => Document | Promise<Document>; cfi?: string; size?: number; linear?: string }[]
+  /** `id` is the section's file in an EPUB, its number in an FB2. */
+  sections: { id?: string | number; createDocument?: () => Document | Promise<Document>; cfi?: string; size?: number; linear?: string }[]
   resolveCFI?(cfi: string): { index: number; anchor: (doc: Document) => Range | Element | null } | null
   destroy?(): void
 }
 
 /** A section's text without its white space, and where it starts in the book's. */
-interface Section {
+export interface Section {
   text: string
   start: number
 }
@@ -44,7 +45,7 @@ const strip = (text: string) => text.replace(/\s+/g, '')
  * changes only that. The parsed sections aren't kept: two whole books of them
  * are a lot for a phone.
  */
-async function readText(book: OpenedBook): Promise<{ sections: Section[]; text: string }> {
+export async function readText(book: OpenedBook): Promise<{ sections: Section[]; text: string }> {
   const sections: Section[] = []
   let text = ''
   for (const section of book.sections) {
@@ -56,10 +57,18 @@ async function readText(book: OpenedBook): Promise<{ sections: Section[]; text: 
   return { sections, text }
 }
 
+/** Where a CFI leads, as the reading window finds it: a short FB2 has no way of its own. */
+export function resolveIn(book: OpenedBook, cfi: string) {
+  if (book.resolveCFI) return book.resolveCFI(cfi)
+  const parts = CFI.parse(cfi)
+  const index = CFI.fake.toIndex((parts.parent ?? parts).shift())
+  return { index, anchor: (doc: Document): Range | Element | null => CFI.toRange(doc, parts) }
+}
+
 /** Where a CFI points in the book's text, or null when it leads nowhere. */
-async function offsetOf(book: OpenedBook, sections: Section[], cfi: string): Promise<number | null> {
+export async function offsetOf(book: OpenedBook, sections: Section[], cfi: string): Promise<number | null> {
   try {
-    const target = book.resolveCFI?.(cfi)
+    const target = resolveIn(book, cfi)
     if (!target) return null
     const doc = await book.sections[target.index]?.createDocument?.()
     const at = doc && target.anchor(doc)
@@ -186,7 +195,7 @@ export async function movePlaces<T extends Place>(
  * the same text but for its white space; null when it isn't.
  */
 async function widen(book: OpenedBook, cfi: string, text: string): Promise<{ cfi: string; text: string } | null> {
-  const target = book.resolveCFI?.(cfi)
+  const target = resolveIn(book, cfi)
   const doc = target && (await book.sections[target.index]?.createDocument?.())
   const at = doc && target.anchor(doc)
   if (!at || !('startContainer' in at)) return null
@@ -252,12 +261,12 @@ function joined<T extends Place>(own: T[], moved: T[], same: (a: T, b: T) => boo
   return all.filter((place, i) => all.findIndex(other => same(other, place)) === i).sort((a, b) => a.fraction - b.fraction)
 }
 
-/** `placesFor` with two EPUB files, read without showing them, and only when there is a place to find. */
-export async function placesInFile(from: ArrayBuffer, to: ArrayBuffer, old: Places, own: Omit<Places, 'position'>): Promise<Places> {
+/** `placesFor` with two books' files, read without showing them, and only when there is a place to find. */
+export async function placesInFile(from: File, to: File, old: Places, own: Omit<Places, 'position'>): Promise<Places> {
   if (!old.position?.cfi && !old.bookmarks.length && !old.corrections.length) return { position: old.position, ...own }
   const opened: OpenedBook[] = []
   try {
-    for (const bytes of [from, to]) opened.push((await makeBook(new File([bytes], 'book.epub'))) as OpenedBook)
+    for (const file of [from, to]) opened.push((await makeBook(file)) as OpenedBook)
     return await placesFor(opened[0], opened[1], old, own)
   } finally {
     for (const book of opened) book.destroy?.()

@@ -48,6 +48,16 @@ pub fn take_over(state: &mut State, fingerprint: &str, corrections: Vec<Correcti
     }
 }
 
+/// Notes that a copy of a book has these corrections in its text: they don't
+/// come over to it with the others, here or on another device.
+pub fn written_in(state: &mut State, copy: &str, corrections: &[Correction]) {
+    for correction in corrections {
+        let seen = last_event(state, copy, &correction.id).max(correction.changed);
+        take_out(state, copy, &correction.id);
+        state.removed_corrections.insert(key(copy, &correction.id), time_after(seen));
+    }
+}
+
 /// When a correction was last changed or removed, as this device knows; 0 for one it never had.
 fn last_event(state: &State, fingerprint: &str, id: &str) -> u64 {
     let changed = state.corrections.get(fingerprint).and_then(|list| list.iter().find(|c| c.id == id)).map_or(0, |c| c.changed);
@@ -358,6 +368,17 @@ mod tests {
         let fixes: Vec<_> = s.corrections["book"].iter().map(|c| (c.id.as_str(), c.fix.as_str(), c.changed)).collect();
         assert_eq!(fixes, [("edited", "copy", 5), ("stale", "old", 6), ("own", "copy", 5), ("back", "old", 6), ("new", "old", 1)]);
         assert_eq!(s.removed_corrections.keys().collect::<Vec<_>>(), ["book/removed"]);
+    }
+
+    #[test]
+    fn corrections_written_into_a_copy_dont_come_over_to_it() {
+        let mut s = State::default();
+        let at = |id: &str, changed: u64| Correction { changed, ..slip(id, "x") };
+        written_in(&mut s, "copy", &[at("a", 5)]);
+        take_over(&mut s, "copy", vec![at("a", 5), at("b", 5)]);
+        assert_eq!(s.corrections["copy"].iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b"]);
+        // Another device that replaces the book too hears of it.
+        assert!(s.removed_corrections["copy/a"] > 5);
     }
 
     #[test]

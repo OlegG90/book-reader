@@ -28,6 +28,12 @@ export function createToolsView(host: HTMLElement, actions: ToolsActions) {
         'Some EPUBs have their paragraphs broken in the middle of a sentence, a paragraph for every printed line. This joins them, in a new copy of the book; the original stays as it is.',
     }),
     el('p', { className: 'muted', textContent: 'Right-click a book in the library and choose Repair EPUB…' }),
+    el('h3', { textContent: 'Apply corrections' }),
+    el('p', {
+      textContent:
+        'Writes the corrections you noted while reading into the text of an EPUB or FB2, in a new copy of the book; the original stays as it is. If the book needs Repair EPUB too, repair it first.',
+    }),
+    el('p', { className: 'muted', textContent: 'Right-click a book with corrections in the library and choose Apply corrections…' }),
     el('h3', { textContent: 'Python' }),
     state,
     where,
@@ -37,9 +43,9 @@ export function createToolsView(host: HTMLElement, actions: ToolsActions) {
   /** Shows the Python the tools run with; `null` when none was found, nothing while the app looks. */
   function show(python?: Python | null) {
     state.textContent = python
-      ? `The tools are ready: they run with Python ${python.version}.`
+      ? `Repair EPUB is ready: it runs with Python ${python.version}.`
       : python === null
-        ? 'The tools need Python 3.10 or later, which was not found on this computer. Install it from python.org, or show where it is.'
+        ? 'Repair EPUB needs Python 3.10 or later, which was not found on this computer. Install it from python.org, or show where it is.'
         : 'Looking for Python…'
     where.textContent = python?.path ?? ''
   }

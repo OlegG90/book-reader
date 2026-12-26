@@ -121,7 +121,7 @@ pub struct Book {
     /// The book's own blurb, when the file carries one.
     #[serde(default)]
     pub annotation: Option<String>,
-    /// The file is a copy that `tools/epub_repair.py` made and marked "Fixed".
+    /// The file is a copy that a tool made and marked "Fixed": `tools/epub_repair.py`, or the corrections written in.
     #[serde(default)]
     pub repaired: bool,
 }
@@ -145,8 +145,8 @@ pub(crate) fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) ->
 
 // ---- FB2 --------------------------------------------------------------------
 
-/// Decodes an FB2 file using the encoding in its XML declaration (UTF-8 if none).
-fn decode_fb2(bytes: &[u8]) -> String {
+/// The encoding an XML file's declaration states (UTF-8 if none).
+pub(crate) fn stated_encoding(bytes: &[u8]) -> &'static encoding_rs::Encoding {
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(200)]).into_owned();
     let label = head
         .split_once("encoding=")
@@ -155,8 +155,12 @@ fn decode_fb2(bytes: &[u8]) -> String {
             rest[quote.len_utf8()..].split(quote).next().map(str::to_string)
         })
         .unwrap_or_default();
-    let encoding = encoding_rs::Encoding::for_label(label.as_bytes()).unwrap_or(encoding_rs::UTF_8);
-    encoding.decode(bytes).0.into_owned()
+    encoding_rs::Encoding::for_label(label.as_bytes()).unwrap_or(encoding_rs::UTF_8)
+}
+
+/// Decodes an FB2 file using the encoding in its XML declaration (UTF-8 if none).
+fn decode_fb2(bytes: &[u8]) -> String {
+    stated_encoding(bytes).decode(bytes).0.into_owned()
 }
 
 /// The path below `<FictionBook><description><title-info>`, if inside it.
@@ -173,6 +177,7 @@ pub(crate) fn fb2(bytes: &[u8]) -> io::Result<Metadata> {
     // id -> (content type, base64 text)
     let mut binaries: HashMap<String, (String, String)> = HashMap::new();
     let mut binary_id = String::new();
+    let mut in_mark = false;
 
     walk_xml(&xml, |event| match event {
         Xml::Start(stack, e) => {
@@ -181,6 +186,9 @@ pub(crate) fn fb2(bytes: &[u8]) -> io::Result<Metadata> {
                 binary_id = attr(e, "id").unwrap_or_default();
                 binaries.insert(binary_id.clone(), (attr(e, "content-type").unwrap_or_default(), String::new()));
                 return;
+            }
+            if name == "custom-info" {
+                in_mark = attr(e, "info-type").as_deref() == Some("book-reader:repair");
             }
             let Some(path) = in_title_info(stack) else { return };
             match (path, name.as_str()) {
@@ -202,6 +210,9 @@ pub(crate) fn fb2(bytes: &[u8]) -> io::Result<Metadata> {
                     entry.1.push_str(text);
                 }
                 return;
+            }
+            if in_mark && last_two(stack) == (Some("description"), Some("custom-info")) {
+                meta.book.repaired = clean(text) == "Fixed";
             }
             let Some(path) = in_title_info(stack) else { return };
             let path: Vec<&str> = path.iter().map(String::as_str).collect();
@@ -273,18 +284,23 @@ fn in_metadata_description(stack: &[String]) -> bool {
     stack.windows(2).any(|w| w[0] == "metadata" && w[1] == "description")
 }
 
-pub(crate) fn epub<R: Read + Seek>(file: R) -> io::Result<Metadata> {
-    let mut zip = ZipArchive::new(file).map_err(zip_error)?;
-    let container = String::from_utf8_lossy(&read_entry(&mut zip, "META-INF/container.xml")?).into_owned();
-    let mut opf_path = None;
+/// The name of an EPUB's OPF file; `read` gives a file of the archive.
+pub(crate) fn opf_path(mut read: impl FnMut(&str) -> io::Result<Vec<u8>>) -> io::Result<String> {
+    let container = String::from_utf8_lossy(&read("META-INF/container.xml")?).into_owned();
+    let mut path = None;
     walk_xml(&container, |event| {
         if let Xml::Start(_, e) = event {
-            if opf_path.is_none() && local_name(e) == "rootfile" {
-                opf_path = attr(e, "full-path");
+            if path.is_none() && local_name(e) == "rootfile" {
+                path = attr(e, "full-path");
             }
         }
     })?;
-    let opf_path = opf_path.ok_or_else(|| invalid("no OPF file"))?;
+    path.ok_or_else(|| invalid("no OPF file"))
+}
+
+pub(crate) fn epub<R: Read + Seek>(file: R) -> io::Result<Metadata> {
+    let mut zip = ZipArchive::new(file).map_err(zip_error)?;
+    let opf_path = opf_path(|name| read_entry(&mut zip, name))?;
     let opf = String::from_utf8_lossy(&read_entry(&mut zip, &opf_path)?).into_owned();
 
     let mut meta = Metadata::default();

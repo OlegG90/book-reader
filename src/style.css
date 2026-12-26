@@ -2354,6 +2354,28 @@ dialog.confirm h2 {
   font-size: 20px;
 }
 
+dialog.confirm .about {
+  max-height: 40vh;
+  margin: 0 0 1rem;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+dialog.confirm .about li {
+  padding: 0.3rem 0;
+  overflow-wrap: anywhere;
+}
+
+dialog.confirm .about .off {
+  opacity: 0.6;
+}
+
+dialog.confirm .about span {
+  display: block;
+  font-size: 0.85em;
+}
+
 dialog.confirm label {
   display: flex;
   gap: 8px;

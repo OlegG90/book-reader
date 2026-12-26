@@ -14,6 +14,7 @@ const book = (overrides: Partial<LibraryBook>): LibraryBook => ({
   added: 0,
   hasCover: false,
   repaired: false,
+  corrections: 0,
   disabled: false,
   ...overrides,
 })
@@ -51,15 +52,16 @@ describe('filterBooks', () => {
 })
 
 describe('fixedCopyOf', () => {
-  const old = book({ key: 'old', title: 'Emma', authors: ['Jane Austen', 'An Editor'] })
-  const fixed = book({ key: 'fixed', title: 'emma ', authors: ['An Editor', 'Jane Austen'], repaired: true, added: 1 })
+  const old = book({ key: 'old', fingerprint: 'old', title: 'Emma', authors: ['Jane Austen', 'An Editor'] })
+  const fixed = book({ key: 'fixed', fingerprint: 'fixed', title: 'emma ', authors: ['An Editor', 'Jane Austen'], repaired: true, added: 1 })
 
   it('finds the newest repaired copy by title and authors', () => {
-    const newer = { ...fixed, key: 'newer', added: 2 }
+    const newer = { ...fixed, key: 'newer', fingerprint: 'newer', added: 2 }
     expect(fixedCopyOf(old, fixedCopies([newer, old, fixed]))).toBe(newer)
+    expect(fixedCopyOf(fixed, fixedCopies([newer, old, fixed]))).toBe(newer)
   })
 
-  it('offers nothing for a repaired copy, another format or another book', () => {
+  it('offers nothing for the newest copy itself, another format or another book', () => {
     const copies = fixedCopies([old, fixed])
     expect(fixedCopyOf(fixed, copies)).toBeUndefined()
     expect(fixedCopyOf({ ...old, format: 'FB2' }, copies)).toBeUndefined()
