@@ -133,13 +133,11 @@ fn known(state: &State, device: &str) -> CmdResult<BTreeMap<String, Member>> {
     Ok(members)
 }
 
-/// Whether nothing a device's file says is lost once it was merged: the file is
-/// of a size and version this app reads, and its corrections have no field that
-/// this version doesn't know. (One it can't show is kept as it is.)
+/// Whether this version takes over all that a device's file says; else the file has more than was merged.
 fn reads_whole(body: &[u8]) -> bool {
     let whole = |m: &Member| {
         let read = correction(m, "").and_then(|(book, correction)| member(&book, &correction, "").ok());
-        !m.present() || read.is_none_or(|read| cloud::only_known(&m.data, &read.data))
+        !m.present() || read.is_some_and(|read| cloud::only_known(&m.data, &read.data))
     };
     body.len() as u64 <= MAX_RECORDS_BYTES && cloud::first_version(body) && Json.parse(body).is_ok_and(|members| members.iter().all(whole))
 }
@@ -216,6 +214,7 @@ fn sync_through(store: &Store, clouds: &[&dyn CloudStore], now: u64) -> CmdResul
         })
         .map_err(|e| e.to_string())?;
     let records = store.read(|s| own_file(s, unusable, &device))?;
+    // Compared with the files as they are now, not as `merge_set` saw them: the state may have changed since.
     let body = Json.render(&records)?;
     let own = layout.own(&device);
     let mut taken = HashMap::new();
@@ -397,7 +396,7 @@ mod tests {
         cloud.put("corrections-tab.json", &Json.render(&[shown_here.clone(), only_there.clone()]).unwrap()).unwrap();
         assert!(!sync_through(&pc, &[&cloud], now_ms()).unwrap().changed);
         assert_eq!(fixes(&pc), [pair("a", "right")]);
-        // The tablet is forgotten, and the PC compares again.
+        // The tablet's file goes, and the PC compares again.
         cloud.delete("corrections-tab.json").unwrap();
         sync_through(&pc, &[&cloud], now_ms()).unwrap();
         let puts = cloud.puts();
@@ -406,6 +405,18 @@ mod tests {
         let written: Vec<Member> = Json.parse(&cloud.get("corrections-pc.json").unwrap().unwrap()).unwrap();
         assert_eq!(written.len(), 3);
         assert!(written.contains(&shown_here) && written.contains(&only_there));
+    }
+
+    #[test]
+    fn a_broken_file_of_its_own_is_written_anew() {
+        let dir = tempfile::tempdir().unwrap();
+        let cloud = MemCloud::new(false);
+        let pc = device(&dir, "pc");
+        save(&pc, "a", "right");
+        cloud.put("corrections-pc.json", b"{\"vers").unwrap();
+        sync_through(&pc, &[&cloud], now_ms()).unwrap();
+        assert!(reads_whole(&cloud.get("corrections-pc.json").unwrap().unwrap()));
+        assert_eq!(fixes(&pc), [pair("a", "right")]);
     }
 
     #[test]
@@ -432,7 +443,7 @@ mod tests {
         let file = |member: &str| format!(r#"{{"version":1,"records":[{member}]}}"#).into_bytes();
         assert!(reads_whole(&file(r#"{"key":"book/a","added":5,"removed":null,"device":"tab","data":{"cfi":"epubcfi(/6/2!/4)","text":"teh","fix":"the"}}"#)));
         assert!(reads_whole(&file(r#"{"key":"book/a","added":0,"removed":5,"device":"","data":null}"#)), "a removal");
-        assert!(reads_whole(&file(r#"{"key":"book/a","added":5,"removed":null,"device":"tab","data":{"place":"new"}}"#)), "one it can't show is kept as it is");
+        assert!(!reads_whole(&file(r#"{"key":"book/a","added":5,"removed":null,"device":"tab","data":{"place":"new"}}"#)));
         assert!(!reads_whole(&file(r#"{"key":"book/a","added":5,"removed":null,"device":"tab","data":{"cfi":"epubcfi(/6/2!/4)","text":"teh","colour":"red"}}"#)), "a field it doesn't know");
         assert!(!reads_whole(br#"{"version":2,"records":[]}"#));
         assert!(!reads_whole(b"not json"));

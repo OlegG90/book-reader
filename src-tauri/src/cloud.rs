@@ -342,14 +342,14 @@ pub fn book_manifest(store: &dyn CloudStore) -> Option<HashMap<String, BookRecor
 }
 
 /// Every device's file of a layout in the cloud, whole, by name; `None` when
-/// the cloud couldn't be read whole (its failure goes to the settings).
+/// the cloud couldn't be read whole (its failure goes to the settings). A file
+/// that went after the listing is empty, as a broken one: what it said isn't known.
 pub fn device_files(store: &dyn CloudStore, layout: &Layout) -> Option<HashMap<String, Vec<u8>>> {
     let read = store.ready().and_then(|()| {
         let mut files = HashMap::new();
         for name in layout.files(&store.list("")?) {
-            if let Some(body) = store.get(&name)? {
-                files.insert(name, body);
-            }
+            let body = store.get(&name)?.unwrap_or_default();
+            files.insert(name, body);
         }
         Ok(files)
     });
@@ -380,10 +380,10 @@ impl synckit::Store for ReadFiles<'_> {
         synckit::Caps { conditional: synckit::Conditional::None, quota: false, needs_network: false }
     }
 
-    /// The files that were read; fails when the cloud couldn't be.
-    fn list(&self, dir: &str) -> Result<Vec<synckit::Entry>, StoreError> {
+    /// Every file that was read; fails when the cloud couldn't be.
+    fn list(&self, _dir: &str) -> Result<Vec<synckit::Entry>, StoreError> {
         let files = self.files.as_ref().ok_or_else(|| StoreError::new(synckit::Kind::Offline, format!("{} couldn't be read", self.label())))?;
-        Ok(files.iter().filter(|(name, _)| name.starts_with(dir)).map(|(name, body)| synckit::Entry { name: name.clone(), revision: None, size: body.len() as u64 }).collect())
+        Ok(files.iter().map(|(name, body)| synckit::Entry { name: name.clone(), revision: None, size: body.len() as u64 }).collect())
     }
 
     /// A file's bytes as they were read.
