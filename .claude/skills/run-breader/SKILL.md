@@ -67,7 +67,7 @@ Two copies sync through a folder in the scratchpad, `<store>` below, that stands
 
 Give `--store` at every start: without it the copy starts with sync off.
 
-The script puts an empty list of books into a new `<store>`, to get around a bug (ticket 033): the app uploads no
-library book to a store that has no list yet. So a test with `--store` doesn't show the first upload to an empty
-cloud. To check that, delete the list while no copy runs, connect the folder in `breader.json`
-(`syncStores.folder`), and start without `--store`, with `--with folder,progress-sync`.
+The script marks a new `<store>` as a test one with an empty list of books, `books-0000000000000000.json`. So a
+test with `--store` doesn't show the first upload to an empty cloud. To check that, delete the mark while no copy
+runs, connect the folder in `breader.json` (`syncStores.folder`), and start without `--store`, with
+`--with folder,progress-sync`.
