@@ -335,10 +335,17 @@ pub fn manifest(store: &dyn CloudStore) -> Result<Option<HashMap<String, BookRec
     }))
 }
 
-/// Every book the cloud knows, removed ones included, if the app ever synced
-/// books; a failure goes to the settings.
+/// Every book the cloud knows, removed ones included: none for a cloud no
+/// device wrote a list of books to yet. `None` when the cloud couldn't be read,
+/// or none of the lists it has (the failure goes to the settings), so it is
+/// never taken for an empty one.
 pub fn book_manifest(store: &dyn CloudStore) -> Option<HashMap<String, BookRecord>> {
-    settle(store, book_events(store)).ok().flatten()
+    let read = book_events(store).and_then(|books| match books {
+        Some(books) => Ok(books),
+        None if books_layout().files(&store.list("")?).is_empty() => Ok(HashMap::new()),
+        None => Err(SyncError::data(format!("The lists of books in {} are broken.", store.label()))),
+    });
+    settle(store, read).ok()
 }
 
 /// Every device's file of a layout in the cloud, whole, by name; `None` when

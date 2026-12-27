@@ -68,7 +68,8 @@ trait Transport {
     fn keeps_books(&self) -> bool {
         false
     }
-    /// The cloud's book manifest, if the transport keeps books.
+    /// The cloud's book manifest, empty while no device wrote one; `None` when
+    /// it couldn't be read, or the transport keeps no books.
     fn books(&self) -> Option<HashMap<String, crate::cloud::BookRecord>> {
         None
     }
@@ -1402,6 +1403,56 @@ mod tests {
         assert_eq!(known.books.unwrap()[&fp].name, "A/Book.epub");
         // No cloud read: nothing is learned, so what was known stays.
         assert_eq!(super::engine::reconcile(&store, &books, &[]).known, None);
+    }
+
+    #[test]
+    fn the_library_goes_to_a_cloud_with_no_list_of_books_yet() {
+        let empty = MemCloud::new(false);
+        let (_dir, store, books, _root) = library_with(&[("Book.epub", "bytes")]);
+        let fp = books.snapshot(&store, &library_root(&store).unwrap()).into_iter().next().unwrap().fingerprint;
+        let upload = [Job::Upload { fingerprint: fp.clone() }];
+        // Alone.
+        let found = super::engine::reconcile(&store, &books, &[&CloudTransport(&empty)]);
+        assert_eq!(found.jobs, upload);
+        assert!(found.known.unwrap().in_clouds.is_empty(), "not in the cloud yet");
+        // Beside a cloud that has the book.
+        let full = MemCloud::new(false);
+        assert!(push_book_to_cloud(&store, &books, &[&CloudTransport(&full)], &fp, &mut Default::default()).unwrap());
+        let both = [&CloudTransport(&full) as &dyn Transport, &CloudTransport(&empty)];
+        let found = super::engine::reconcile(&store, &books, &both);
+        assert_eq!(found.jobs, upload);
+        assert!(found.known.unwrap().in_clouds.is_empty(), "not in every cloud yet");
+        assert_eq!(run(&store, &books, &both, &upload[0]).0, Verdict::Done);
+        assert_eq!(empty.names(), full.names());
+        let found = super::engine::reconcile(&store, &books, &both);
+        assert!(found.jobs.is_empty() && found.known.unwrap().in_clouds.contains(&fp));
+    }
+
+    #[test]
+    fn a_cloud_that_cannot_be_read_is_never_taken_for_an_empty_one() {
+        let down = MemCloud::new(true);
+        let broken = MemCloud::new(false);
+        broken.files.lock().unwrap().insert("books-phone.json".into(), b"half a fi".to_vec());
+        let (_dir, store, books, _root) = library_with(&[("Book.epub", "bytes")]);
+        store.update(|s| { s.removed_here.insert("fp".into()); }).unwrap();
+        for cloud in [&down, &broken] {
+            let via = CloudTransport(cloud);
+            assert_eq!(super::engine::reconcile(&store, &books, &[&via]), Default::default(), "nothing is queued or learned");
+            assert!(cloud.errors.last().is_some(), "the settings show why");
+            let (verdict, _) = run(&store, &books, &[&via], &Job::Remove { fingerprint: "fp".into() });
+            assert!(matches!(verdict, Verdict::Retry(_)), "it may still hold the book");
+            assert!(store.read(|s| s.removed_here.contains("fp")));
+        }
+    }
+
+    #[test]
+    fn a_removal_has_nothing_to_wait_for_in_an_empty_cloud() {
+        let empty = MemCloud::new(false);
+        let (_dir, store, books, _root) = library_with(&[]);
+        store.update(|s| { s.removed_here.insert("fp".into()); }).unwrap();
+        assert_eq!(run(&store, &books, &[&CloudTransport(&empty)], &Job::Remove { fingerprint: "fp".into() }).0, Verdict::Done);
+        assert!(store.read(|s| !s.removed_here.contains("fp")));
+        assert!(!pull_book_from_cloud(&store, &[&CloudTransport(&empty)], "fp").unwrap(), "nor to download");
     }
 
     #[test]
