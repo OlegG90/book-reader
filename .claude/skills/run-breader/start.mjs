@@ -2,8 +2,8 @@
 // reader's running app, clouds and catalogs. See SKILL.md beside this file.
 //   node start.mjs <data folder> [book] [--with folder,tools] [--exe <copy of a test build>]
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
@@ -42,16 +42,25 @@ const off = capabilities.filter((name) => !wanted.includes(name)).map((name) => 
 
 const dir = resolve(folder)
 const file = join(dir, 'breader.json')
+// Marks a folder this script made, so it never takes one with real data.
+const mark = join(dir, 'test-copy')
+if (existsSync(file) && !existsSync(mark)) fail(`${file} wasn't made by this script: use another folder`)
 const state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
 if (state.sources?.length) fail(`${file} has catalogs in it: use another folder`)
 state.settings = { ...state.settings, disabledModules: off }
 // Without one the app offers the library of the maintainer's own fast build.
 state.library ??= join(dir, 'lib')
 mkdirSync(state.library, { recursive: true })
+writeFileSync(mark, '')
 writeFileSync(file, JSON.stringify(state, null, 2))
 
 const args = ['--data-dir', dir]
-if (book) args.push(resolve(book))
+if (book) {
+  // A copy, as the app can move an opened book into its library.
+  const copy = join(dir, basename(book))
+  copyFileSync(book, copy)
+  args.push(copy)
+}
 const app = spawn(exe, args, { detached: true, stdio: 'ignore' })
 app.on('error', (error) => fail(`Can't start ${exe}: ${error.message}`))
 app.on('exit', () => fail('The copy closed at once: another test copy is running and took the launch. Stop that one first.'))

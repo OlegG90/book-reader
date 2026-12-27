@@ -15,6 +15,8 @@ copy has an identifier of its own and starts with the clouds and the catalogs tu
    npx tauri build --no-bundle --config .claude/skills/run-breader/test.conf.json -- --profile fast
    ```
 
+   It replaces the maintainer's own `npm run build:fast` exe, if there is one: say so when you are done.
+
 2. **Start** it with a data folder in the scratchpad, never one with the maintainer's data:
 
    ```
@@ -24,6 +26,11 @@ copy has an identifier of its own and starts with the clouds and the catalogs tu
    The script refuses a build without the test identifier and turns off every optional module except the
    formats. `--with folder,tools` keeps some on: `folder`, `organize`, `progress-sync`, `tools`. The library
    is `lib` in the data folder; choose another only inside the scratchpad.
+   It opens a copy of the book, and refuses a data folder that it didn't make.
+
+   **Never press Disconnect in Settings › Sync, and never turn modules on in Settings › Modules.** The copy
+   still sees the maintainer's cloud logins: Disconnect works with its module off and deletes the login for
+   the real app too.
 3. **Check** the window with computer use (it is called *Breader*; grant it by the exe's path). Use the
    sample books, or made-up ones.
 4. **Stop** it by the process number the script printed: `node -e "process.kill(<number>)"`. Closing the library
