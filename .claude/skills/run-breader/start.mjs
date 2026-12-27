@@ -1,0 +1,55 @@
+// Starts the test build of Book Reader on data of its own, away from the
+// reader's running app, clouds and catalogs. See SKILL.md beside this file.
+//   node start.mjs <data folder> [book] [--with folder,tools]
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+
+const root = fileURLToPath(new URL('../../../', import.meta.url))
+const exe = join(root, 'src-tauri/target/fast/breader.exe')
+// The modules a test may turn on. The others reach the logins every copy
+// shares, the network or the registry.
+const ALLOWED = ['folder', 'organize', 'progress-sync', 'tools']
+
+function fail(message) {
+  console.error(message)
+  process.exit(1)
+}
+
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { with: { type: 'string', default: '' } } })
+const [folder, book] = positionals
+if (!folder) fail('Usage: node start.mjs <data folder> [book] [--with folder,tools]')
+
+const wanted = values.with.split(',').filter(Boolean)
+const refused = wanted.filter((name) => !ALLOWED.includes(name))
+if (refused.length) fail(`Not for a test copy: ${refused.join(', ')}. Allowed: ${ALLOWED.join(', ')}`)
+
+const { identifier } = JSON.parse(readFileSync(new URL('test.conf.json', import.meta.url), 'utf8'))
+if (!existsSync(exe)) fail(`No test build at ${exe}: build it first, see SKILL.md`)
+if (!readFileSync(exe).includes(identifier)) fail(`${exe} is not a test build: its identifier isn't ${identifier}`)
+if (book && !existsSync(book)) fail(`No book at ${book}`)
+
+// Read from the source, so that a module added later starts turned off.
+const source = readFileSync(join(root, 'src-tauri/src/modules.rs'), 'utf8')
+const capabilities = [...source.matchAll(/pub const \w+: &str = "(capability:[\w-]+)"/g)].map((match) => match[1])
+if (!capabilities.length) fail('Found no modules in modules.rs: has it changed?')
+
+const dir = resolve(folder)
+const file = join(dir, 'breader.json')
+const state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+if (state.sources?.length) fail(`${file} has catalogs in it: use another folder`)
+state.settings = { ...state.settings, disabledModules: capabilities.filter((id) => !wanted.includes(id.replace('capability:', ''))) }
+mkdirSync(dir, { recursive: true })
+writeFileSync(file, JSON.stringify(state, null, 2))
+
+const args = ['--data-dir', dir]
+if (book) args.push(resolve(book))
+const app = spawn(exe, args, { detached: true, stdio: 'ignore' })
+app.on('error', (error) => fail(`Can't start ${exe}: ${error.message}`))
+app.on('exit', () => fail('The copy closed at once: another test copy is running and took the launch. Stop that one first.'))
+setTimeout(() => {
+  console.log(`Running, process ${app.pid}, data in ${dir}\nOff: ${state.settings.disabledModules.join(', ')}`)
+  process.exit(0)
+}, 3000)
