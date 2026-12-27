@@ -42,7 +42,28 @@ Anything that needs a cloud, a catalog or a phone is the maintainer's to check; 
 
 ## Two devices
 
-To test sync, copy the first build from `src-tauri/target/fast/breader.exe` into the scratchpad, then build
-again with a config of your own there, whose identifier is `com.olegg90.bookreader.test2`. Start the first
-with `--exe <the copy>` and the second as usual, each with its own data folder and
-`--with folder,progress-sync`, and connect both to one folder in the scratchpad.
+Two copies sync through a folder in the scratchpad, `<store>` below, that stands for the cloud.
+
+1. Copy the build from `src-tauri/target/fast/breader.exe` into the scratchpad as `breader-one.exe`. Build again
+   with a config of your own there, whose identifier is `com.olegg90.bookreader.test2`, and copy that one as
+   `breader-two.exe`: copies with one identifier can't run side by side.
+2. Put a sample book into `<data one>/lib`, then start the first copy:
+
+   ```
+   node .claude/skills/run-breader/start.mjs <data one> --store <store> --exe <scratchpad>/breader-one.exe
+   ```
+
+   `--store` connects the folder and turns on `folder` and `progress-sync`. Within seconds `<store>` holds a
+   `book-…` file. When it doesn't, look at the next comparison: they come at the start, after a scan that found
+   books come or go, and every 10 minutes.
+3. Start the second copy the same way, with `<data two>` and `breader-two.exe`. The book lands in
+   `<data two>/lib`.
+4. **A position** goes to the store when a book's window closes, not when the process is killed. Stop the first
+   copy, start it again with the book after `<data one>`, and close the window as a reader does, from
+   PowerShell: `(Get-Process -Id <number>).CloseMainWindow()`. `<store>` gets a `positions-…` file.
+5. The second copy takes positions at its start: stop it, start it again, and look at `positions` in its
+   `breader.json`.
+
+The script puts an empty list of books into a new `<store>`, since the app uploads no library book to a store
+that has none. To check the first upload to an empty cloud itself, delete that list while no copy runs and
+connect the folder in `breader.json` (`syncStores.folder`) without `--store`, with `--with folder,progress-sync`.

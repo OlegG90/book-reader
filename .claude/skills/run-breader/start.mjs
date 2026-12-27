@@ -1,8 +1,8 @@
 // Starts the test build of Book Reader on data of its own, away from the
 // reader's running app, clouds and catalogs. See SKILL.md beside this file.
-//   node start.mjs <data folder> [book] [--with folder,tools] [--exe <copy of a test build>]
+//   node start.mjs <data folder> [book] [--with folder,tools] [--store <folder>] [--exe <copy of a test build>]
 import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -18,12 +18,13 @@ function fail(message) {
   process.exit(1)
 }
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { with: { type: 'string', default: '' }, exe: { type: 'string' } } })
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { with: { type: 'string', default: '' }, store: { type: 'string' }, exe: { type: 'string' } } })
 const exe = resolve(values.exe ?? join(root, 'src-tauri/target/fast/breader.exe'))
 const [folder, book] = positionals
-if (!folder) fail('Usage: node start.mjs <data folder> [book] [--with folder,tools] [--exe <copy of a test build>]')
+if (!folder) fail('Usage: node start.mjs <data folder> [book] [--with folder,tools] [--store <folder>] [--exe <copy of a test build>]')
 
 const wanted = values.with.split(',').filter(Boolean)
+if (values.store) wanted.push('folder', 'progress-sync')
 const refused = wanted.filter((name) => !ALLOWED.includes(name))
 if (refused.length) fail(`Not for a test copy: ${refused.join(', ')}. Allowed: ${ALLOWED.join(', ')}`)
 
@@ -51,6 +52,16 @@ state.settings = { ...state.settings, disabledModules: off }
 // Without one the app offers the library of the maintainer's own fast build.
 state.library ??= join(dir, 'lib')
 mkdirSync(state.library, { recursive: true })
+if (values.store) {
+  // As Settings > Sync keeps the folder it connects.
+  state.syncStores = { ...state.syncStores, folder: resolve(values.store) }
+  mkdirSync(values.store, { recursive: true })
+  // The app uploads no library book to a store without a list of books, so a
+  // new folder gets an empty one. Goes once the app starts such a list itself.
+  if (!readdirSync(values.store).some((name) => name.startsWith('books-'))) {
+    writeFileSync(join(values.store, 'books-0000000000000000.json'), '{"version":1,"books":{}}')
+  }
+}
 writeFileSync(mark, '')
 writeFileSync(file, JSON.stringify(state, null, 2))
 
