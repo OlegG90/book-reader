@@ -1,6 +1,6 @@
 // Starts the test build of Book Reader on data of its own, away from the
 // reader's running app, clouds and catalogs. See SKILL.md beside this file.
-//   node start.mjs <data folder> [book] [--with folder,tools]
+//   node start.mjs <data folder> [book] [--with folder,tools] [--exe <copy of a test build>]
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
-const exe = join(root, 'src-tauri/target/fast/breader.exe')
 // The modules a test may turn on. The others reach the logins every copy
 // shares, the network or the registry.
 const ALLOWED = ['folder', 'organize', 'progress-sync', 'tools']
@@ -18,9 +17,10 @@ function fail(message) {
   process.exit(1)
 }
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { with: { type: 'string', default: '' } } })
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { with: { type: 'string', default: '' }, exe: { type: 'string' } } })
+const exe = resolve(values.exe ?? join(root, 'src-tauri/target/fast/breader.exe'))
 const [folder, book] = positionals
-if (!folder) fail('Usage: node start.mjs <data folder> [book] [--with folder,tools]')
+if (!folder) fail('Usage: node start.mjs <data folder> [book] [--with folder,tools] [--exe <copy of a test build>]')
 
 const wanted = values.with.split(',').filter(Boolean)
 const refused = wanted.filter((name) => !ALLOWED.includes(name))
@@ -41,7 +41,9 @@ const file = join(dir, 'breader.json')
 const state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
 if (state.sources?.length) fail(`${file} has catalogs in it: use another folder`)
 state.settings = { ...state.settings, disabledModules: capabilities.filter((id) => !wanted.includes(id.replace('capability:', ''))) }
-mkdirSync(dir, { recursive: true })
+// Without one the app offers the library of the maintainer's own fast build.
+state.library ??= join(dir, 'lib')
+mkdirSync(state.library, { recursive: true })
 writeFileSync(file, JSON.stringify(state, null, 2))
 
 const args = ['--data-dir', dir]

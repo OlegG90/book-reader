@@ -23,15 +23,19 @@ copy has an identifier of its own and starts with the clouds and the catalogs tu
 
    The script refuses a build without the test identifier and turns off every optional module except the
    formats. `--with folder,tools` keeps some on: `folder`, `organize`, `progress-sync`, `tools`. The library
-   of a new data folder is `src-tauri/.dev-data/fast/lib`; choose another only inside the scratchpad.
+   is `lib` in the data folder; choose another only inside the scratchpad.
 3. **Check** the window with computer use (it is called *Breader*; grant it by the exe's path). Use the
    sample books, or made-up ones.
-4. **Stop** it by the process number the script printed: `taskkill /PID <number> /T /F`. Closing the library
+4. **Stop** it by the process number the script printed: `node -e "process.kill(<number>)"`. Closing the library
    window may leave the app in the tray. Never stop `breader` by its name: that is the maintainer's app too.
 5. **Look** at `breader.json` in the data folder: no `sources` in it, or the copy reached the catalogs. Tell
    the maintainer at once if it did.
 
 Anything that needs a cloud, a catalog or a phone is the maintainer's to check; say so in the pull request.
 
-To test sync between two devices, build a second copy with another identifier and give each copy its own data
-folder, with only `folder` and `progress-sync` on and the store in the scratchpad.
+## Two devices
+
+To test sync, copy the first build from `src-tauri/target/fast/breader.exe` into the scratchpad, then build
+again with a config of your own there, whose identifier is `com.olegg90.bookreader.test2`. Start the first
+with `--exe <the copy>` and the second as usual, each with its own data folder and
+`--with folder,progress-sync`, and connect both to one folder in the scratchpad.
