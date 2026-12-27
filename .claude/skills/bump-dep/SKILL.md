@@ -27,19 +27,15 @@ rules. One dependency per pull request.
 
 ## reader-core
 
-npm won't move an installed git dependency to another tag, so take it out first:
-
-```
-npm uninstall reader-core
-npm install git+https://github.com/OlegG90/reader-core.git#vX.Y.Z
-```
+npm won't move an installed git dependency to another tag: uninstall it first, with the commands in `AGENTS.md`,
+*reader-core*.
 
 - The diff should be `package.json` and `package-lock.json`, with only reader-core's entries changed. Other packages
   that moved with it: put them back.
 - Simple Reader uses the package too. When the way positions are written changes, both apps move together: say so
   to the maintainer.
 - Tests run without layout. A change in pages, touch or appearance is looked at in the app: on Windows with the
-  `run-breader` skill, on the phone with the APK of the pull request.
+  `run-breader` skill, on the phone with the APK that the push of the branch built, before the pull request.
 
 ## SyncKit
 
@@ -60,9 +56,10 @@ cargo update -p synckit
 
 The crates and the npm packages move together, or the build stops: the commands are in `AGENTS.md`, *Tauri*.
 
-- `cargo tree -i zbus --target all`: once it is 6.9 or newer, the exception in `src-tauri/.cargo/audit.toml` goes.
-- It brings new window and WebView libraries. Look at the app on Windows, and on the phone at the Back button
-  too, before a release.
+- `cargo tree -i zbus --target all`: once every zbus there is 6.9 or newer, the exception in
+  `src-tauri/.cargo/audit.toml` goes.
+- It brings new window and WebView libraries. Before the pull request, look at the app on Windows and, with the
+  APK that the push of the branch built, on the phone, at the Back button too.
 
 ## After
 
