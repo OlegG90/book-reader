@@ -56,8 +56,7 @@ if (values.store) {
   const shared = resolve(values.store)
   mkdirSync(shared, { recursive: true })
   // Marks the folder as a test one, so that a real sync folder is never taken.
-  // It is an empty list of books (BookManifest in cloud.rs), as the app
-  // uploads no library book to a store without one: a bug, ticket 033.
+  // It is an empty list of books, which the app reads as any device's.
   const list = join(shared, 'books-0000000000000000.json')
   if (!existsSync(list)) {
     if (readdirSync(shared).length) fail(`${shared} has files that aren't from a test: use another folder`)
