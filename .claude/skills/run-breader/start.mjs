@@ -12,6 +12,7 @@ const root = fileURLToPath(new URL('../../../', import.meta.url))
 // shares, the network or the registry.
 const ALLOWED = ['folder', 'organize', 'progress-sync', 'tools']
 
+/** Says why the copy can't be started, and stops. */
 function fail(message) {
   console.error(message)
   process.exit(1)
@@ -33,14 +34,17 @@ if (book && !existsSync(book)) fail(`No book at ${book}`)
 
 // Read from the source, so that a module added later starts turned off.
 const source = readFileSync(join(root, 'src-tauri/src/modules.rs'), 'utf8')
-const capabilities = [...source.matchAll(/pub const \w+: &str = "(capability:[\w-]+)"/g)].map((match) => match[1])
-if (!capabilities.length) fail('Found no modules in modules.rs: has it changed?')
+const capabilities = [...source.matchAll(/pub const \w+: &str = "capability:([\w-]+)"/g)].map((match) => match[1])
+// One missed here would stay on.
+if (!capabilities.length || capabilities.length !== source.split('"capability:').length - 1) fail("Can't read the modules in modules.rs: has it changed?")
+
+const off = capabilities.filter((name) => !wanted.includes(name)).map((name) => `capability:${name}`)
 
 const dir = resolve(folder)
 const file = join(dir, 'breader.json')
 const state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
 if (state.sources?.length) fail(`${file} has catalogs in it: use another folder`)
-state.settings = { ...state.settings, disabledModules: capabilities.filter((id) => !wanted.includes(id.replace('capability:', ''))) }
+state.settings = { ...state.settings, disabledModules: off }
 // Without one the app offers the library of the maintainer's own fast build.
 state.library ??= join(dir, 'lib')
 mkdirSync(state.library, { recursive: true })
@@ -52,6 +56,6 @@ const app = spawn(exe, args, { detached: true, stdio: 'ignore' })
 app.on('error', (error) => fail(`Can't start ${exe}: ${error.message}`))
 app.on('exit', () => fail('The copy closed at once: another test copy is running and took the launch. Stop that one first.'))
 setTimeout(() => {
-  console.log(`Running, process ${app.pid}, data in ${dir}\nOff: ${state.settings.disabledModules.join(', ')}`)
+  console.log(`Running, process ${app.pid}, data in ${dir}\nOff: ${off.join(', ')}`)
   process.exit(0)
 }, 3000)
