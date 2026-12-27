@@ -1,0 +1,10 @@
+# Advisories `cargo audit` lets through (audit.yml), each with the reason and
+# when it goes. Every other vulnerability still fails the run.
+[advisories]
+ignore = [
+    # zbus 5: a D-Bus message can cut a program off from the bus. Only builds
+    # for Linux use zbus, and the app is built for Windows and Android. The fix
+    # is in 6.9.0, which tauri-plugin-opener and tauri-plugin-single-instance
+    # don't take yet: remove this once both do.
+    "RUSTSEC-2026-0724",
+]
