@@ -314,38 +314,38 @@ fn write_positions(store: &dyn CloudStore, local: &HashMap<String, Position>, de
 
 /// What every device recorded about each book, the latest event winning: an
 /// upload, or a removal from the clouds (`removed`). `None` when no device
-/// ever uploaded a book. Another device's broken manifest is passed over.
+/// ever uploaded a book, or every manifest is broken: a broken one is passed over.
 fn all_books(bound: &Bound) -> Result<Option<HashMap<String, BookRecord>>, SyncError> {
     synckit::members(bound, &books_layout(), &BooksFile)?.map(book_records).transpose()
 }
 
-/// Every book the cloud knows, removed ones included (`removed` set): `None`
-/// when no book was ever uploaded, an error when the cloud could not be read
-/// (never mistaken for an empty one).
-pub fn book_events(store: &dyn CloudStore) -> Result<Option<HashMap<String, BookRecord>>, SyncError> {
-    all_books(&Bound::of(store)?)
+/// Every book the cloud knows, removed ones included (`removed` set): empty
+/// when no device wrote a manifest yet, an error when the cloud, or every
+/// manifest in it, could not be read (never mistaken for an empty one).
+pub fn book_events(store: &dyn CloudStore) -> Result<HashMap<String, BookRecord>, SyncError> {
+    if let Some(books) = all_books(&Bound::of(store)?)? {
+        return Ok(books);
+    }
+    // SYNCKIT-CANDIDATE: `members` answers the same for a store with no file of
+    // the dataset and for one whose files are all broken.
+    match books_layout().files(&store.list("")?).is_empty() {
+        true => Ok(HashMap::new()),
+        false => Err(SyncError::data(format!("The lists of books in {} are broken.", store.label()))),
+    }
 }
 
-/// The books the cloud holds now (removed ones left out); `None` and errors
+/// The books the cloud holds now (removed ones left out); empty and errors
 /// as in `book_events`.
-pub fn manifest(store: &dyn CloudStore) -> Result<Option<HashMap<String, BookRecord>>, SyncError> {
-    Ok(book_events(store)?.map(|mut books| {
-        books.retain(|_, record| record.removed.is_none());
-        books
-    }))
+pub fn manifest(store: &dyn CloudStore) -> Result<HashMap<String, BookRecord>, SyncError> {
+    let mut books = book_events(store)?;
+    books.retain(|_, record| record.removed.is_none());
+    Ok(books)
 }
 
-/// Every book the cloud knows, removed ones included: none for a cloud no
-/// device wrote a list of books to yet. `None` when the cloud couldn't be read,
-/// or none of the lists it has (the failure goes to the settings), so it is
-/// never taken for an empty one.
+/// Every book the cloud knows, as in `book_events`; `None` when it could not
+/// be read (the failure goes to the settings).
 pub fn book_manifest(store: &dyn CloudStore) -> Option<HashMap<String, BookRecord>> {
-    let read = book_events(store).and_then(|books| match books {
-        Some(books) => Ok(books),
-        None if books_layout().files(&store.list("")?).is_empty() => Ok(HashMap::new()),
-        None => Err(SyncError::data(format!("The lists of books in {} are broken.", store.label()))),
-    });
-    settle(store, read).ok()
+    settle(store, book_events(store)).ok()
 }
 
 /// Every device's file of a layout in the cloud, whole, by name; `None` when
@@ -913,8 +913,8 @@ mod tests {
         remove_book(&cloud, "pc", "fp", &book_record("Book.epub")).unwrap();
         let mine = parse_manifest(&cloud.get("books-pc.json").unwrap().unwrap()).unwrap();
         assert!(mine["fp"].removed.is_some(), "the removal is in this device's manifest");
-        assert!(book_events(&cloud).unwrap().unwrap()["fp"].removed.is_some());
-        assert_eq!(manifest(&cloud).unwrap(), Some(HashMap::new()));
+        assert!(book_events(&cloud).unwrap()["fp"].removed.is_some());
+        assert!(manifest(&cloud).unwrap().is_empty());
     }
 
     #[test]
@@ -947,7 +947,7 @@ mod tests {
         // The positions file is written from what this device keeps, so the
         // caller must add what moved: here it doesn't, and the position goes.
         assert!(!remote_positions(&cloud).unwrap().contains_key("only"));
-        assert!(manifest(&cloud).unwrap().unwrap().contains_key("fp"), "its book stays in the clouds");
+        assert!(manifest(&cloud).unwrap().contains_key("fp"), "its book stays in the clouds");
     }
 
     /// A cloud whose every file call fails with `kind`.
