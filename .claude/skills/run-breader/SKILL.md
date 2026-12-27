@@ -42,7 +42,32 @@ Anything that needs a cloud, a catalog or a phone is the maintainer's to check; 
 
 ## Two devices
 
-To test sync, copy the first build from `src-tauri/target/fast/breader.exe` into the scratchpad, then build
-again with a config of your own there, whose identifier is `com.olegg90.bookreader.test2`. Start the first
-with `--exe <the copy>` and the second as usual, each with its own data folder and
-`--with folder,progress-sync`, and connect both to one folder in the scratchpad.
+Two copies sync through a folder in the scratchpad, `<store>` below, that stands for the cloud.
+
+1. Copy the build from `src-tauri/target/fast/breader.exe` into the scratchpad as `breader-one.exe`. Build again
+   with a config of your own there, whose identifier is `com.olegg90.bookreader.test2`, and copy that one as
+   `breader-two.exe`: copies with one identifier can't run side by side.
+2. Put a sample book into `<data one>/lib`, then start the first copy:
+
+   ```
+   node .claude/skills/run-breader/start.mjs <data one> --store <store> --exe <scratchpad>/breader-one.exe
+   ```
+
+   `--store` connects the folder and turns on `folder` and `progress-sync`. It refuses a folder with files that
+   aren't from a test. Within seconds `<store>` holds a `book-…` file. When it doesn't, look at the next
+   comparison: they come at the start, after a scan of the library, and every 10 minutes.
+3. Start the second copy the same way, with `<data two>` and `breader-two.exe`. The book lands in
+   `<data two>/lib`.
+4. **A position** goes to the store when a book's window closes, and once a minute while reading; killing the
+   process sends nothing. Stop the first copy, start it again as in step 2 with the book after `<data one>`
+   (opening a new book is enough, no page has to be turned), and close the window as a reader does, from
+   PowerShell: `(Get-Process -Id <number>).CloseMainWindow()`. `<store>` gets a `positions-…` file.
+5. The second copy takes positions at its start, and when its window comes back to the front: stop it, start it
+   again as in step 3, and look at `positions` in its `breader.json`.
+
+Give `--store` at every start: without it the copy starts with sync off.
+
+The script puts an empty list of books into a new `<store>`, to get around a bug (ticket 033): the app uploads no
+library book to a store that has no list yet. So a test with `--store` doesn't show the first upload to an empty
+cloud. To check that, delete the list while no copy runs, connect the folder in `breader.json`
+(`syncStores.folder`), and start without `--store`, with `--with folder,progress-sync`.
