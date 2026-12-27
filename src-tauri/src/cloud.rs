@@ -323,14 +323,11 @@ fn all_books(bound: &Bound) -> Result<Option<HashMap<String, BookRecord>>, SyncE
 /// when no device wrote a manifest yet, an error when the cloud, or every
 /// manifest in it, could not be read (never mistaken for an empty one).
 pub fn book_events(store: &dyn CloudStore) -> Result<HashMap<String, BookRecord>, SyncError> {
-    if let Some(books) = all_books(&Bound::of(store)?)? {
-        return Ok(books);
-    }
-    // SYNCKIT-CANDIDATE: `members` answers the same for a store with no file of
-    // the dataset and for one whose files are all broken.
-    match books_layout().files(&store.list("")?).is_empty() {
-        true => Ok(HashMap::new()),
-        false => Err(SyncError::data(format!("The lists of books in {} are broken.", store.label()))),
+    let read = synckit::read_members(&Bound::of(store)?, &books_layout(), &BooksFile)?;
+    match (read.records, read.passed_over.into_iter().next()) {
+        (Some(members), _) => book_records(members),
+        (None, Some((_, why))) => Err(SyncError::data(why.message)),
+        (None, None) => Ok(HashMap::new()),
     }
 }
 
