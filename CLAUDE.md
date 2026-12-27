@@ -3,8 +3,9 @@
 ## Claude Code
 
 - Talk to the maintainer in Ukrainian; everything written into the repository stays in English.
-- Step 5 of the workflow is `/code-review` against `main` (Standards and Spec, with the spec in
-  `docs/spec.md`), and step 6 is `/simplify`. Tell their sub-agents that the project uses no formatters.
+- Step 5 of the workflow is `/code-review` against `main` for bugs and `/spec-review` against `main` for the
+  repository's rules and the spec (`docs/spec.md`); step 6 is `/simplify`. Tell their sub-agents that the
+  project uses no formatters.
 - Sub-agents and parallel sessions never switch branches in a shared checkout; work that needs its own
   branch gets its own worktree.
 - Installing tools or packages needs the maintainer's approval. The maintainer types passwords into the
@@ -17,9 +18,11 @@
   SyncKit, keep the workaround here and draft the issue with the `synckit-steward` agent; give it the
   need as a capability, with the app's context only as an example. The maintainer's local settings deny edits
   to SyncKit's checkout and Cargo's copy of it.
+- Start the desktop app for a check with the `run-breader` skill, never with `--data-dir` alone.
 - Checking the desktop app: computer use knows the dev build as **Breader** (grant it by the exe path
-  `src-tauri/target/debug/breader.exe`). Windows' Click to Do overlay can take focus; bring the app
-  forward again with `open_application`. The keyboard layout may be Ukrainian.
+  `src-tauri/target/debug/breader.exe`, or `target/fast` for a test copy). Windows' Click to Do
+  overlay can take focus; bring the app forward again with `open_application`. The keyboard layout may be
+  Ukrainian.
 
 ## Project notes (Obsidian)
 
