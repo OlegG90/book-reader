@@ -53,7 +53,7 @@ Two copies sync through a folder in the scratchpad, `<store>` below, that stands
    node .claude/skills/run-breader/start.mjs <data one> --store <store> --exe <scratchpad>/breader-one.exe
    ```
 
-   `--store` connects the folder and turns on `folder` and `progress-sync`. Within seconds `<store>` holds a
+   `--store` connects the folder and turns on `folder` and `progress-sync`. It refuses a folder with files that aren't from a test. Within seconds `<store>` holds a
    `book-…` file. When it doesn't, look at the next comparison: they come at the start, after a scan that found
    books come or go, and every 10 minutes.
 3. Start the second copy the same way, with `<data two>` and `breader-two.exe`. The book lands in

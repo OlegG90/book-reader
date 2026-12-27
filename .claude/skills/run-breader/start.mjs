@@ -53,14 +53,18 @@ state.settings = { ...state.settings, disabledModules: off }
 state.library ??= join(dir, 'lib')
 mkdirSync(state.library, { recursive: true })
 if (values.store) {
-  // As Settings > Sync keeps the folder it connects.
-  state.syncStores = { ...state.syncStores, folder: resolve(values.store) }
-  mkdirSync(values.store, { recursive: true })
+  const shared = resolve(values.store)
+  mkdirSync(shared, { recursive: true })
   // The app uploads no library book to a store without a list of books, so a
-  // new folder gets an empty one. Goes once the app starts such a list itself.
-  if (!readdirSync(values.store).some((name) => name.startsWith('books-'))) {
-    writeFileSync(join(values.store, 'books-0000000000000000.json'), '{"version":1,"books":{}}')
+  // new folder gets an empty one. It also marks the folder as a test one, so
+  // that a real sync folder is never taken.
+  const list = join(shared, 'books-0000000000000000.json')
+  if (!existsSync(list)) {
+    if (readdirSync(shared).length) fail(`${shared} has files that aren't from a test: use another folder`)
+    writeFileSync(list, '{"version":1,"books":{}}')
   }
+  // As Settings > Sync keeps the folder it connects.
+  state.syncStores = { ...state.syncStores, folder: shared }
 }
 writeFileSync(mark, '')
 writeFileSync(file, JSON.stringify(state, null, 2))
