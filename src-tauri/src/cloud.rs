@@ -342,18 +342,70 @@ pub fn book_manifest(store: &dyn CloudStore) -> Option<HashMap<String, BookRecor
 }
 
 /// Every device's file of a layout in the cloud, whole, by name; `None` when
-/// the cloud couldn't be read whole (its failure goes to the settings).
+/// the cloud couldn't be read whole (its failure goes to the settings). A file
+/// that went after the listing is empty, as a broken one: what it said isn't known.
 pub fn device_files(store: &dyn CloudStore, layout: &Layout) -> Option<HashMap<String, Vec<u8>>> {
     let read = store.ready().and_then(|()| {
         let mut files = HashMap::new();
         for name in layout.files(&store.list("")?) {
-            if let Some(body) = store.get(&name)? {
-                files.insert(name, body);
-            }
+            let body = store.get(&name)?.unwrap_or_default();
+            files.insert(name, body);
         }
         Ok(files)
     });
     settle(store, read).ok()
+}
+
+/// A cloud's files as `device_files` read them, for SyncKit to merge: the app
+/// then judges the same bytes, without asking the cloud again. Only for reading.
+pub struct ReadFiles<'a> {
+    pub cloud: &'a dyn CloudStore,
+    /// `None` when the cloud couldn't be read.
+    pub files: Option<HashMap<String, Vec<u8>>>,
+}
+
+impl synckit::Store for ReadFiles<'_> {
+    /// The cloud's id.
+    fn id(&self) -> &'static str {
+        self.cloud.id()
+    }
+
+    /// The cloud's name, for messages.
+    fn label(&self) -> &'static str {
+        self.cloud.label()
+    }
+
+    /// Nothing is asked of the network any more.
+    fn caps(&self) -> synckit::Caps {
+        synckit::Caps { conditional: synckit::Conditional::None, quota: false, needs_network: false }
+    }
+
+    /// Every file that was read; fails when the cloud couldn't be.
+    fn list(&self, _dir: &str) -> Result<Vec<synckit::Entry>, StoreError> {
+        let files = self.files.as_ref().ok_or_else(|| StoreError::new(synckit::Kind::Offline, format!("{} couldn't be read", self.label())))?;
+        Ok(files.iter().map(|(name, body)| synckit::Entry { name: name.clone(), revision: None, size: body.len() as u64 }).collect())
+    }
+
+    /// A file's bytes as they were read.
+    fn get(&self, path: &str) -> Result<(Vec<u8>, Revision), StoreError> {
+        let body = self.files.as_ref().and_then(|files| files.get(path)).ok_or_else(|| StoreError::new(synckit::Kind::NotFound, format!("{path} is not in {}", self.label())))?;
+        Ok((body.clone(), Revision::of_content(body)))
+    }
+
+    /// Never written through this.
+    fn put(&self, _path: &str, _data: &[u8], _when: Precondition) -> Result<Revision, StoreError> {
+        Err(StoreError::new(synckit::Kind::Unsupported, "These files are only for reading".to_string()))
+    }
+
+    /// Never deleted through this.
+    fn delete(&self, _path: &str, _when: Precondition) -> Result<(), StoreError> {
+        Err(StoreError::new(synckit::Kind::Unsupported, "These files are only for reading".to_string()))
+    }
+
+    /// Space is asked of the cloud elsewhere.
+    fn quota(&self) -> Result<Option<synckit::Quota>, StoreError> {
+        Ok(None)
+    }
 }
 
 /// Writes this device's own file of a layout, under its `own` name.
