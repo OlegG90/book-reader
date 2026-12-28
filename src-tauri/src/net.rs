@@ -400,8 +400,9 @@ mod tests {
 
     #[test]
     fn a_closed_port_and_an_unknown_name_are_told_apart() {
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        assert!(landing(&format!("http://{closed}/")).unwrap_err().starts_with("Nothing answers"));
+        // A port the system never hands out: one just freed can go to another test's server.
+        let closed = landing("http://127.0.0.1:1/").unwrap_err();
+        assert!(closed.starts_with("Nothing answers"), "{closed}");
         // A name that never exists (RFC 6761).
         assert!(landing("http://books.invalid/").unwrap_err().starts_with("books.invalid wasn't found"));
     }
