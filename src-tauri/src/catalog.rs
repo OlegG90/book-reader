@@ -158,8 +158,8 @@ pub fn feed(source: &Source, url: Option<&str>) -> Result<Feed, String> {
         .map_err(|_| format!("{} didn't send an {} page: is {} its address?", source.name, source.version.label(), source.url))
 }
 
-/// The source's search URL template: in its start page, or for OPDS 1.x in
-/// the OpenSearch description that page links to.
+/// The source's search URL template: in its start page, or in the OpenSearch
+/// description that page links to (OPDS 1.x).
 pub fn search_template(source: &Source) -> Result<String, String> {
     let description = match feed(source, None)?.search {
         Some(Search::Description(url)) => url,

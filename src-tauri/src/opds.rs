@@ -78,7 +78,7 @@ pub struct Feed {
 pub enum Search {
     /// The address of an OpenSearch description, which has the template (1.x).
     Description(String),
-    /// The search address's template itself (2.0).
+    /// The search address's template itself (2.0, and some 1.x feeds).
     Template(String),
 }
 
@@ -231,10 +231,17 @@ pub fn parse_feed(xml: &str, url: &str) -> io::Result<Feed> {
                 (1, "entry") => draft = Some(Draft::default()),
                 (1, "link") => {
                     let rel = attr(e, "rel").unwrap_or_default();
-                    let href = attr(e, "href").and_then(|h| resolve(&base, &h));
+                    let raw = attr(e, "href");
+                    let href = raw.as_deref().and_then(|h| resolve(&base, h));
                     match rel.as_str() {
                         "next" => feed.next = href,
-                        "search" => feed.search = href.map(Search::Description),
+                        "search" => {
+                            let found = raw.and_then(|h| search_link(&base, &h));
+                            // CWA gives both kinds: the description is the standard one.
+                            if feed.search.is_none() || matches!(found, Some(Search::Description(_))) {
+                                feed.search = found;
+                            }
+                        }
                         "alternate" if attr(e, "type").is_some_and(|t| t.starts_with("application/opds+json")) => feed.alternate = href,
                         _ => {}
                     }
@@ -285,6 +292,26 @@ pub fn parse_feed(xml: &str, url: &str) -> io::Result<Feed> {
     Ok(feed)
 }
 
+/// Where the words go in an OpenSearch template.
+const SEARCH_TERMS: &str = "{searchTerms}";
+
+/// What a feed's search link leads to: the search itself when it has a place
+/// for the words, else the description of it.
+fn search_link(base: &Url, href: &str) -> Option<Search> {
+    if href.contains(SEARCH_TERMS) {
+        return resolve_template(base, href).ok().map(Search::Template);
+    }
+    resolve(base, href).map(Search::Description)
+}
+
+/// A search template made absolute against the address it came from.
+fn resolve_template(base: &Url, template: &str) -> io::Result<String> {
+    // `join` would percent-encode the braces, so resolve around the placeholder.
+    let (before, after) = template.split_once(SEARCH_TERMS).ok_or_else(|| invalid("the search URL has no {searchTerms}"))?;
+    let resolved = base.join(before).map_err(invalid)?;
+    Ok(format!("{resolved}{SEARCH_TERMS}{after}"))
+}
+
 /// The search URL template from an OpenSearch description, with
 /// `{searchTerms}` where the query goes.
 pub fn parse_search_template(xml: &str, url: &str) -> io::Result<String> {
@@ -304,16 +331,19 @@ pub fn parse_search_template(xml: &str, url: &str) -> io::Result<String> {
         }
     })?;
     let template = atom.or(any).ok_or_else(|| invalid("no search URL in the OpenSearch description"))?;
-    // `join` would percent-encode the braces, so resolve around the placeholder.
-    let (before, after) = template.split_once("{searchTerms}").ok_or_else(|| invalid("the search URL has no {searchTerms}"))?;
-    let resolved = base.join(before).map_err(invalid)?;
-    Ok(format!("{resolved}{{searchTerms}}{after}"))
+    resolve_template(&base, &template)
 }
 
 /// A search URL for `query` from a template with `{searchTerms}`.
 pub fn search_url(template: &str, query: &str) -> String {
+    template.replace(SEARCH_TERMS, &encode_query(query))
+}
+
+/// The words of a search as they go into an address, in its path or its query.
+pub(crate) fn encode_query(query: &str) -> String {
     let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
-    template.replace("{searchTerms}", &encoded)
+    // A plus is a space only in a query string; %20 is one everywhere.
+    encoded.replace('+', "%20")
 }
 
 #[cfg(test)]
@@ -405,6 +435,19 @@ mod tests {
     }
 
     #[test]
+    fn a_search_description_goes_before_a_template() {
+        // CWA's start page has both links, in this order.
+        const DESCRIPTION: &str = r#"<link rel="search" href="/opds/osd" type="application/opensearchdescription+xml"/>"#;
+        const TEMPLATE: &str = r#"<link type="application/atom+xml" rel="search" title="Search" href="/opds/search/{searchTerms}" />"#;
+        let search = |links: &str| parse_feed(&format!(r#"<feed xmlns="http://www.w3.org/2005/Atom">{links}</feed>"#), "https://books.example/opds").unwrap().search;
+        let description = Some(Search::Description("https://books.example/opds/osd".into()));
+        assert_eq!(search(&format!("{DESCRIPTION}{TEMPLATE}")), description);
+        assert_eq!(search(&format!("{TEMPLATE}{DESCRIPTION}")), description);
+        assert_eq!(search(TEMPLATE), Some(Search::Template("https://books.example/opds/search/{searchTerms}".into())));
+        assert_eq!(search(""), None);
+    }
+
+    #[test]
     fn search_templates() {
         let osd = r#"<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
             <Url type="text/html" template="/search?q={searchTerms}"/>
@@ -412,6 +455,6 @@ mod tests {
           </OpenSearchDescription>"#;
         let template = parse_search_template(osd, "https://books.example/opds/osd").unwrap();
         assert_eq!(template, "https://books.example/opds/search/{searchTerms}");
-        assert_eq!(search_url(&template, "Франко & co"), "https://books.example/opds/search/%D0%A4%D1%80%D0%B0%D0%BD%D0%BA%D0%BE+%26+co");
+        assert_eq!(search_url(&template, "Франко & co"), "https://books.example/opds/search/%D0%A4%D1%80%D0%B0%D0%BD%D0%BA%D0%BE%20%26%20co");
     }
 }

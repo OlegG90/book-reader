@@ -158,9 +158,7 @@ fn search_template(base: &Url, template: &str) -> Option<String> {
 /// The search address for `query`: its place in the template filled in, and
 /// the other variables (title, author...) left out.
 pub fn search_url(template: &str, query: &str) -> String {
-    let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
-    // A plus is a space only in a query string; %20 is one everywhere.
-    let encoded = encoded.replace('+', "%20");
+    let encoded = crate::opds::encode_query(query);
     let mut parts = template.split('{');
     let mut url = parts.next().unwrap_or_default().to_string();
     for part in parts {
