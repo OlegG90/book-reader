@@ -1672,6 +1672,11 @@ mod tests {
         assert!(state.offer.is_none() && !state.push);
         let state = compare_positions(Some(&here("a", 1_000)), Some(server("b", "pc", 2)), "pc");
         assert!(state.offer.is_none() && !state.push);
+        // Marked as finished without being opened: the place is empty.
+        let state = compare_positions(None, Some(server("", "phone", 2)), "pc");
+        assert!(state.offer.is_some_and(|o| o.cfi.is_empty()));
+        let state = compare_positions(Some(&here("", 3_000)), Some(server("", "pc", 2)), "pc");
+        assert!(state.offer.is_none() && !state.push);
     }
 
     const DOC: &str = "doc";
