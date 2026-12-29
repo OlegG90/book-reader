@@ -687,6 +687,21 @@ pub(crate) fn sync_queue_position(
     queue_jobs(&store, &engine, position_jobs(&ids, &fingerprint, Some(&document), &cfi, fraction))
 }
 
+/// Queues the position saved here for a book the other side lags behind on.
+/// It is the saved one, not the place on screen: a finished book opens at its
+/// old place, or at the start, and stays finished until a page is turned.
+#[tauri::command(async)]
+pub(crate) fn sync_queue_saved(store: State<Store>, engine: State<SyncEngine>, document: String, fingerprint: String) -> CmdResult<()> {
+    let ids = enabled_ids(&store);
+    queue_jobs(&store, &engine, saved_position_jobs(&store, &ids, &BookKey { document: &document, fingerprint: &fingerprint }))
+}
+
+/// The position saved here for a book as jobs for the transports `ids`; none when there is none.
+fn saved_position_jobs(store: &Store, ids: &[&'static str], book: &BookKey) -> Vec<Job> {
+    let saved = store.read(|s| s.positions.get(book.fingerprint).cloned());
+    saved.map_or_else(Vec::new, |p| position_jobs(ids, book.fingerprint, Some(book.document), &p.cfi, p.fraction).collect())
+}
+
 /// The ids of the transports whose modules are on.
 fn enabled_ids(store: &Store) -> Vec<&'static str> {
     transports().into_iter().filter(|t| enabled(store, *t)).map(|t| t.id()).collect()
@@ -890,7 +905,7 @@ fn queue_jobs(store: &Store, engine: &SyncEngine, jobs: impl IntoIterator<Item =
 
 #[cfg(test)]
 mod tests {
-    use super::{book_format_allowed, details_of, device_id, book_transfer_allowed, book_transfer_gate, collect_missing, compare_positions, land_book, merge_remote, missing_cloud_books, pull_all_clouds, pull_book_from_cloud, pull_merged, push_book_to_cloud, safe_relative, sync_source, transports, BookKey, CloudTransport, Kosync, Transport};
+    use super::{book_format_allowed, details_of, device_id, book_transfer_allowed, book_transfer_gate, collect_missing, compare_positions, land_book, merge_remote, missing_cloud_books, pull_all_clouds, pull_book_from_cloud, pull_merged, push_book_to_cloud, safe_relative, saved_position_jobs, sync_source, transports, BookKey, CloudTransport, Kosync, Transport};
     // The clouds' transports, as the app has them.
     #[cfg(feature = "sync")]
     static DROPBOX: CloudTransport<'static> = CloudTransport(&crate::kit_stores::DROPBOX);
@@ -1656,6 +1671,16 @@ mod tests {
         assert!(!state.push);
         let state = compare_positions(None, Some(server("b", "phone", 2)), "pc");
         assert!(state.offer.is_some(), "a book not read here yet");
+    }
+
+    #[test]
+    fn a_position_the_server_lacks_goes_as_it_was_saved() {
+        let (_dir, store) = synced_store(&[]);
+        store.update(|s| { s.positions.insert("fp".into(), Position { cfi: "a".into(), fraction: 1.0, time: 1, by: None }); }).unwrap();
+        let sent = Job::Position { transport: "kosync".into(), fingerprint: "fp".into(), document: "doc".into(), cfi: "a".into(), fraction: 1.0 };
+        let jobs = |fingerprint| saved_position_jobs(&store, &["kosync"], &BookKey { document: "doc", fingerprint });
+        assert_eq!(jobs("fp"), [sent]);
+        assert!(jobs("other").is_empty());
     }
 
     #[test]

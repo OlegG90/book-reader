@@ -152,6 +152,7 @@ pub fn run() {
             sync_cmds::sync_pull,
             sync_cmds::sync_missing_books,
             sync_cmds::sync_queue_position,
+            sync_cmds::sync_queue_saved,
             sync_cmds::mark_finished,
             sync_cmds::sync_remove_from_clouds,
             sync_cmds::sync_removed_books,

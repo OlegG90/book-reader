@@ -21,6 +21,8 @@ export interface BookInfo {
   fileName: string
   fingerprint: string
   position: Position | null
+  /** This time the book opens at its beginning; the saved position stays until the reader moves. */
+  fromStart: boolean
   noSave: boolean
   /** What the bar under the book offers: adding it to the library, or choosing a library first. */
   offer: Offer | null
@@ -90,6 +92,13 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
   let tocView: { element: HTMLElement; setCurrentHref(href: string): void } | null = null
   /** The book is opening: its relocates restore the saved position, they don't move it. */
   let restoring = false
+  /**
+   * The place on screen of a book with a saved position, until the reader moves from it: laying the page
+   * out again, or a touch that turns no page, keeps the saved one. Null from the first move on.
+   */
+  let resting: string | null = null
+  /** The relocate being told of only lays the page out again (the window's size, the fonts); foliate-js calls it "anchor". */
+  let reflow = false
   /** How many opens have started: one overtaken while it loads (Back, another book) drops its book. */
   let opens = 0
   /** A book is loading (a large one takes seconds): no `book` yet, and the library is hidden. */
@@ -161,7 +170,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
         source,
         {
           flow: deps.getSettings().flow,
-          lastLocation: info.position?.cfi,
+          lastLocation: info.fromStart ? undefined : info.position?.cfi,
           style: deps.currentBookStyle(),
           // They count the chapter's pages, and read as pages of the book.
           pageNumbers: false,
@@ -196,6 +205,9 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     // Overtaken while it loaded: the later open shows its own book, or the library.
     if (turn !== opens) return view.destroy()
     book = view
+    resting = info.position ? (book.location ?? '') : null
+    // Captured, to know the reason before BookView passes the place on without it.
+    book.view.renderer.addEventListener('relocate', e => (reflow = (e as CustomEvent<{ reason?: string }>).detail.reason === 'anchor'), { capture: true })
     book.setSwipe(deps.getSettings().swipePages)
     const title = book.title || info.fileName
     deps.setTitle(title)
@@ -276,6 +288,11 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     updateBookmarkButton()
     corrections.moved(fraction)
     if (restoring) return
+    if (resting !== null && (reflow || location.cfi === resting)) {
+      resting = location.cfi
+      return
+    }
+    resting = null
     scheduleSave(location)
     sync.markDirty()
   }

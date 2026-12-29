@@ -24,7 +24,10 @@ use tauri::{Emitter, Manager, State, Window, ipc::Response};
 pub(crate) struct BookInfo {
     file_name: String,
     fingerprint: String,
+    /// The saved position, if there is one.
     position: Option<Position>,
+    /// "From the beginning" in the library: this time it opens there, and the saved position waits.
+    from_start: bool,
     no_save: bool,
     offer: Option<Offer>,
 }
@@ -44,7 +47,6 @@ pub(crate) fn current_book(window: Window, windows: State<ReaderWindows>, store:
     let Launch { file: Some(path), no_save, .. } = windows.get(window.label()) else {
         return Ok(None);
     };
-    // "From the beginning" in the library: this time without the saved position.
     let from_start = windows.take_from_start(window.label());
     let file_name = paths::file_name(&path);
     let fingerprint = fingerprint::fingerprint(&path).map_err(|e| format!("{file_name}: {e}"))?;
@@ -55,9 +57,9 @@ pub(crate) fn current_book(window: Window, windows: State<ReaderWindows>, store:
             Some(root) if !paths::is_inside(root, &path) && !s.declined.contains(&fingerprint) => Some(Offer::Add),
             Some(_) => None,
         };
-        (s.positions.get(&fingerprint).cloned().filter(|_| !from_start), offer)
+        (s.positions.get(&fingerprint).cloned(), offer)
     });
-    Ok(Some(BookInfo { file_name, fingerprint, position, no_save, offer }))
+    Ok(Some(BookInfo { file_name, fingerprint, position, from_start, no_save, offer }))
 }
 
 #[tauri::command(async)]

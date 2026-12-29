@@ -27,8 +27,8 @@ export interface SyncDeps {
 export interface SyncManager {
   /** Asks the sync server whether another device read on, and offers to jump there. */
   pull(): Promise<void>
-  /** Hands the position to the sync engine if it moved and the window remembers it; the engine sends it
-  and retries each transport that fails on its own. */
+  /** Hands the position to the sync engine if it moved, or the saved one if the server lags behind it. Nothing
+  goes while the window remembers no place. The engine sends it and retries each transport that fails on its own. */
   push(): Promise<void>
   /** Jumps to the offered position, falling back to its share read. */
   jump(): Promise<void>
@@ -51,13 +51,16 @@ export function timeAgo(time: number) {
   return days === 1 ? 'yesterday' : `${days} days ago`
 }
 
-/** Keeps the open book's sync offer and whether its position moved since it was last handed to the engine. */
+/** Keeps the open book's sync offer and which position the engine is still to be handed. */
 export function createSyncManager(deps: SyncDeps): SyncManager {
   let offer: SyncOffer | null = null
   /** The open book's id on the sync server; null when it doesn't sync. */
   let document: string | null = null
-  /** The position moved since it was last handed to the engine. */
-  let dirty = false
+  /**
+   * What the engine is still to be handed: the place on screen, as the reader moved, or else the saved
+   * position, as the server has an older one or none.
+   */
+  let owed: 'moved' | 'saved' | null = null
 
   async function pull() {
     if (deps.syncOff()) return
@@ -74,7 +77,7 @@ export function createSyncManager(deps: SyncDeps): SyncManager {
       return null
     })
     if (!state || !deps.book() || document !== synced) return
-    if (state.push) dirty = true
+    if (state.push) owed ??= 'saved'
     if (!state.offer) return
     offer = state.offer
     $('sync-text').textContent = `${offer.device || 'Another device'}, ${timeAgo(offer.time)}: ${Math.round(offer.fraction * 100)}%`
@@ -86,13 +89,16 @@ export function createSyncManager(deps: SyncDeps): SyncManager {
     const location = deps.book()?.view.lastLocation
     const synced = document
     const fingerprint = deps.fingerprint()
-    if (!dirty || !location || !synced || !fingerprint) return
-    dirty = false
+    const handed = owed
+    if (!handed || !location || !synced || !fingerprint) return
+    owed = null
     try {
-      await invoke('sync_queue_position', { document: synced, fingerprint, cfi: location.cfi, fraction: location.fraction })
+      // Without a page turned the place on screen doesn't count: a finished book opens at its old place, and is still finished.
+      if (handed === 'moved') await invoke('sync_queue_position', { document: synced, fingerprint, cfi: location.cfi, fraction: location.fraction })
+      else await invoke('sync_queue_saved', { document: synced, fingerprint })
     } catch (e) {
       // Handed over next time, unless another book has opened meanwhile.
-      if (document === synced) dirty = true
+      if (document === synced && owed !== 'moved') owed = handed
       console.warn('sync:', e)
     }
   }
@@ -122,11 +128,11 @@ export function createSyncManager(deps: SyncDeps): SyncManager {
     jump,
     hide,
     markDirty: () => {
-      dirty = true
+      owed = 'moved'
     },
     reset: () => {
       document = null
-      dirty = false
+      owed = null
       hide()
     },
   }
