@@ -142,21 +142,21 @@ describe('createSyncManager', () => {
   })
 
   describe('jump', () => {
-    /** Takes an offer of CFI "b" at 70% in a two-section book whose `goTo` answers as given; `away` closes the book meanwhile. */
-    const jumped = async (goTo: () => Promise<unknown>, away = false) => {
+    /** Takes an offer of the place `cfi` at 70% in a two-section book whose `goTo` answers as given; `away` closes the book meanwhile. */
+    const jumped = async (goTo: () => Promise<unknown>, away = false, cfi = 'b') => {
       const view = { book: { sections: [{}, {}] }, goTo: vi.fn(goTo), goToFraction: vi.fn(() => Promise.resolve()) }
       let open: BookView | null = { view } as unknown as BookView
       const sync = manager({ book: () => open })
       invokeMock.mockImplementation((command: string) => {
         if (command === 'sync_document') return Promise.resolve('doc1')
-        if (command === 'sync_pull') return Promise.resolve({ offer: { cfi: 'b', fraction: 0.7, device: 'Phone', time: Date.now() }, push: false })
+        if (command === 'sync_pull') return Promise.resolve({ offer: { cfi, fraction: 0.7, device: 'Phone', time: Date.now() }, push: false })
         throw new Error(`unexpected ${command}`)
       })
       await sync.pull()
       const jump = sync.jump()
       if (away) open = null
       await jump
-      expect(view.goTo).toHaveBeenCalledWith('b')
+      expect(view.goTo.mock.calls).toEqual(cfi ? [[cfi]] : [])
       return view.goToFraction.mock.calls
     }
 
@@ -176,6 +176,10 @@ describe('createSyncManager', () => {
 
     it('goes to the share read when the jump fails', async () => {
       expect(await jumped(() => Promise.reject(new Error('no such place')))).toEqual([[0.7]])
+    })
+
+    it('goes to the share read when the offer has no place', async () => {
+      expect(await jumped(() => Promise.resolve({ index: 1 }), false, '')).toEqual([[0.7]])
     })
 
     it('leaves a book closed meanwhile alone', async () => {

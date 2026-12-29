@@ -8,6 +8,7 @@ export const SYNC_EVERY_MS = 60_000
 export const SYNC_ON_CLOSE_MS = 3_000
 
 export interface SyncOffer {
+  /** Empty when the other device knows only the share read (a book marked as finished without being opened). */
   cfi: string
   fraction: number
   device: string
@@ -110,9 +111,11 @@ export function createSyncManager(deps: SyncDeps): SyncManager {
     if (!fell || !book) return
     // The same file on both devices, so the CFI should resolve; the share read is the fallback.
     // foliate-js doesn't reject when it can't: it resolves with nothing, or with a section the book hasn't got.
-    const target = (await book.view.goTo(fell.cfi).catch(() => undefined)) as { index: number } | undefined
-    const { sections } = book.view.book as { sections?: unknown[] }
-    if (target && sections?.[target.index]) return
+    if (fell.cfi) {
+      const target = (await book.view.goTo(fell.cfi).catch(() => undefined)) as { index: number } | undefined
+      const { sections } = book.view.book as { sections?: unknown[] }
+      if (target && sections?.[target.index]) return
+    }
     // Closed meanwhile: there is nothing left to turn.
     if (deps.book() === book) await book.view.goToFraction(fell.fraction)
   }

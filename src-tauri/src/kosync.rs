@@ -38,11 +38,16 @@ pub fn document_id(path: &Path) -> io::Result<String> {
 
 const ACCEPT: &str = "application/vnd.koreader.v1+json";
 
+/// What goes to the server as the place of a book that has none (marked as
+/// finished without being opened): CWA refuses a position whose place is empty.
+const NO_PLACE: &str = "no-place";
+
 /// A reading position as the server keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
-    /// Where in the book: a CFI from Book Reader (KOReader puts its own xpointers here).
+    /// Where in the book: a CFI from Book Reader (KOReader puts its own xpointers here);
+    /// empty when only the share read is known.
     pub progress: String,
     /// Share read, 0–1.
     pub percentage: f64,
@@ -86,15 +91,22 @@ pub fn pull(source: &Source, document: &str) -> Result<Option<Progress>, String>
     let url = format!("{}/syncs/progress/{document}", base(source)?);
     let reply = check(source, net::get(&url, catalog::login(source).as_ref(), Auth::Basic, ACCEPT)?)?;
     let stored: Stored = serde_json::from_slice(&reply.body).map_err(|e| e.to_string())?;
-    let (Some(progress), Some(percentage)) = (stored.progress, stored.percentage) else { return Ok(None) };
-    Ok(Some(Progress {
-        progress,
-        // CWA stores percents; the protocol speaks of a 0–1 share.
-        percentage: if percentage > 1.0 { percentage / 100.0 } else { percentage },
-        device: stored.device.unwrap_or_default(),
-        device_id: stored.device_id.unwrap_or_default(),
-        timestamp: stored.timestamp.unwrap_or_default(),
-    }))
+    Ok(stored.position())
+}
+
+impl Stored {
+    /// The position in the server's answer, if it has one.
+    fn position(self) -> Option<Progress> {
+        let (Some(progress), Some(percentage)) = (self.progress, self.percentage) else { return None };
+        Some(Progress {
+            progress: if progress == NO_PLACE { String::new() } else { progress },
+            // CWA stores percents; the protocol speaks of a 0–1 share.
+            percentage: if percentage > 1.0 { percentage / 100.0 } else { percentage },
+            device: self.device.unwrap_or_default(),
+            device_id: self.device_id.unwrap_or_default(),
+            timestamp: self.timestamp.unwrap_or_default(),
+        })
+    }
 }
 
 /// What a book is called, as KOReader sends it ("Send document metadata"):
@@ -130,6 +142,8 @@ impl Details {
 pub struct Update<'a> {
     /// The book's `document_id`.
     pub document: &'a str,
+    /// Where in the book; empty when it has no place there.
+    #[serde(serialize_with = "serialize_place")]
     pub progress: &'a str,
     pub percentage: f64,
     pub device: &'a str,
@@ -137,6 +151,11 @@ pub struct Update<'a> {
     /// Servers that don't know the field pass over it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<&'a Details>,
+}
+
+/// Writes a place for the server, which takes no empty one.
+fn serialize_place<S: serde::Serializer>(progress: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(if progress.is_empty() { NO_PLACE } else { progress })
 }
 
 /// Sends a book's position to the server.
@@ -191,6 +210,17 @@ mod tests {
         assert_eq!(Details::new(" ", &ann, Path::new("a.epub")), None);
         assert_eq!(Details::new("A", &[], Path::new("a.epub")), None);
         assert_eq!(Details::new("A", &ann, Path::new("a.txt")), None);
+    }
+
+    #[test]
+    fn a_position_without_a_place_goes_there_and_back() {
+        for (place, sent) in [("", NO_PLACE), ("epubcfi(/6/2)", "epubcfi(/6/2)")] {
+            let update = serde_json::to_value(Update { document: "d", progress: place, percentage: 1.0, device: "PC", device_id: "1", metadata: None }).unwrap();
+            assert_eq!(update["progress"], sent);
+            let back = serde_json::from_value::<Stored>(update).unwrap().position().unwrap();
+            assert_eq!((back.progress.as_str(), back.percentage), (place, 1.0));
+        }
+        assert_eq!(serde_json::from_str::<Stored>("{}").unwrap().position(), None);
     }
 
     #[test]
