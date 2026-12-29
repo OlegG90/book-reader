@@ -79,7 +79,7 @@ describe('selection', () => {
 
   it('chooses the cards with a click while it lasts', () => {
     const { library } = setup('books')
-    const book = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, corrections: 0, disabled: false }
+    const book = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], catalogName: null, authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, corrections: 0, disabled: false }
     const card = library.bookCard(book, 'books')
     document.getElementById('library-books')!.append(card)
     document.getElementById('library-select')!.click()
@@ -95,7 +95,7 @@ describe('selection', () => {
 
 describe('the menu of a book', () => {
   it('offers the tools that fit the book, while they are on', () => {
-    const epub = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, corrections: 0, disabled: false }
+    const epub = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], catalogName: null, authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, corrections: 0, disabled: false }
     const offered = (book: typeof epub, hasTools = true, item = 'Repair EPUB…') => {
       const { library } = setup('books', false, false, false, hasTools)
       const card = library.bookCard(book)

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { fetchSources, formatLabel, inLibrary, needsPassword, preferredFile, saveSource, sourceFormat, versionLabel, type CatalogBook, type CatalogEntry, type Feed, type OpdsVersion, type Source } from './catalog'
+import { fetchSources, formatLabel, inLibrary, needsPassword, preferredFile, saveSource, sourceFormat, versionLabel, type CatalogBook, type CatalogEntry, type Feed, type KnownBook, type OpdsVersion, type Source } from './catalog'
 import { el } from 'reader-core'
 import { crumbs } from './crumbs'
 import { icon } from './icons'
@@ -16,7 +16,7 @@ interface Page {
 
 interface CatalogViewDeps {
   /** The library's books, to mark what is already there. */
-  library(): { title: string; authors: string[] }[]
+  library(): KnownBook[]
   /** Opens the settings, where catalogs are added. */
   openSettings(): void
 }
