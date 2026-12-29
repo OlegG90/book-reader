@@ -9,7 +9,7 @@ use crate::modules;
 use crate::naming;
 use crate::paths;
 use crate::platform::{Active, Platform};
-use crate::store::{Correction, Job, Position, RecentBook, State as Kept, Store};
+use crate::store::{BookName, Correction, Job, Position, RecentBook, State as Kept, Store};
 use crate::sync_cmds::{cloud_position_jobs, freshen_positions, SyncEngine};
 use crate::system_cmds::Originals;
 use crate::windows::{saving_window, show_book, ReaderWindows};
@@ -472,15 +472,28 @@ fn book_cloud_for(store: &Store, fingerprint: &str) -> CmdResult<Vec<CloudStatus
     Ok(out)
 }
 
+/// What a catalog says about a book that is downloaded from it.
+#[derive(Deserialize)]
+pub(crate) struct CatalogBook {
+    #[serde(flatten)]
+    name: BookName,
+    summary: String,
+}
+
 /// Remembers which catalog a book came from and what it said about it, for
-/// the details dialog. Best-effort: a good download must not fail over
-/// bookkeeping.
-pub(crate) fn record_book_source(store: &Store, fingerprint: &str, source: &str, blurb: Option<&str>) -> CmdResult<()> {
+/// the details dialog, and what it calls the book, for KOSync. Best-effort: a
+/// good download must not fail over bookkeeping.
+pub(crate) fn record_book_source(store: &Store, fingerprint: &str, source: &str, book: CatalogBook) -> CmdResult<()> {
     store
         .update(|s| {
             s.book_sources.insert(fingerprint.into(), source.into());
-            if let Some(text) = blurb.map(str::trim).filter(|t| !t.is_empty()) {
-                s.book_blurbs.insert(fingerprint.into(), text.into());
+            let blurb = book.summary.trim();
+            if !blurb.is_empty() {
+                s.book_blurbs.insert(fingerprint.into(), blurb.into());
+            }
+            // Half a name is no better than the file's own.
+            if !book.name.title.trim().is_empty() && !book.name.authors.is_empty() {
+                s.book_names.insert(fingerprint.into(), book.name);
             }
         })
         .map_err(|e| e.to_string())
@@ -541,11 +554,14 @@ mod tests {
     fn a_repaired_copy_takes_over_from_the_old_book() {
         let mut s = Kept { recent: vec![recent("other", 9), recent("old", 7)], ..Default::default() };
         s.positions.insert("old".into(), at("old place", 0.3));
+        let listed = BookName { title: "Old".into(), authors: vec!["Ann Lee".into()] };
+        s.book_names.insert("old".into(), listed.clone());
         let taken = take_over(&mut s, "old", recent("new", 0), Some(at("place", 0.31)), vec!["mark".into()], vec![Correction { id: "c".into(), changed: 1, ..Default::default() }]).unwrap();
         assert_eq!((taken.cfi.as_str(), taken.fraction), ("place", 0.31));
         assert_eq!(s.positions["new"], taken);
         assert_eq!(s.bookmarks["new"], serde_json::json!(["mark"]));
         assert_eq!(s.corrections["new"][0].id, "c");
+        assert_eq!(s.book_names["new"], listed, "KOSync goes on finding it");
         // Continue reading goes on with the copy, where the old book stood.
         assert_eq!(s.recent, [recent("other", 9), recent("new", 7)]);
         assert_eq!(s.in_reading_order(s.recent.clone(), |_| true), s.recent);
@@ -584,7 +600,7 @@ mod tests {
     #[test]
     fn book_details_names_everything() {
         let (_dir, store, books) = bookish_state();
-        record_book_source(&store, "fp1", "CWA", None).unwrap();
+        record_book_source(&store, "fp1", "CWA", CatalogBook { name: BookName { title: "Book".into(), authors: Vec::new() }, summary: String::new() }).unwrap();
         let d = book_details_for(&store, &books, "fp1").unwrap();
         assert_eq!(d.title, "T");
         assert_eq!(d.authors, vec!["A B".to_string()]);
@@ -603,11 +619,17 @@ mod tests {
     #[test]
     fn record_book_source_remembers_the_catalog() {
         let (_dir, store, _books) = bookish_state();
-        record_book_source(&store, "fp9", "CWA", Some("A blurb.  ")).unwrap();
+        // As the page sends it, with fields that are of no use here.
+        let listed = |title: &str, summary: &str| -> CatalogBook {
+            serde_json::from_value(serde_json::json!({ "kind": "book", "title": title, "authors": ["Ann Lee"], "summary": summary, "files": [] })).unwrap()
+        };
+        record_book_source(&store, "fp9", "CWA", listed("Times", "A blurb.  ")).unwrap();
         assert_eq!(store.read(|s| s.book_sources.get("fp9").cloned()).as_deref(), Some("CWA"));
         assert_eq!(store.read(|s| s.book_blurbs.get("fp9").cloned()).as_deref(), Some("A blurb."));
-        record_book_source(&store, "fp8", "CWA", Some("   ")).unwrap();
+        assert_eq!(store.read(|s| s.book_names.get("fp9").cloned()), Some(BookName { title: "Times".into(), authors: vec!["Ann Lee".into()] }));
+        record_book_source(&store, "fp8", "CWA", listed(" ", "   ")).unwrap();
         assert_eq!(store.read(|s| s.book_blurbs.get("fp8").cloned()), None);
+        assert_eq!(store.read(|s| s.book_names.get("fp8").cloned()), None);
     }
 
     #[test]
@@ -822,8 +844,8 @@ pub(crate) fn replace_with_fixed(
     if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
 }
 
-/// Gives a book's position, bookmarks, corrections and place in the history to the copy
-/// that replaces it. A copy that was read already (not just opened) keeps its
+/// Gives a book's position, bookmarks, corrections, catalog name and place in the history to
+/// the copy that replaces it. A copy that was read already (not just opened) keeps its
 /// own position. Returns the position it took, which stays as old as it was,
 /// so Continue reading keeps its order.
 fn take_over(
@@ -839,6 +861,9 @@ fn take_over(
         s.bookmarks.insert(fingerprint.clone(), Value::Array(bookmarks));
     }
     correction_sync::take_over(s, &fingerprint, corrections);
+    if let Some(name) = s.book_names.get(old).cloned() {
+        s.book_names.entry(fingerprint.clone()).or_insert(name);
+    }
     let known = s.in_history(&fingerprint);
     if let Some(book) = s.recent.iter_mut().find(|r| r.fingerprint == old).filter(|_| !known) {
         *book = RecentBook { opened: book.opened, ..new };

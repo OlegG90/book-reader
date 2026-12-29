@@ -11,7 +11,7 @@ use crate::library_cmds::{library_root, LibraryBooks};
 use crate::modules;
 use crate::naming;
 use crate::platform::{Active, Platform};
-use crate::store::{self, Job, Position, Store};
+use crate::store::{self, BookName, Job, Position, Store};
 use crate::sync_error::SyncError;
 use crate::windows::ReaderWindows;
 use crate::CmdResult;
@@ -40,18 +40,25 @@ struct BookKey<'a> {
     fingerprint: &'a str,
 }
 
-/// What a book is called, for KOSync: from the library, else from the history
-/// (a book opened from elsewhere).
+/// What a book is called, for KOSync: as the catalog it came from lists it,
+/// since the server goes by its library and not by the file; else as the file
+/// says, from the library or from the history (a book opened from elsewhere).
 fn details_of(store: &Store, books: &LibraryBooks, fingerprint: &str) -> Option<kosync::Details> {
     let wanted = std::iter::once(fingerprint.to_string());
     let entry = library_root(store).ok().and_then(|root| books.entries_of(store, &root, wanted).pop());
-    if let Some(entry) = entry {
-        let authors: Vec<String> = entry.book.authors.iter().map(|a| a.display()).collect();
-        return kosync::Details::new(&entry.book.title, &authors, Path::new(&entry.path));
-    }
     store.read(|s| {
-        let recent = s.recent_book(fingerprint)?;
-        kosync::Details::new(&recent.title, std::slice::from_ref(&recent.author), &recent.path)
+        let (own, path) = match entry {
+            Some(entry) => {
+                let authors = entry.book.authors.iter().map(|a| a.display()).collect();
+                (BookName { title: entry.book.title, authors }, PathBuf::from(entry.path))
+            }
+            None => {
+                let recent = s.recent_book(fingerprint)?;
+                (BookName { title: recent.title.clone(), authors: vec![recent.author.clone()] }, recent.path.clone())
+            }
+        };
+        let name = s.book_names.get(fingerprint).unwrap_or(&own);
+        kosync::Details::new(&name.title, &name.authors, &path)
     })
 }
 
@@ -1382,6 +1389,10 @@ mod tests {
         let fp = entry.fingerprint.clone();
         books.replace(vec![entry], &root);
         assert_eq!(details_of(&store, &books, &fp), crate::kosync::Details::new("Lee Ann/Times.fb2", &["Ann Lee".into(), "Bo Ray".into()], std::path::Path::new("Times.fb2")));
+        // The catalog's name for it comes before the file's.
+        let listed = crate::store::BookName { title: "Times, Vol. 1".into(), authors: vec!["A. Lee".into()] };
+        store.update(|s| { s.book_names.insert(fp.clone(), listed); }).unwrap();
+        assert_eq!(details_of(&store, &books, &fp), crate::kosync::Details::new("Times, Vol. 1", &["A. Lee".into()], std::path::Path::new("Times.fb2")));
         // A book outside the library is known from the history.
         assert_eq!(details_of(&store, &books, "elsewhere"), None);
         let recent = crate::store::RecentBook { path: "D:/x/Other.epub".into(), title: "Other".into(), author: "Bo Ray".into(), fingerprint: "elsewhere".into(), opened: 1 };

@@ -112,8 +112,9 @@ pub struct Details {
 impl Details {
     /// The details of a book in the file `path`; None for a file the reader
     /// doesn't open, or without a title or an author: by the title alone the
-    /// server could take another author's book, and it keeps the link. An `.fb2.zip` is named as the FB2 it
-    /// holds, the format a Calibre library keeps it in.
+    /// server could take another author's book, and it keeps the link. An
+    /// `.fb2.zip` is named as the FB2 it holds, the format a Calibre library
+    /// keeps it in.
     pub fn new(title: &str, authors: &[String], path: &Path) -> Option<Self> {
         let name = path.file_name()?.to_string_lossy();
         let (stem, reader) = formats::split(&name)?;
