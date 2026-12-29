@@ -74,11 +74,15 @@ export interface BookFile {
   format: FileFormat
 }
 
-export interface CatalogBook {
-  kind: 'book'
-  id: string
+/** A book's title and authors, as its file or a catalog has them. */
+export interface BookName {
   title: string
   authors: string[]
+}
+
+export interface CatalogBook extends BookName {
+  kind: 'book'
+  id: string
   summary: string
   cover: string | null
   files: BookFile[]
@@ -160,14 +164,22 @@ const fold = (text: string) =>
 /** Last word of a name: authors are written "First Last" in feeds and in the library alike. */
 const surname = (author: string) => fold(author).split(' ').pop() ?? ''
 
+/** A library book as the catalog's list compares it: by its file's name, or by the one its catalog gave it. */
+export interface KnownBook extends BookName {
+  /** What the catalog it was downloaded from calls it. */
+  catalogName: BookName | null
+}
+
 /**
  * Whether the library seems to hold this book: the same title and the first
- * author's surname. Only a hint for the list; downloading checks the content.
+ * author's surname, in the file or in the catalog it was downloaded from.
+ * Only a hint for the list; downloading checks the content.
  */
-export function inLibrary(book: { title: string; authors: string[] }, library: { title: string; authors: string[] }[]): boolean {
+export function inLibrary(book: BookName, library: KnownBook[]): boolean {
   const title = fold(book.title)
   const author = surname(book.authors[0] ?? '')
-  return library.some(b => fold(b.title) === title && surname(b.authors[0] ?? '') === author)
+  const same = (name: BookName | null) => !!name && fold(name.title) === title && surname(name.authors[0] ?? '') === author
+  return library.some(b => same(b) || same(b.catalogName))
 }
 
 /** The catalog sources, or none when they can't be read. */

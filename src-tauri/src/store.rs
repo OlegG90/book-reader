@@ -46,7 +46,8 @@ pub struct State {
     /// download time, shown when the file itself carries no annotation.
     pub book_blurbs: HashMap<String, String>,
     /// What catalogs call books, by fingerprint, at download time: a catalog's
-    /// title may differ from the one in the file, and KOSync goes by the catalog's.
+    /// title may differ from the one in the file. KOSync goes by the catalog's,
+    /// and the catalogs' *In library* tag by either.
     pub book_names: HashMap<String, BookName>,
     /// This install's id for progress sync, so its own positions on the
     /// server can be told from another device's.

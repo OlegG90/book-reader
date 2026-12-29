@@ -245,6 +245,8 @@ pub(crate) struct LibraryBook {
     title: String,
     /// "First Last", one per author.
     authors: Vec<String>,
+    /// What the catalog it was downloaded from calls it, for the catalogs' *In library* tag.
+    catalog_name: Option<BookName>,
     /// "Last First" of the first author, for sorting.
     author_sort: String,
     series: Option<String>,
@@ -304,6 +306,7 @@ pub(crate) fn scan_library(
                     fingerprint: e.fingerprint.clone(),
                     title: e.book.title.clone(),
                     authors: e.book.authors.iter().map(metadata::Author::display).collect(),
+                    catalog_name: s.book_names.get(&e.fingerprint).cloned(),
                     author_sort: e.book.authors.first().map(metadata::Author::sort_name).unwrap_or_default(),
                     series: e.book.series.clone(),
                     series_index: e.book.series_index.clone(),
@@ -481,8 +484,8 @@ pub(crate) struct CatalogBook {
 }
 
 /// Remembers which catalog a book came from and what it said about it, for
-/// the details dialog, and what it calls the book, for KOSync. Best-effort: a
-/// good download must not fail over bookkeeping.
+/// the details dialog, and what it calls the book, for KOSync and the
+/// *In library* tag. Best-effort: a good download must not fail over bookkeeping.
 pub(crate) fn record_book_source(store: &Store, fingerprint: &str, source: &str, book: CatalogBook) -> CmdResult<()> {
     store
         .update(|s| {

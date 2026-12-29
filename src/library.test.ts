@@ -6,6 +6,7 @@ const book = (overrides: Partial<LibraryBook>): LibraryBook => ({
   fingerprint: overrides.key ?? 'fp',
   title: '',
   authors: [],
+  catalogName: null,
   authorSort: '',
   series: null,
   seriesIndex: null,
