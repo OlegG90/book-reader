@@ -198,7 +198,12 @@ impl State {
 
     /// The file the history knows for a book, by fingerprint.
     pub fn recent_path(&self, fingerprint: &str) -> Option<PathBuf> {
-        self.recent.iter().find(|r| r.fingerprint == fingerprint).map(|r| r.path.clone())
+        self.recent_book(fingerprint).map(|r| r.path.clone())
+    }
+
+    /// The history's entry for a book, by fingerprint.
+    pub fn recent_book(&self, fingerprint: &str) -> Option<&RecentBook> {
+        self.recent.iter().find(|r| r.fingerprint == fingerprint)
     }
 
     /// Whether the history holds a book, by fingerprint.

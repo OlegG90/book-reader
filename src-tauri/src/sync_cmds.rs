@@ -40,6 +40,21 @@ struct BookKey<'a> {
     fingerprint: &'a str,
 }
 
+/// What a book is called, for KOSync: from the library, else from the history
+/// (a book opened from elsewhere).
+fn details_of(store: &Store, books: &LibraryBooks, fingerprint: &str) -> Option<kosync::Details> {
+    let wanted = std::iter::once(fingerprint.to_string());
+    let entry = library_root(store).ok().and_then(|root| books.entries_of(store, &root, wanted).pop());
+    if let Some(entry) = entry {
+        let authors: Vec<String> = entry.book.authors.iter().map(|a| a.display()).collect();
+        return kosync::Details::new(&entry.book.title, &authors, Path::new(&entry.path));
+    }
+    store.read(|s| {
+        let recent = s.recent_book(fingerprint)?;
+        kosync::Details::new(&recent.title, std::slice::from_ref(&recent.author), &recent.path)
+    })
+}
+
 /// One way to carry positions between devices. KOSync today; a cloud store
 /// next. Every transport speaks `Progress` and names itself, so pulling fans
 /// out and pushing reports per transport without learning transports.
@@ -51,7 +66,8 @@ trait Transport {
     /// The newest remote position for the book, if any.
     fn pull(&self, store: &Store, book: &BookKey) -> Result<Option<kosync::Progress>, SyncError>;
     /// Sends the position; a cloud without a login answers `NotConnected`.
-    fn push(&self, store: &Store, book: &BookKey, cfi: &str, fraction: f64) -> Result<(), SyncError>;
+    /// `books` is for a transport that also says what the book is called.
+    fn push(&self, store: &Store, books: &LibraryBooks, book: &BookKey, cfi: &str, fraction: f64) -> Result<(), SyncError>;
     /// The cloud's whole positions file, for the startup pull; transports
     /// without one (KOSync) have nothing to fetch in bulk.
     fn remote(&self, _store: &Store) -> Option<HashMap<String, RemoteRecord>> {
@@ -125,12 +141,19 @@ impl Transport for Kosync {
         Ok(kosync::pull(&source, book.document)?)
     }
 
-    fn push(&self, store: &Store, book: &BookKey, cfi: &str, fraction: f64) -> Result<(), SyncError> {
+    fn push(&self, store: &Store, books: &LibraryBooks, book: &BookKey, cfi: &str, fraction: f64) -> Result<(), SyncError> {
         let Some(source) = sync_source(store) else { return Ok(()) };
         let device_id = device_id(store)?;
         Ok(kosync::push(
             &source,
-            &kosync::Update { document: book.document, progress: cfi, percentage: fraction, device: DEVICE_NAME, device_id: &device_id },
+            &kosync::Update {
+                document: book.document,
+                progress: cfi,
+                percentage: fraction,
+                device: DEVICE_NAME,
+                device_id: &device_id,
+                metadata: details_of(store, books, book.fingerprint).as_ref(),
+            },
         )?)
     }
 }
@@ -152,7 +175,7 @@ impl Transport for CloudTransport<'_> {
         Ok(cloud::pull(self.0, book.fingerprint))
     }
 
-    fn push(&self, store: &Store, book: &BookKey, cfi: &str, fraction: f64) -> Result<(), SyncError> {
+    fn push(&self, store: &Store, _books: &LibraryBooks, book: &BookKey, cfi: &str, fraction: f64) -> Result<(), SyncError> {
         let device_id = device_id(store)?;
         cloud::push(self.0, || store.read(|s| s.positions.clone()), book.fingerprint, cfi, fraction, DEVICE_NAME, &device_id)
     }
@@ -860,7 +883,7 @@ fn queue_jobs(store: &Store, engine: &SyncEngine, jobs: impl IntoIterator<Item =
 
 #[cfg(test)]
 mod tests {
-    use super::{book_format_allowed, device_id, book_transfer_allowed, book_transfer_gate, collect_missing, compare_positions, land_book, merge_remote, missing_cloud_books, pull_all_clouds, pull_book_from_cloud, pull_merged, push_book_to_cloud, safe_relative, sync_source, transports, BookKey, CloudTransport, Kosync, Transport};
+    use super::{book_format_allowed, details_of, device_id, book_transfer_allowed, book_transfer_gate, collect_missing, compare_positions, land_book, merge_remote, missing_cloud_books, pull_all_clouds, pull_book_from_cloud, pull_merged, push_book_to_cloud, safe_relative, sync_source, transports, BookKey, CloudTransport, Kosync, Transport};
     // The clouds' transports, as the app has them.
     #[cfg(feature = "sync")]
     static DROPBOX: CloudTransport<'static> = CloudTransport(&crate::kit_stores::DROPBOX);
@@ -924,7 +947,7 @@ mod tests {
             Ok(self.pull.clone()?)
         }
 
-        fn push(&self, _store: &Store, _book: &BookKey, _cfi: &str, _fraction: f64) -> Result<(), SyncError> {
+        fn push(&self, _store: &Store, _books: &LibraryBooks, _book: &BookKey, _cfi: &str, _fraction: f64) -> Result<(), SyncError> {
             if !self.linked {
                 return Err(SyncError::new(Kind::NotConnected, "not connected"));
             }
@@ -1349,6 +1372,21 @@ mod tests {
         let books = LibraryBooks::default();
         books.replace(entries, &root);
         (dir, store, books, root)
+    }
+
+    #[test]
+    fn kosync_hears_what_a_book_is_called() {
+        let (_dir, store, books, root) = library_with(&[("Lee Ann/Times.fb2", "aaa")]);
+        let mut entry = books.snapshot(&store, &root).remove(0);
+        entry.book.authors = ["Ann Lee", "Bo Ray"].map(crate::metadata::Author::parse).to_vec();
+        let fp = entry.fingerprint.clone();
+        books.replace(vec![entry], &root);
+        assert_eq!(details_of(&store, &books, &fp), crate::kosync::Details::new("Lee Ann/Times.fb2", &["Ann Lee".into(), "Bo Ray".into()], std::path::Path::new("Times.fb2")));
+        // A book outside the library is known from the history.
+        assert_eq!(details_of(&store, &books, "elsewhere"), None);
+        let recent = crate::store::RecentBook { path: "D:/x/Other.epub".into(), title: "Other".into(), author: "Bo Ray".into(), fingerprint: "elsewhere".into(), opened: 1 };
+        store.update(|s| s.recent.push(recent)).unwrap();
+        assert_eq!(details_of(&store, &books, "elsewhere"), crate::kosync::Details::new("Other", &["Bo Ray".into()], std::path::Path::new("Other.epub")));
     }
 
     #[test]

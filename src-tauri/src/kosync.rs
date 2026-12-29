@@ -2,6 +2,7 @@
 //! `/kosync` on the server, with the CWA login over HTTP Basic.
 
 use crate::catalog::{self, Source};
+use crate::formats;
 use crate::net::{self, Auth};
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
@@ -96,6 +97,33 @@ pub fn pull(source: &Source, document: &str) -> Result<Option<Progress>, String>
     }))
 }
 
+/// What a book is called, as KOReader sends it ("Send document metadata"):
+/// CWA 5 finds the book by it when it doesn't know the file itself, such as
+/// one downloaded from another server.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Details {
+    title: String,
+    /// One name a line.
+    authors: String,
+    /// The file's name, never its folder; the server reads the format from it.
+    filename: String,
+}
+
+impl Details {
+    /// The details of a book in the file `path`; None for a file the reader
+    /// doesn't open, or without a title or an author: by the title alone the
+    /// server could take another author's book, and it keeps the link. An `.fb2.zip` is named as the FB2 it
+    /// holds, the format a Calibre library keeps it in.
+    pub fn new(title: &str, authors: &[String], path: &Path) -> Option<Self> {
+        let name = path.file_name()?.to_string_lossy();
+        let (stem, reader) = formats::split(&name)?;
+        let filename = format!("{stem}.{}", reader.extension_for(&name)?.trim_end_matches(".zip"));
+        let authors = authors.join("\n");
+        let named = !title.trim().is_empty() && !authors.trim().is_empty();
+        named.then(|| Details { title: title.into(), authors, filename })
+    }
+}
+
 /// A book's position, as it goes to the server (which stamps the time itself).
 #[derive(Serialize)]
 pub struct Update<'a> {
@@ -105,6 +133,9 @@ pub struct Update<'a> {
     pub percentage: f64,
     pub device: &'a str,
     pub device_id: &'a str,
+    /// Servers that don't know the field pass over it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<&'a Details>,
 }
 
 /// Sends a book's position to the server.
@@ -144,6 +175,21 @@ mod tests {
     fn the_sync_service_sits_at_the_servers_root() {
         let source = Source { id: "1".into(), name: "CWA".into(), url: "http://192.168.1.5:8083/opds".into(), user: "u".into(), sync: true, ..Default::default() };
         assert_eq!(base(&source).unwrap(), "http://192.168.1.5:8083/kosync");
+    }
+
+    #[test]
+    fn a_position_names_its_book() {
+        let sent = |details: Option<&Details>| {
+            serde_json::to_value(Update { document: "d", progress: "epubcfi(/6/2)", percentage: 0.5, device: "PC", device_id: "1", metadata: details }).unwrap()
+        };
+        let details = Details::new("Часи", &["Ann Lee".into(), "Bo Ray".into()], Path::new("lib/Lee Ann/Часи.FB2.zip")).unwrap();
+        assert_eq!(sent(Some(&details))["metadata"], serde_json::json!({ "title": "Часи", "authors": "Ann Lee\nBo Ray", "filename": "Часи.fb2" }));
+        assert!(sent(None).get("metadata").is_none());
+        let ann = ["Ann Lee".to_string()];
+        assert_eq!(Details::new("A", &ann, Path::new("a.fbz")).unwrap().filename, "a.fbz", "a format of its own in Calibre");
+        assert_eq!(Details::new(" ", &ann, Path::new("a.epub")), None);
+        assert_eq!(Details::new("A", &[], Path::new("a.epub")), None);
+        assert_eq!(Details::new("A", &ann, Path::new("a.txt")), None);
     }
 
     #[test]

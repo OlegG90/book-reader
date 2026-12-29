@@ -171,7 +171,7 @@ pub(super) fn work(store: &Store, books: &LibraryBooks, transports: &[&dyn Trans
             if !enabled(store, *t) {
                 return Verdict::Done;
             }
-            match t.push(store, &BookKey { document, fingerprint }, cfi, *fraction) {
+            match t.push(store, books, &BookKey { document, fingerprint }, cfi, *fraction) {
                 Ok(()) => Verdict::Done,
                 Err(e) if e.kind == Kind::NotConnected => Verdict::Done,
                 Err(e) => Verdict::Retry(e),
