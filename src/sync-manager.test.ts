@@ -102,6 +102,34 @@ describe('createSyncManager', () => {
     expect(queued()).toBe(1)
   })
 
+  it('sends the saved position, not the place on screen, when the server lags behind', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const sync = manager({ book: () => book })
+    let refuse = true
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'sync_document') return Promise.resolve('doc1')
+      if (command === 'sync_pull') return Promise.resolve({ offer: null, push: true })
+      if (command === 'sync_queue_saved') return refuse ? Promise.reject(new Error('store busy')) : Promise.resolve()
+      if (command === 'sync_queue_position') return Promise.resolve()
+      throw new Error(`unexpected ${command}`)
+    })
+    const queued = () => invokeMock.mock.calls.filter(call => call[0].startsWith('sync_queue')).map(call => call[0])
+    await sync.pull()
+    await sync.push()
+    refuse = false
+    await sync.push()
+    await sync.push()
+    expect(queued()).toEqual(['sync_queue_saved', 'sync_queue_saved'])
+    expect(invokeMock).toHaveBeenLastCalledWith('sync_queue_saved', { document: 'doc1', fingerprint: 'fp' })
+    // A page turned: from now on the place on screen counts.
+    await sync.pull()
+    sync.markDirty()
+    await sync.push()
+    await sync.push()
+    expect(queued().slice(2)).toEqual(['sync_queue_position'])
+    warn.mockRestore()
+  })
+
   it('stays quiet when progress sync is turned off', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const sync = manager({ syncOff: () => true })

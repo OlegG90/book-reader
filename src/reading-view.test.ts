@@ -62,6 +62,10 @@ function setup(settings: { savePositions?: boolean } = {}) {
   return { reading, library }
 }
 
+/** A laid-out book showing `place`, with the renderer that tells why it relocates. */
+const laidOut = (place: { cfi: string }, renderer = new EventTarget()) =>
+  ({ setMarks: vi.fn(), location: place.cfi, view: { lastLocation: place, renderer }, title: 'A', author: '', toc: [], chapterStarts: () => [], setSwipe: vi.fn(), destroy: vi.fn() })
+
 /** Lets pending promise callbacks run. */
 const tick = () => new Promise(done => setTimeout(done, 0))
 
@@ -102,6 +106,55 @@ describe('open', () => {
   })
 })
 
+describe('a saved position', () => {
+  it.each([
+    ['stays as it was until the reader moves', { cfi: '', fraction: 1 }, 0],
+    ['is made by opening a new book', null, 1],
+  ])('%s', async (_name, position, saves) => {
+    current = { fileName: 'a.fb2', fingerprint: 'fp', position, noSave: false, offer: null }
+    const { invoke } = await import('@tauri-apps/api/core')
+    const saved = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === 'save_position').length
+    vi.mocked(invoke).mockClear()
+    const { reading } = setup()
+    const opened = reading.open()
+    await tick()
+    const place = { cfi: 'epubcfi(/6/2)', fraction: 0 }
+    const renderer = new EventTarget()
+    settle(laidOut(place, renderer))
+    await opened
+    const relocate = async (reason: string, cfi: string) => {
+      renderer.dispatchEvent(new CustomEvent('relocate', { detail: { reason } }))
+      events.relocate({ cfi, fraction: 0 })
+      await reading.flush()
+    }
+    await relocate('anchor', 'epubcfi(/6/2!/4)')
+    expect(saved()).toBe(saves)
+    // A tap ends in a "snap" to the page already shown.
+    await relocate('snap', 'epubcfi(/6/2!/4)')
+    expect(saved()).toBe(saves * 2)
+    await relocate('page', 'epubcfi(/6/4)')
+    await relocate('anchor', 'epubcfi(/6/4)')
+    expect(saved()).toBe(saves * 2 + 2)
+  })
+})
+
+it('opens at the beginning on request, and keeps the saved position meanwhile', async () => {
+  current = { fileName: 'a.fb2', fingerprint: 'fp', position: { cfi: 'epubcfi(/6/8)', fraction: 0.6 }, fromStart: true, noSave: false, offer: null }
+  const { BookView } = await import('reader-core')
+  const { invoke } = await import('@tauri-apps/api/core')
+  vi.mocked(invoke).mockClear()
+  const { reading } = setup()
+  const opened = reading.open()
+  await tick()
+  expect(vi.mocked(BookView.open).mock.lastCall?.[2].lastLocation).toBeUndefined()
+  const place = { cfi: 'epubcfi(/6/2)', fraction: 0 }
+  settle(laidOut(place))
+  await opened
+  events.relocate(place)
+  await reading.flush()
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'save_position')).toBe(false)
+})
+
 describe('Remember reading position', () => {
   it('off, keeps the place from this device and from sync; on again, saves the one on screen', async () => {
     current = { fileName: 'a.fb2', fingerprint: 'fp', position: null, noSave: false, offer: null }
@@ -113,7 +166,7 @@ describe('Remember reading position', () => {
     const opened = reading.open()
     await tick()
     const place = { cfi: 'epubcfi(/6/4)', fraction: 0.6 }
-    settle({ setMarks: vi.fn(), view: { lastLocation: place }, title: 'A', author: '', toc: [], chapterStarts: () => [], setSwipe: vi.fn(), destroy: vi.fn() })
+    settle(laidOut(place))
     await opened
     await tick()
 
