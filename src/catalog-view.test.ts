@@ -47,6 +47,15 @@ beforeEach(() => {
     <p id="catalog-message" hidden></p><ul id="catalog-list"></ul><button id="catalog-more"></button>`
 })
 
+describe('downloading a book', () => {
+  it('tells the backend what the catalog says about it', async () => {
+    const book = { kind: 'book', id: '1', title: 'Times', authors: ['Ann Lee'], summary: 'A blurb.', cover: null, files: [{ href: 'https://a.example/1.fb2', format: 'fb2' }] }
+    await page([source('a')], async () => ({ title: '', next: null, entries: [book] }))
+    document.querySelector<HTMLButtonElement>('#catalog-list .download')!.click()
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledWith('catalog_download', { id: 'a', url: 'https://a.example/1.fb2', format: 'fb2', book }))
+  })
+})
+
 describe('a catalog that is not available', () => {
   it('takes the place of the one shown before, and says why', async () => {
     let up = false

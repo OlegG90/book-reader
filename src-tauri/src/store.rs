@@ -45,6 +45,9 @@ pub struct State {
     /// What catalogs said about books: fingerprint to the feed's summary at
     /// download time, shown when the file itself carries no annotation.
     pub book_blurbs: HashMap<String, String>,
+    /// What catalogs call books, by fingerprint, at download time: a catalog's
+    /// title may differ from the one in the file, and KOSync goes by the catalog's.
+    pub book_names: HashMap<String, BookName>,
     /// This install's id for progress sync, so its own positions on the
     /// server can be told from another device's.
     pub device_id: String,
@@ -149,6 +152,13 @@ pub const RECENT_LIMIT: usize = 10;
 /// A book read this far counts as finished (books often end in notes); the
 /// frontend's `FINISHED_AT` is the same.
 pub const FINISHED_AT: f64 = 0.98;
+
+/// A book's title and authors, as a catalog lists them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BookName {
+    pub title: String,
+    pub authors: Vec<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecentBook {
