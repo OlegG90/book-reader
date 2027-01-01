@@ -41,6 +41,8 @@
   --space-8: 36.8px;
   --radius-sm: 2px;
   --radius-md: 4px;
+  /* The least height of a button or a field; a finger's is set below */
+  --control-min: 34px;
   --radius-lg: 7px;
   /* The reading bottom bar's height (without the safe area), for what sits above it */
   --bottombar-height: 56px;
@@ -168,15 +170,18 @@ input[type='range'] {
 
 /* A finger needs bigger targets than a mouse. */
 @media (pointer: coarse) {
-  /* The ids outrank the height that the panels give their selects further down */
+  :root {
+    --control-min: 44px;
+  }
+
   button:not(.link),
-  :is(select, #appearance select, #settings select),
+  select,
   input:not([type='checkbox'], [type='range']) {
-    min-height: 44px;
+    min-height: var(--control-min);
   }
 
   button:not(.link) {
-    min-width: 44px;
+    min-width: var(--control-min);
   }
 
   #toc #toc-tree :is(a, span) {
@@ -184,7 +189,11 @@ input[type='range'] {
   }
 
   :is(#appearance, #settings) .check {
-    min-height: 44px;
+    min-height: var(--control-min);
+  }
+
+  :is(#appearance, #settings) .stepper button {
+    min-width: var(--control-min);
   }
 }
 
@@ -867,7 +876,7 @@ button.link:hover {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 34px;
+  min-height: var(--control-min);
 }
 
 #topbar button.icon {
@@ -1274,7 +1283,7 @@ button:hover {
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  min-height: 34px;
+  min-height: var(--control-min);
   padding: 5px 8px;
 }
 
@@ -2209,7 +2218,7 @@ body.library-mode #topbar {
   width: 100%;
 }
 
-.android #library-sort .label {
+.android :is(#library-sort, #catalog-list .download) .label {
   display: none;
 }
 
@@ -2367,10 +2376,6 @@ body.library-mode #topbar {
 /* Phone: the buttons are icons, which leaves the title its room */
 .android #catalog-list .download {
   justify-content: center;
-}
-
-.android #catalog-list .download .label {
-  display: none;
 }
 
 .android #catalog-list .download:disabled {

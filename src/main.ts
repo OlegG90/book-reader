@@ -31,7 +31,7 @@ import { sidebarResizer } from './sidebar-resize'
 import { createSourcesPanel } from './sources-panel'
 import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type QuietDevice, type SettingsSection } from './settings-panel'
 import { createRemovedView, type RemovedBook } from './removed-view'
-import { initBackButton, initBrightness, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, pollOauthAnswer, setNavigationBar, setReading } from './platform'
+import { initBackButton, initBrightness, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, keyHint, pollOauthAnswer, setNavigationBar, setReading } from './platform'
 import { createToolsView, type Python } from './tools-view'
 import { createReadingView, type AddMode, type Offer } from './reading-view'
 import { createLibraryView, type View } from './library-view'
@@ -356,7 +356,7 @@ function updateFlowButton() {
   const mode = scrolled ? 'Scrolled' : 'Paginated'
   $('flow-button').replaceChildren(modeIcon())
   const fixed = reading.book?.fixedLayout ?? false
-  $('flow-button').title = fixed ? `${mode} — fixed layout (page scale in Appearance)` : `${mode} — switch to ${scrolled ? 'paginated' : 'scrolled'} (M)`
+  $('flow-button').title = fixed ? `${mode} — fixed layout (page scale in Appearance)` : keyHint(`${mode} — switch to ${scrolled ? 'paginated' : 'scrolled'} (M)`)
   $('flow-button').setAttribute('aria-label', mode)
   appearancePanel.show(settings, reading.book)
   $('phone-flow').replaceChildren(modeIcon(), el('span', { textContent: mode }))
@@ -600,6 +600,7 @@ const catalogView = createCatalogView({ library: () => library.getBooks(), openS
 
 /** Unset until the library first shows: then the history if there is one, else the books. */
 let view: View | null = null
+for (const button of document.querySelectorAll<HTMLElement>('button[title]')) button.title = keyHint(button.title)
 /** The pane's group headings (Library, Settings). */
 const navHeads = [...document.querySelectorAll<HTMLElement>('#sidebar .section-head')]
 /** The last page that isn't a settings section, to go back to from the settings. */

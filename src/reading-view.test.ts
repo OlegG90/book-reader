@@ -14,7 +14,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }))
 vi.mock('reader-core/foliate-js/ui/tree.js', () => ({ createTOCView: vi.fn(() => ({ element: document.createElement('div'), setCurrentHref: vi.fn() })) }))
-vi.mock('./platform', () => ({ setReading: vi.fn() }))
+vi.mock('./platform', () => ({ setReading: vi.fn(), keyHint: (title: string) => title }))
 /** The book being laid out: settles when the test says so; its events go to `events`. */
 let settle: (view: unknown) => void = () => {}
 let events: { relocate(location: unknown): void } = { relocate: () => {} }

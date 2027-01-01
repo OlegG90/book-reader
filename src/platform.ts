@@ -8,6 +8,11 @@ export const isAndroid = /Android/.test(navigator.userAgent)
 // Hides what only the other platform does (`.desktop-only`, `.android-only` in style.css).
 document.documentElement.classList.toggle('android', isAndroid)
 
+/** A button's tooltip without the key at its end, such as "(B)", on the phone, which has no keyboard. */
+export function keyHint(title: string): string {
+  return isAndroid ? title.replace(/ \((Ctrl\+)?.\)$/, '') : title
+}
+
 /** What the delete-book confirmation says about the file. */
 export function deleteFileNote(count = 1): string {
   if (count === 1) return isAndroid ? 'The file is deleted from the phone.' : 'The file goes to the Recycle Bin.'

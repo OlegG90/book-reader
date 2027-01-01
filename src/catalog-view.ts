@@ -196,8 +196,8 @@ export function createCatalogView(deps: CatalogViewDeps) {
     // Only a hint (same title and author): downloading checks the content.
     const known = findInLibrary(book, deps.library())
     // The phone's short way to it; downloading stays, as the catalog may have another file.
-    // Another copy may open when the first one's format is turned off.
-    const readable = known?.disabled ? findInLibrary(book, deps.library().filter(b => !b.disabled)) : known
+    // The first copy's format may be turned off while another copy opens.
+    const readable = known && findInLibrary(book, deps.library().filter(b => !b.disabled))
     const readKnown = readable ? el('button', { className: 'download android-only', onclick: () => read(readable.key) }) : null
     if (readKnown) label(readKnown, 'book-open', 'Read')
     // No enabled format: nothing to download, so no button either.
