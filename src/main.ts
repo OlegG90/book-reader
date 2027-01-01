@@ -761,7 +761,7 @@ async function flushSettings() {
   if (Object.keys(changes).length) await invoke('update_settings', { changes }).catch(console.error)
 }
 
-/** Reloads the Modules section from the backend (switches and their reasons). */
+/** Reloads the modules in System from the backend (switches and their reasons). */
 function refreshModules() {
   void invoke<ModuleInfo[]>('list_modules').then(
     modules => {

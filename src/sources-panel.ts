@@ -4,7 +4,7 @@ import { el } from 'reader-core'
 import { row } from './settings-panel'
 
 /**
- * The Catalogs part of the settings: the OPDS servers, with a form to add or
+ * The Catalog servers part of the settings: the OPDS servers, with a form to add or
  * change one. Passwords go straight to the backend, which keeps them in the
  * OS credential store; they never come back.
  */

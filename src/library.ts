@@ -18,7 +18,7 @@ export interface LibraryBook extends KnownBook {
   repaired: boolean
   /** How many corrections the reader noted in it. */
   corrections: number
-  /** Its format is turned off in Settings › Modules: listed, but it won't open. */
+  /** Its format is turned off in Settings › System › Modules: listed, but it won't open. */
   disabled: boolean
 }
 

@@ -220,7 +220,7 @@ mod tests {
         let epub = by_module(crate::modules::id::EPUB).unwrap();
         let fb2 = by_module(crate::modules::id::FB2).unwrap();
         assert_eq!(check(&state, epub), Ok(()));
-        assert_eq!(check(&state, fb2), Err("FB2 is turned off in Settings > Modules".into()));
+        assert_eq!(check(&state, fb2), Err("FB2 is turned off in Settings > System > Modules".into()));
         assert!(modules::is_off(&state, crate::modules::id::FB2));
     }
 }
