@@ -43,7 +43,7 @@ Later (issue #122, 11.2026) the library's navigation became one tree on both pla
 
 The library bar (issues #126, #127): the status chips, which scrolled sideways on the phone, became one button with the chosen status and its count, opening a menu of all four with their counts; the sort `<select>` became an icon button with its own menu; a covers / list button switches Books and a series' books to a compact list.
 
-On the phone (1.2027) the reading bottom bar has Contents / Appearance / Details (finding 1): the mode is in Appearance, and More had only Details and About, which the settings have. A tap on a book being read opens it, and a long press on any book opens its menu, with Select first.
+On the phone (1.2027) the reading bottom bar has Contents / Appearance / Details (finding 1): the mode is in Appearance, and More had only Details and About, which the settings have. A tap on a book being read opens it, and a long press opens a book's menu, with Select first where books can be chosen together.
 
 On the phone (1.2027) the catalog's download is an icon button without the format, which the book's line names, with Read beside it for a book the library holds (finding 10), so the titles have room.
 
