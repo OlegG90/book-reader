@@ -352,14 +352,12 @@ function toggleFlow() {
 
 function updateFlowButton() {
   const scrolled = reading.book?.flow === 'scrolled'
-  const modeIcon = () => icon(scrolled ? 'scroll' : 'book-open')
   const mode = scrolled ? 'Scrolled' : 'Paginated'
-  $('flow-button').replaceChildren(modeIcon())
+  $('flow-button').replaceChildren(icon(scrolled ? 'scroll' : 'book-open'))
   const fixed = reading.book?.fixedLayout ?? false
   $('flow-button').title = fixed ? `${mode} — fixed layout (page scale in Appearance)` : keyHint(`${mode} — switch to ${scrolled ? 'paginated' : 'scrolled'} (M)`)
   $('flow-button').setAttribute('aria-label', mode)
   appearancePanel.show(settings, reading.book)
-  $('phone-flow').replaceChildren(modeIcon(), el('span', { textContent: mode }))
 }
 
 /** The drawer's tabs; the last one chosen stays for the session. */
@@ -944,10 +942,10 @@ document.addEventListener('pointerdown', e => {
   if (target?.closest('#settings, #appearance, #settings-button, #about, #about-button, #shortcuts, #shortcuts-button, #more-menu, #phone-actions')) return
   closePanels()
 })
-// The "more" menu closes on any press outside it (and its buttons).
+// The "more" menu closes on any press outside it (and its button).
 document.addEventListener('pointerdown', e => {
   const target = e.target instanceof Element ? e.target : null
-  if ($('more-menu').hidden || target?.closest('#more-menu, #more-button, [data-command="more"]')) return
+  if ($('more-menu').hidden || target?.closest('#more-menu, #more-button')) return
   closeMoreMenu()
 })
 suppressContextMenu()
@@ -1046,17 +1044,20 @@ $('flow-button').addEventListener('click', () => runCommand('toggleFlow'))
 $('bookmark-button').addEventListener('click', () => runCommand('bookmark'))
 $('fullscreen-button').addEventListener('click', () => runCommand('fullscreen'))
 $('more-button').addEventListener('click', toggleMoreMenu)
-$('book-details-button').addEventListener('click', () => {
+/** Shows the details of the open book. */
+function showOpenBookDetails() {
+  closePanels()
   if (reading.book) library.showBookDetails(reading.fingerprint, $('topbar-book').textContent || 'Book')
-})
+}
+$('book-details-button').addEventListener('click', showOpenBookDetails)
 // A chosen item closes the menu (its own handler above does the work).
 $('more-menu').addEventListener('click', e => {
   if ((e.target as Element).closest('button')) closeMoreMenu()
 })
-// The phone's bottom bar: the same commands as the top bar's buttons.
+// The phone's bottom bar: the same commands as the top bar's buttons, and the book's details.
 for (const button of document.querySelectorAll<HTMLButtonElement>('#phone-actions [data-command]')) {
   const command = button.dataset.command
-  button.addEventListener('click', () => (command === 'more' ? toggleMoreMenu() : void runCommand(command as Command)))
+  button.addEventListener('click', () => (command === 'details' ? showOpenBookDetails() : void runCommand(command as Command)))
 }
 $('progress-track').addEventListener('pointerdown', e => {
   if (!reading.book || e.button !== 0) return

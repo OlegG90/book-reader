@@ -168,12 +168,13 @@ const SELECT_PAGES: Record<SelectPage, { list: string; button: string }> = {
 
 /**
  * What a chosen card brings to the selection bar: its title (for a one-book
- * question), its book's content (positions are kept by it) and its menu.
+ * question), its book's content (positions are kept by it) and its menu, made
+ * when it opens.
  */
 interface Card {
   title: string
   fingerprint: string
-  menu: MenuItem[]
+  menu(): MenuItem[]
 }
 
 /** A small picture in a card's last line that says something about its book. */
@@ -524,39 +525,44 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     return line
   }
 
-  /**
-   * One book in the grid: its cover and progress, a click to open (or choose
-   * where to start), and its menu. On a page whose books can be chosen
-   * (`page`), a long press or Ctrl / Shift and a click choose it instead.
-   */
-  function bookCard(book: LibraryBook, page?: SelectPage) {
-    const status = statusOf(book)
-    const progress =
-      status === 'finished' ? 'Finished' : status === 'reading' ? percent(book.fraction ?? 0) : 'New'
-    const open = (fromStart = false) =>
-      void invoke('open_library_book', { key: book.key, fromStart }).catch(e => deps.showOpenError(book.title, e))
-    // A book read before: continue where it was, or start over (asked); a new one just opens.
+  /** Opens a library book where it was left, or from its beginning. */
+  function openBook(book: LibraryBook, fromStart = false) {
+    void invoke('open_library_book', { key: book.key, fromStart }).catch(e => deps.showOpenError(book.title, e))
+  }
+
+  /** The ways to open a library book (one read before: where it was, or from the beginning), and its details. */
+  function openChoices(book: LibraryBook): MenuItem[] {
     const details = { label: 'Book details', action: () => void showBookDetails(book.fingerprint, book.title) }
+    if (statusOf(book) === 'new') return [{ label: 'Open', action: () => openBook(book) }, details]
+    return [
+      { label: `Continue · ${percent(book.fraction ?? 0)}`, action: () => openBook(book) },
+      { label: 'Start from the beginning', action: () => openBook(book, true) },
+      details,
+    ]
+  }
+
+  /** All a library book's menu offers; `key` is its card's on `page`. */
+  function bookMenu(book: LibraryBook, page: SelectPage | undefined, key: string): MenuItem[] {
     const fixed = fixedCopyOf(book, copies)
     const replace = fixed ? [{ label: 'Replace with fixed copy…', action: () => void replaceWithFixed(book, fixed) }] : []
     const repairable = deps.hasTools() && book.format === 'EPUB' && !book.disabled && !book.repaired && !fixed
     const repair = repairable ? [{ label: 'Repair EPUB…', action: () => void repairBook(book) }] : []
     const correctable = deps.hasTools() && book.corrections > 0 && !book.disabled
     const correct = correctable ? [{ label: 'Apply corrections…', detail: String(book.corrections), action: () => void correctBook(book) }] : []
-    const choices: MenuItem[] =
-      status === 'new'
-        ? [{ label: 'Open', action: () => open() }, details]
-        : [
-            { label: `Continue · ${percent(book.fraction ?? 0)}`, action: () => open() },
-            { label: 'Start from the beginning', action: () => open(true) },
-            details,
-          ]
-    const card = {
-      title: book.title,
-      fingerprint: book.fingerprint,
-      menu: [...choices.filter(c => c !== details), details, ...replace, ...repair, ...correct, ...bulkChoices(page, book.key, book.fingerprint, book.title, status !== 'finished')],
-    }
-    if (page) cards[page].set(book.key, card)
+    return [...openChoices(book), ...replace, ...repair, ...correct, ...bulkChoices(page, key, book.fingerprint, book.title, statusOf(book) !== 'finished')]
+  }
+
+  /**
+   * One book in the grid: its cover and progress, a click to open (or choose
+   * where to start), and its menu (right click, long press). On a page whose
+   * books can be chosen (`page`), Ctrl / Shift and a click choose it instead.
+   */
+  function bookCard(book: LibraryBook, page?: SelectPage) {
+    const status = statusOf(book)
+    const progress =
+      status === 'finished' ? 'Finished' : status === 'reading' ? percent(book.fraction ?? 0) : 'New'
+    const menu = () => bookMenu(book, page, book.key)
+    if (page) cards[page].set(book.key, { title: book.title, fingerprint: book.fingerprint, menu })
     const button = el(
       'button',
       {
@@ -564,10 +570,10 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
         title: [book.title, book.authors.join(', '), seriesLabel(book)].filter(Boolean).join('\n'),
         onclick: (e: MouseEvent) => {
           if (page && choose(e, page, book.key)) return
-          if (status === 'new') open()
-          else showMenu(menuPlace(e, button), choices)
+          // On the phone a book being read just goes on: starting over is in its menu, a long press away.
+          if (status === 'new' || (isAndroid && status === 'reading')) openBook(book)
+          else showMenu(menuPlace(e, button), openChoices(book))
         },
-        oncontextmenu: (e: MouseEvent) => showCardMenu(e, page, book.key, card.menu),
       },
       coverWithProgress(book.title, book.hasCover ? book.key : null, book.fraction, bookMarks(book)),
       el('span', { className: 'title', textContent: book.title }),
@@ -580,7 +586,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
         [book.format, book.disabled ? 'turned off' : progress].filter(Boolean).join(' · '),
       ),
     )
-    onLongPress(button, at => (page ? chooseByPress(page, book.key) : showMenu(at, card.menu)))
+    addCardMenu(button, page, book.key, menu)
     return cardItem(button, book.key)
   }
 
@@ -597,11 +603,23 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     return item
   }
 
-  /** A card's menu at the mouse (right click), with Select first on a page whose books can be chosen. */
-  function showCardMenu(e: MouseEvent, page: SelectPage | undefined, key: string, menu: MenuItem[]) {
-    e.preventDefault()
-    const select = page ? [{ label: 'Select', action: () => startSelection(page, key) }] : []
-    showMenu({ x: e.clientX, y: e.clientY }, [...select, ...menu])
+  /**
+   * Gives a card its menu, at a right click or a long press, with Select first
+   * on a page whose books can be chosen. While they are being chosen, a long
+   * press chooses or unchooses the book, as a tap does.
+   */
+  function addCardMenu(button: HTMLElement, page: SelectPage | undefined, key: string, menu: () => MenuItem[]) {
+    const show = (at: { x: number; y: number }) =>
+      showMenu(at, [...(page ? [{ label: 'Select', action: () => startSelection(page, key) }] : []), ...menu()])
+    button.addEventListener('contextmenu', e => {
+      e.preventDefault()
+      show({ x: e.clientX, y: e.clientY })
+    })
+    onLongPress(button, at => {
+      if (!page || selection.page !== page) return show(at)
+      selection.toggle(key)
+      showChosen()
+    })
   }
 
   /**
@@ -634,13 +652,6 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     else selection.toggle(key)
     showChosen()
     return true
-  }
-
-  /** A long press: starts choosing with this book, or (while choosing) toggles it. */
-  function chooseByPress(page: SelectPage, key: string) {
-    if (selection.page === page) selection.toggle(key)
-    else selection.start(page, key)
-    showChosen()
   }
 
   /** Shows a changed choice; unchoosing the last book ends the choosing. */
@@ -722,7 +733,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     if (!card) return
     showMenu(
       under($('selection-more')),
-      card.menu.map(item => ({
+      card.menu().map(item => ({
         ...item,
         action: () => {
           endSelection()
@@ -796,8 +807,8 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
 
   /**
    * A "Continue reading" book: a card like the library's. A click opens it (a
-   * missing file leaves the list); its menu, a long press and Ctrl / Shift and
-   * a click work as in the library.
+   * missing file leaves the list); Ctrl / Shift and a click work as in the
+   * library, and so does its menu, for a book the library holds.
    */
   function recentItem(book: RecentBook) {
     const title = book.title || book.fileName
@@ -805,10 +816,15 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     const openOrForget = book.exists
       ? () => void invoke('open_recent', { key: book.key }).catch(console.error)
       : () => void invoke('forget_recent', { key: book.key }).then(() => refreshRecent(), console.error)
-    const menu: MenuItem[] = [
-      { label: book.exists ? 'Continue' : 'Remove from the list', action: openOrForget },
-      ...bulkChoices('recent', book.key, book.key, title, true),
-    ]
+    const menu = () => {
+      // Looked up when the menu opens: the library may still be looking for its books now.
+      const held = book.exists && libraryBooks.find(b => b.fingerprint === book.key)
+      if (held) return bookMenu({ ...held, fraction: book.fraction }, 'recent', book.key)
+      return [
+        { label: book.exists ? 'Continue' : 'Remove from the list', action: openOrForget },
+        ...bulkChoices('recent', book.key, book.key, title, true),
+      ]
+    }
     cards.recent.set(book.key, { title, fingerprint: book.key, menu })
     const button = el(
       'button',
@@ -819,14 +835,13 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
         onclick: (e: MouseEvent) => {
           if (!choose(e, 'recent', book.key)) openOrForget()
         },
-        oncontextmenu: (e: MouseEvent) => showCardMenu(e, 'recent', book.key, menu),
       },
       coverWithProgress(title, book.coverKey, book.fraction),
       el('span', { className: 'title', textContent: title }),
       el('span', { className: 'author', textContent: book.author }),
       el('span', { className: 'meta', textContent: [book.format, book.exists ? read : 'File not found'].filter(Boolean).join(' · ') }),
     )
-    onLongPress(button, () => chooseByPress('recent', book.key))
+    addCardMenu(button, 'recent', book.key, menu)
     return cardItem(button, book.key)
   }
 
