@@ -89,6 +89,8 @@ export interface LibraryDeps {
   /** Shows why a book didn't open. */
   showOpenError(fileName: string | undefined, error: unknown): void
   showView(to: View): void
+  /** Leaves the settings for the page they were opened from. */
+  leaveSettings(): void
   closePanels(): void
   setTitle(title: string): void
   setLibraryFolder(folder: string | null): void
@@ -132,8 +134,9 @@ export interface LibraryView {
   loadLibraryInfo(): Promise<LibraryInfo>
   homeView(): View
   /**
-   * Esc and Back in the library: up a catalog folder; from the catalogs' start
-   * or the settings, home (the history, else the books). False at home.
+   * Esc and Back in the library: up a catalog folder; from the settings, the
+   * page they were opened from; from the catalogs' start, home (the history,
+   * else the books). False at home.
    */
   stepBack(): boolean
   isReady(): boolean
@@ -231,8 +234,9 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
   const homeView = (): View => (hasRecent ? 'recent' : 'books')
 
   /**
-   * Esc and Back in the library: up a catalog folder; from the catalogs' start
-   * or the settings, home (the history, else the books). False at home.
+   * Esc and Back in the library: up a catalog folder; from the settings, the
+   * page they were opened from; from the catalogs' start, home (the history,
+   * else the books). False at home.
    */
   function stepBack(): boolean {
     if (deps.hasBook() || !isSettingsEmbedded()) return false
@@ -244,7 +248,8 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     if (view === 'catalogs' && deps.backInCatalogs()) return true
     if (view === 'series' && deps.backInSeries()) return true
     if (view === 'recent' || view === 'books') return false
-    deps.showView(homeView())
+    if (view?.startsWith('settings:')) deps.leaveSettings()
+    else deps.showView(homeView())
     return true
   }
 

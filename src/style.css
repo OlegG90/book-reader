@@ -168,10 +168,18 @@ input[type='range'] {
 
 /* A finger needs bigger targets than a mouse. */
 @media (pointer: coarse) {
-  #topbar button,
-  #phone-actions button {
+  button:not(.link),
+  :is(select, #appearance select, #settings select),
+  input:not([type='checkbox'], [type='range']) {
     min-height: 44px;
+  }
+
+  button:not(.link) {
     min-width: 44px;
+  }
+
+  #toc #toc-tree :is(a, span) {
+    padding-block: 13px;
   }
 
   :is(#appearance, #settings) .check {
@@ -605,6 +613,38 @@ body.library-mode .reader-only {
   box-shadow: var(--shadow);
 }
 
+/* Phone: ✕, the count and Select all over the actions, each on one line */
+.android #selection-bar {
+  justify-content: flex-start;
+  gap: 0 4px;
+  width: calc(100vw - 32px);
+  padding: 4px 8px;
+}
+
+.android #selection-bar .bar-buttons {
+  display: contents;
+}
+
+.android #selection-cancel {
+  order: -3;
+}
+
+.android #selection-count {
+  flex: 1;
+  order: -2;
+}
+
+.android #selection-all {
+  order: -2;
+}
+
+/* Ends the first line */
+.android #selection-bar::before {
+  content: '';
+  order: -1;
+  flex-basis: 100%;
+}
+
 /* While the selection bar shows, it takes the cloud offer's place, and the
    list makes room for it */
 body:has(#selection-bar:not([hidden])) #cloud-offer {
@@ -613,6 +653,10 @@ body:has(#selection-bar:not([hidden])) #cloud-offer {
 
 .book-grid.selecting {
   padding-bottom: 120px;
+}
+
+.android .book-grid.selecting {
+  padding-bottom: 150px;
 }
 
 /* With the bottom bar shown, the bars sit above it */
@@ -2172,6 +2216,7 @@ body.library-mode #topbar {
 .popup-menu [role='menuitemradio'] {
   position: relative;
   display: flex;
+  align-items: center;
   padding-inline-start: 28px;
 }
 
@@ -2311,6 +2356,24 @@ body.library-mode #topbar {
 
 #catalog-list .download:hover {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+#catalog-list .actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Phone: the buttons are icons, which leaves the title its room */
+.android #catalog-list .download {
+  justify-content: center;
+}
+
+.android #catalog-list .download .label {
+  display: none;
+}
+
+.android #catalog-list .download:disabled {
+  opacity: 0.4;
 }
 
 /* A book's menu sits where it was asked for */

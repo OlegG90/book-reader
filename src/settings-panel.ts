@@ -257,7 +257,7 @@ export function createAppearancePanel(
         'p',
         { className: 'all-settings' },
         el('button', { type: 'button', className: 'link', textContent: 'All settings…', onclick: extras.allSettings }),
-        el('span', { className: 'muted', textContent: 'S · Ctrl+,' }),
+        el('span', { className: 'muted desktop-only', textContent: 'S · Ctrl+,' }),
       ),
     )
   }

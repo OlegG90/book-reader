@@ -1,8 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
-import { fetchSources, formatLabel, inLibrary, needsPassword, preferredFile, saveSource, sourceFormat, versionLabel, type CatalogBook, type CatalogEntry, type Feed, type KnownBook, type OpdsVersion, type Source } from './catalog'
+import { fetchSources, formatLabel, inLibrary, needsPassword, preferredFile, saveSource, sourceFormat, versionLabel, type CatalogBook, type CatalogEntry, type Feed, type OpdsVersion, type Source } from './catalog'
 import { el } from 'reader-core'
 import { crumbs } from './crumbs'
 import { icon } from './icons'
+import type { LibraryBook } from './library'
 import { $ } from './dom'
 
 /** A page the reader went to, kept so Back shows it again without a refetch. */
@@ -15,8 +16,8 @@ interface Page {
 }
 
 interface CatalogViewDeps {
-  /** The library's books, to mark what is already there. */
-  library(): KnownBook[]
+  /** The library's books, to mark what is already there and open it. */
+  library(): LibraryBook[]
   /** Opens the settings, where catalogs are added. */
   openSettings(): void
 }
@@ -176,23 +177,36 @@ export function createCatalogView(deps: CatalogViewDeps) {
     return bookRow(entry)
   }
 
+  /** Shows what a book's button does; the phone keeps the words for screen readers, so the title has the room. */
+  function label(button: HTMLButtonElement, name: string, text: string) {
+    button.replaceChildren(icon(name), el('span', { className: 'label', textContent: text }))
+    button.setAttribute('aria-label', text)
+  }
+
+  /** Opens a library book where it was left. */
+  function read(key: string) {
+    void invoke('open_library_book', { key, fromStart: false }).catch(e => message(String(e)))
+  }
+
   function bookRow(book: CatalogBook) {
     const file = preferredFile(book.files)
     const cover = el('div', { className: 'cover' })
     if (book.cover) loadCover(cover, book.cover)
     const action = el('button', { className: 'download' })
-    const actionLabel = (text: string) => action.replaceChildren(icon('download'), text)
     // Only a hint (same title and author): downloading checks the content.
     const known = inLibrary(book, deps.library())
+    // The phone's short way to it; downloading stays, as the catalog may have another file.
+    const readKnown = known && !known.disabled ? el('button', { className: 'download android-only', onclick: () => read(known.key) }) : null
+    if (readKnown) label(readKnown, 'book-open', 'Read')
     // No enabled format: nothing to download, so no button either.
     action.hidden = !file
     if (file) {
-      const label = `Download ${formatLabel(file.format)}`
-      actionLabel(label)
+      const download = `Download ${formatLabel(file.format)}`
+      label(action, 'download', download)
       action.onclick = async () => {
         if (!source) return
         action.disabled = true
-        action.textContent = 'Downloading…'
+        label(action, 'download', 'Downloading…')
         try {
           const added = await invoke<{ path: string; existed: boolean }>('catalog_download', {
             id: source.id,
@@ -202,13 +216,13 @@ export function createCatalogView(deps: CatalogViewDeps) {
           })
           // The book is in the library now (or was already): offer to read it.
           action.disabled = false
-          action.replaceChildren(icon('book-open'), 'Read')
+          label(action, 'book-open', 'Read')
           action.title = added.path
-          action.onclick = () =>
-            void invoke('open_library_book', { key: added.path, fromStart: false }).catch(e => message(String(e)))
+          action.onclick = () => read(added.path)
+          readKnown?.remove()
         } catch (e) {
           action.disabled = false
-          actionLabel(label)
+          label(action, 'download', download)
           action.title = String(e)
           message(String(e))
         }
@@ -225,7 +239,7 @@ export function createCatalogView(deps: CatalogViewDeps) {
         el('span', { className: 'author', textContent: book.authors.join(', ') }),
         el('span', { className: 'meta', textContent: [...new Set(book.files.map(f => formatLabel(f.format)))].join(' · ') }),
       ),
-      action,
+      el('div', { className: 'actions' }, readKnown ?? '', action),
     )
   }
 
