@@ -361,7 +361,7 @@ function checkRow(label: string, hint: string, box: HTMLInputElement) {
   return el('label', { className: 'row' }, ...rowParts(label, hint, [box]))
 }
 
-/** A titled group of settings rows, as in Sync (Clouds) and System (Library, History). */
+/** A titled group of settings rows, as in Sync (Clouds) and System (Library, History, Modules). */
 function group(title: string, ...rows: HTMLElement[]) {
   return el('div', { className: 'group' }, el('h3', { textContent: title }), ...rows)
 }
@@ -524,14 +524,9 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     setSectionVisible('sync', kosync || cloudShown)
   }
   const catalogs = el('div', { className: 'catalogs' })
-  const modules = el('div')
-  const modulesPart = el(
-    'div',
-    { className: 'modules' },
-    el('h3', { textContent: 'Modules' }),
-    el('p', { className: 'muted', textContent: "Turn off what this install doesn't need. A disabled module hides from the interface." }),
-    modules,
-  )
+  const moduleGroups = el('div')
+  const modules = group('Modules', el('p', { className: 'muted', textContent: "Turn off what this install doesn't need. A disabled module hides from the interface." }), moduleGroups)
+  modules.classList.add('modules')
   const moduleBoxes = new Map<string, HTMLInputElement>()
   const shortcuts = el('div', { className: 'shortcuts' })
   const about = el('div', { className: 'about' })
@@ -592,7 +587,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
 
   /** Shows the backend's modules, grouped by kind, with toggle switches. */
   function setModules(list: ModuleInfo[]) {
-    modules.replaceChildren()
+    moduleGroups.replaceChildren()
     moduleBoxes.clear()
     const groups = [
       ['format', 'Formats'],
@@ -610,7 +605,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
         group.append(checkRow(item.label, item.optional ? item.hint : `${item.hint} Built in: cannot be turned off.`, box))
         moduleBoxes.set(item.id, box)
       }
-      modules.append(group)
+      moduleGroups.append(group)
     }
   }
 
@@ -630,7 +625,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       group('History', continueRow, clearRow),
       fileTypesRow,
       interfaceRow,
-      modulesPart,
+      modules,
     ],
     shortcuts: [shortcuts],
     about: [
@@ -721,7 +716,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   /** Opens System at its modules, which stand last there. */
   function openModules() {
     actions.openSection('system')
-    modulesPart.scrollIntoView?.()
+    modules.scrollIntoView?.()
   }
 
   /** Shows one section (a tab) and marks it in the list. */

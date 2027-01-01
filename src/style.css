@@ -1710,7 +1710,7 @@ body:has(#topbar.shown) :is(#brightness-level, #notice) {
   font-size: 13px;
 }
 
-/* Sync's Modules… scrolls here: the phone's header stays over the page's top */
+/* Sync's Modules… scrolls here: the phone's header (#phone-header, 52px) stays over the page's top */
 .android #settings.embedded .modules {
   scroll-margin-top: calc(52px + var(--safe-top));
 }
@@ -2203,6 +2203,7 @@ body.library-mode #topbar {
 .library-tools button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   padding-inline: 10px;
   white-space: nowrap;

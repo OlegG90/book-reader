@@ -28,7 +28,7 @@ copy has an identifier of its own and starts with the clouds and the catalogs tu
    is `lib` in the data folder; choose another only inside the scratchpad.
    It opens a copy of the book, and refuses a data folder that it didn't make.
 
-   **Never press Disconnect in Settings › Sync, and never turn modules on in Settings › Modules.** The copy
+   **Never press Disconnect in Settings › Sync, and never turn modules on in Settings › System › Modules.** The copy
    still sees the maintainer's cloud logins: Disconnect works with its module off and deletes the login for
    the real app too.
 3. **Check** the window with computer use (it is called *Breader*; grant it by the exe's path). Use the

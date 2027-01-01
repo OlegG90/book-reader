@@ -333,13 +333,13 @@ describe('settings page', () => {
     expect(button('Forget…').disabled).toBe(true)
   })
 
-  it('groups the System rows into Library and History', () => {
+  it('groups the System rows into Library, History and Modules', () => {
     const { host, panel } = page()
     panel.showSection('system')
     const section = host.querySelector('#settings-system')
     if (!section) throw new Error('no system section')
     const groups = [...section.querySelectorAll('.group')]
-    expect(groups.map(g => g.querySelector('h3')?.textContent)).toEqual(['Library', 'History'])
+    expect(groups.map(g => g.querySelector('h3')?.textContent)).toEqual(['Library', 'History', 'Modules'])
     const rowsOf = (title: string) => {
       const found = groups.find(g => g.querySelector('h3')?.textContent === title)
       if (!found) throw new Error(`no group "${title}"`)

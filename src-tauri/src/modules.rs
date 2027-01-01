@@ -319,7 +319,7 @@ mod tests {
 
     #[test]
     fn list_serializes_camel_case_for_the_settings() {
-        // The settings read these keys; renaming one breaks the Modules section.
+        // The settings read these keys; renaming one breaks the modules in System.
         let json = serde_json::to_value(list(&state_with(Map::new()))).unwrap();
         for key in ["id", "kind", "label", "hint", "extensions", "needsNetwork", "optional", "enabled"] {
             assert!(json[0].get(key).is_some(), "missing {key}");
@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn format_modules_match_the_registry() {
-        // The Modules section and the readers stay one list: same ids,
+        // The modules in System and the readers stay one list: same ids,
         // labels and endings in the same order.
         let defs = definitions();
         let formats: Vec<_> = defs.iter().filter(|d| d.kind == ModuleKind::Format).collect();
