@@ -76,6 +76,12 @@ describe('a book the library seems to hold', () => {
     await show([{ ...held, disabled: true }])
     expect(action('Read')).toBeNull()
   })
+
+  it('reads the copy that opens when the other format is turned off', async () => {
+    await show([{ ...held, key: 'Lee/Times.pdf', disabled: true }, held])
+    action('Read').click()
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledWith('open_library_book', { key: 'Lee/Times.fb2', fromStart: false }))
+  })
 })
 
 describe('a catalog that is not available', () => {

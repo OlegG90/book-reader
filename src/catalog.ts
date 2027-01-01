@@ -175,7 +175,7 @@ export interface KnownBook extends BookName {
  * author's surname, in the file or in the catalog it was downloaded from.
  * Only a hint for the list; downloading checks the content.
  */
-export function inLibrary<Book extends KnownBook>(book: BookName, library: Book[]): Book | undefined {
+export function findInLibrary<Book extends KnownBook>(book: BookName, library: Book[]): Book | undefined {
   const title = fold(book.title)
   const author = surname(book.authors[0] ?? '')
   const same = (name: BookName | null) => !!name && fold(name.title) === title && surname(name.authors[0] ?? '') === author

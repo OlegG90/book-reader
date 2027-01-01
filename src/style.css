@@ -168,6 +168,7 @@ input[type='range'] {
 
 /* A finger needs bigger targets than a mouse. */
 @media (pointer: coarse) {
+  /* The ids outrank the height that the panels give their selects further down */
   button:not(.link),
   :is(select, #appearance select, #settings select),
   input:not([type='checkbox'], [type='range']) {

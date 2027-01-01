@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { fetchSources, formatLabel, inLibrary, needsPassword, preferredFile, saveSource, sourceFormat, versionLabel, type CatalogBook, type CatalogEntry, type Feed, type OpdsVersion, type Source } from './catalog'
+import { fetchSources, formatLabel, findInLibrary, needsPassword, preferredFile, saveSource, sourceFormat, versionLabel, type CatalogBook, type CatalogEntry, type Feed, type OpdsVersion, type Source } from './catalog'
 import { el } from 'reader-core'
 import { crumbs } from './crumbs'
 import { icon } from './icons'
@@ -178,8 +178,8 @@ export function createCatalogView(deps: CatalogViewDeps) {
   }
 
   /** Shows what a book's button does; the phone keeps the words for screen readers, so the title has the room. */
-  function label(button: HTMLButtonElement, name: string, text: string) {
-    button.replaceChildren(icon(name), el('span', { className: 'label', textContent: text }))
+  function label(button: HTMLButtonElement, iconName: string, text: string) {
+    button.replaceChildren(icon(iconName), el('span', { className: 'label', textContent: text }))
     button.setAttribute('aria-label', text)
   }
 
@@ -194,9 +194,11 @@ export function createCatalogView(deps: CatalogViewDeps) {
     if (book.cover) loadCover(cover, book.cover)
     const action = el('button', { className: 'download' })
     // Only a hint (same title and author): downloading checks the content.
-    const known = inLibrary(book, deps.library())
+    const known = findInLibrary(book, deps.library())
     // The phone's short way to it; downloading stays, as the catalog may have another file.
-    const readKnown = known && !known.disabled ? el('button', { className: 'download android-only', onclick: () => read(known.key) }) : null
+    // Another copy may open when the first one's format is turned off.
+    const readable = known?.disabled ? findInLibrary(book, deps.library().filter(b => !b.disabled)) : known
+    const readKnown = readable ? el('button', { className: 'download android-only', onclick: () => read(readable.key) }) : null
     if (readKnown) label(readKnown, 'book-open', 'Read')
     // No enabled format: nothing to download, so no button either.
     action.hidden = !file
