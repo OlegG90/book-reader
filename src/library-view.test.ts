@@ -9,12 +9,14 @@ function setup(view: View | null, catalogsBack = false, seriesBack = false, hasB
     '<button id="library-select"></button><button id="recent-select"></button><ul id="library-books"></ul><ol id="recent"></ol>' +
     '<div id="selection-bar" hidden><span id="selection-count"></span><button id="selection-finished"></button><button id="selection-delete"></button><button id="selection-more"></button><button id="selection-all"></button><button id="selection-cancel"></button></div>'
   const shown: View[] = []
+  const left: string[] = []
   const deps: LibraryDeps = {
     getSettings: () => ({}) as Settings,
     changeSettings: () => {},
     showError: () => {},
     showOpenError: () => {},
     showView: to => void shown.push(to),
+    leaveSettings: () => void left.push('settings'),
     closePanels: () => {},
     setTitle: () => {},
     setLibraryFolder: () => {},
@@ -25,7 +27,7 @@ function setup(view: View | null, catalogsBack = false, seriesBack = false, hasB
     backInSeries: () => seriesBack,
     seriesShown: () => {},
   }
-  return { library: createLibraryView(deps), shown }
+  return { library: createLibraryView(deps), shown, left }
 }
 
 describe('stepBack', () => {
@@ -56,9 +58,16 @@ describe('stepBack', () => {
   })
 
   it('returns to the history, else the books, from elsewhere', () => {
-    const { library, shown } = setup('settings:reading')
+    const { library, shown } = setup('catalogs')
     expect(library.stepBack()).toBe(true)
     expect(shown).toEqual(['books'])
+  })
+
+  it('leaves the settings for the page they were opened from', () => {
+    const { library, shown, left } = setup('settings:reading')
+    expect(library.stepBack()).toBe(true)
+    expect(left).toEqual(['settings'])
+    expect(shown).toEqual([])
   })
 })
 
@@ -126,6 +135,18 @@ describe('cloudMark', () => {
     expect(mark.title).toBe("Doesn't fit in the cloud")
     expect(mark.classList.contains('nofit')).toBe(true)
     expect((cloudMark('cloud') as HTMLElement).innerHTML).toContain('#i-cloud-check')
+  })
+})
+
+describe('bookCard', () => {
+  it('has the marks on the cover, and before the format for the list', () => {
+    const { library } = setup('books')
+    const book = { key: 'a.epub', fingerprint: 'f', title: 'A', authors: [], catalogName: null, authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: true, corrections: 0, disabled: false }
+    const marks = (card: HTMLElement, place: string) => card.querySelectorAll(`${place} .card-mark`).length
+    const fixed = library.bookCard(book)
+    expect([marks(fixed, '.cover-marks'), marks(fixed, '.meta')]).toEqual([1, 1])
+    const plain = library.bookCard({ ...book, repaired: false })
+    expect([marks(plain, '.cover-marks'), marks(plain, '.meta')]).toEqual([0, 0])
   })
 })
 

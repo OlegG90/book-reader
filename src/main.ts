@@ -31,7 +31,7 @@ import { sidebarResizer } from './sidebar-resize'
 import { createSourcesPanel } from './sources-panel'
 import { CLOUD_PROVIDERS, cloudModuleId, createAppearancePanel, createSettingsPage, type CloudConnection, type ModuleInfo, type QuietDevice, type SettingsSection } from './settings-panel'
 import { createRemovedView, type RemovedBook } from './removed-view'
-import { initBackButton, initBrightness, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, pollOauthAnswer, setNavigationBar, setReading } from './platform'
+import { initBackButton, initBrightness, initIncoming, initOauthAnswer, initVolumeKeys, isAndroid, keyHint, pollOauthAnswer, setNavigationBar, setReading } from './platform'
 import { createToolsView, type Python } from './tools-view'
 import { createReadingView, type AddMode, type Offer } from './reading-view'
 import { createLibraryView, type View } from './library-view'
@@ -70,6 +70,7 @@ const library = createLibraryView({
   showError,
   showOpenError,
   showView,
+  leaveSettings,
   closePanels,
   setTitle: title => void appWindow.setTitle(title).catch(console.error),
   setLibraryFolder: folder => settingsPage.setLibraryFolder(folder),
@@ -243,7 +244,7 @@ async function runCommand(command: Command) {
       // S / Ctrl+, and the Aa button: the appearance while reading, the settings in the library.
       if (reading.book) return appearanceOpen() ? closePanels() : openAppearance()
       // In the library: to the settings, and back to the page that was showing.
-      if (library.isSettingsEmbedded()) return showView(view?.startsWith('settings:') ? lastPage : 'settings:reading')
+      if (library.isSettingsEmbedded()) return view?.startsWith('settings:') ? leaveSettings() : showView('settings:reading')
       return settingsOpen() ? closePanels() : openSettings()
     case 'cycleTheme':
       return changeSettings({ theme: nextTheme(settings.theme) })
@@ -355,7 +356,7 @@ function updateFlowButton() {
   const mode = scrolled ? 'Scrolled' : 'Paginated'
   $('flow-button').replaceChildren(modeIcon())
   const fixed = reading.book?.fixedLayout ?? false
-  $('flow-button').title = fixed ? `${mode} — fixed layout (page scale in Appearance)` : `${mode} — switch to ${scrolled ? 'paginated' : 'scrolled'} (M)`
+  $('flow-button').title = fixed ? `${mode} — fixed layout (page scale in Appearance)` : keyHint(`${mode} — switch to ${scrolled ? 'paginated' : 'scrolled'} (M)`)
   $('flow-button').setAttribute('aria-label', mode)
   appearancePanel.show(settings, reading.book)
   $('phone-flow').replaceChildren(modeIcon(), el('span', { textContent: mode }))
@@ -591,7 +592,7 @@ const seriesView = createSeriesView({
   library: () => library.getBooks(),
   bookCard: book => library.bookCard(book),
   cover: (title, key, fraction) => library.coverWithProgress(title, key, fraction),
-  scrollTop: () => ($('start-main').scrollTop = 0),
+  scrollTop: () => (libraryScroller().scrollTop = 0),
 })
 const catalogView = createCatalogView({ library: () => library.getBooks(), openSettings: () => openSettings('catalogs') })
 
@@ -599,16 +600,29 @@ const catalogView = createCatalogView({ library: () => library.getBooks(), openS
 
 /** Unset until the library first shows: then the history if there is one, else the books. */
 let view: View | null = null
+for (const button of document.querySelectorAll<HTMLElement>('button[title]')) button.title = keyHint(button.title)
 /** The pane's group headings (Library, Settings). */
 const navHeads = [...document.querySelectorAll<HTMLElement>('#sidebar .section-head')]
-/** The last page that isn't a settings section, for S / Ctrl+, to go back to. */
+/** The last page that isn't a settings section, to go back to from the settings. */
 let lastPage: View = 'books'
+/** How far down each page was when the reader left it. */
+const pagePlaces = new Map<View, number>()
 /** The disabled modules the capabilities UI was last drawn for. */
 let lastCapabilities = ''
 
-/** Shows `to` in the library window's content and marks it in the pane. */
+/** What scrolls the library's pages: on the phone the whole screen, under its header. */
+const libraryScroller = () => $(isAndroid ? 'start' : 'start-main')
+
+/** Leaves the settings for the page they were opened from; for home, when that page was turned off in them. */
+function leaveSettings() {
+  const hidden = navItems.find(item => item.dataset.nav === lastPage)?.hidden
+  showView(hidden ? library.homeView() : lastPage)
+}
+
+/** Shows `to` in the library window's content, where the reader left it, and marks it in the pane. */
 function showView(to: View) {
   const was = view
+  if (was && to !== was) pagePlaces.set(was, libraryScroller().scrollTop)
   const wasSettings = !!was?.startsWith('settings:')
   view = to
   // Books chosen on one page aren't carried to another.
@@ -639,6 +653,8 @@ function showView(to: View) {
   if (head) foldNav(head, false)
   const name = current?.textContent ?? ''
   $('view-title').textContent = settingsView ? `Settings › ${name}` : name
+  // The pages share one scroller, so each gets its own place back.
+  if (to !== was) libraryScroller().scrollTop = pagePlaces.get(to) ?? 0
 }
 
 /** Folds a group in the pane (Library, Settings) away (`true`) or open. */

@@ -131,6 +131,7 @@
       <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></symbol>
       <symbol id="i-check-square" viewBox="0 0 24 24"><path d="M21 10.656V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12.344"/><path d="m9 11 3 3L22 4"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
       <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
       <symbol id="i-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
     </svg>
@@ -189,7 +190,7 @@
       <div id="toc-tree"></div>
       <section id="bookmarks" hidden>
         <ol id="bookmark-list"></ol>
-        <p id="bookmarks-empty" class="muted">No bookmarks yet: B bookmarks the page you're on.</p>
+        <p id="bookmarks-empty" class="muted">No bookmarks yet: <span class="desktop-only">B</span><span class="android-only">the button at the top right</span> bookmarks the page you're on.</p>
       </section>
       <section id="corrections" hidden>
         <ol id="correction-list"></ol>
@@ -243,7 +244,7 @@
         <button type="button" id="selection-delete" class="danger">Delete…</button>
         <button type="button" id="selection-more" class="icon-button" title="More for this book" aria-label="More for this book"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button>
         <button type="button" id="selection-all">Select all</button>
-        <button type="button" id="selection-cancel">Cancel</button>
+        <button type="button" id="selection-cancel" aria-label="Cancel"><svg class="icon android-only" aria-hidden="true"><use href="#i-x"/></svg><span class="desktop-only">Cancel</span></button>
       </span>
     </div>
 

@@ -41,6 +41,8 @@
   --space-8: 36.8px;
   --radius-sm: 2px;
   --radius-md: 4px;
+  /* The least height of a button or a field; a finger's is set below */
+  --control-min: 34px;
   --radius-lg: 7px;
   /* The reading bottom bar's height (without the safe area), for what sits above it */
   --bottombar-height: 56px;
@@ -168,14 +170,26 @@ input[type='range'] {
 
 /* A finger needs bigger targets than a mouse. */
 @media (pointer: coarse) {
-  #topbar button,
-  #phone-actions button {
-    min-height: 44px;
-    min-width: 44px;
+  :root {
+    --control-min: 44px;
+  }
+
+  button:not(.link),
+  select,
+  input:not([type='checkbox'], [type='range']) {
+    min-height: var(--control-min);
+  }
+
+  button:not(.link) {
+    min-width: var(--control-min);
+  }
+
+  #toc #toc-tree :is(a, span) {
+    padding-block: 13px;
   }
 
   :is(#appearance, #settings) .check {
-    min-height: 44px;
+    min-height: var(--control-min);
   }
 }
 
@@ -542,8 +556,39 @@ body.library-mode .reader-only {
   height: 12px;
 }
 
-.book-grid .meta .cloud-mark.nofit {
+.book-grid .cloud-mark.nofit {
   color: var(--danger);
+}
+
+/* With covers, the marks are on the cover instead: each on a plate of its own,
+   so it shows on any picture, in the corner the check of a chosen book leaves free */
+.book-grid:not(.list) .meta .card-mark {
+  display: none;
+}
+
+.book-grid .cover-marks {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: flex;
+  gap: 4px;
+}
+
+.book-grid .cover-marks .card-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.book-grid .cover-marks .icon {
+  width: 14px;
+  height: 14px;
 }
 
 /* The series name gives way to its number */
@@ -605,6 +650,38 @@ body.library-mode .reader-only {
   box-shadow: var(--shadow);
 }
 
+/* Phone: ✕, the count and Select all over the actions, each on one line */
+.android #selection-bar {
+  justify-content: flex-start;
+  gap: 0 4px;
+  width: calc(100vw - 32px);
+  padding: 4px 8px;
+}
+
+.android #selection-bar .bar-buttons {
+  display: contents;
+}
+
+.android #selection-cancel {
+  order: -3;
+}
+
+.android #selection-count {
+  flex: 1;
+  order: -2;
+}
+
+.android #selection-all {
+  order: -2;
+}
+
+/* Ends the first line */
+.android #selection-bar::before {
+  content: '';
+  order: -1;
+  flex-basis: 100%;
+}
+
 /* While the selection bar shows, it takes the cloud offer's place, and the
    list makes room for it */
 body:has(#selection-bar:not([hidden])) #cloud-offer {
@@ -613,6 +690,10 @@ body:has(#selection-bar:not([hidden])) #cloud-offer {
 
 .book-grid.selecting {
   padding-bottom: 120px;
+}
+
+.android .book-grid.selecting {
+  padding-bottom: 150px;
 }
 
 /* With the bottom bar shown, the bars sit above it */
@@ -822,7 +903,7 @@ button.link:hover {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 34px;
+  min-height: var(--control-min);
 }
 
 #topbar button.icon {
@@ -1229,7 +1310,7 @@ button:hover {
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  min-height: 34px;
+  min-height: var(--control-min);
   padding: 5px 8px;
 }
 
@@ -1449,7 +1530,7 @@ body:has(#topbar.shown) :is(#brightness-level, #notice) {
 :is(#appearance, #settings) .stepper button {
   border: 0;
   border-radius: 0;
-  min-width: 36px;
+  min-width: max(36px, var(--control-min));
 }
 
 :is(#appearance, #settings) .stepper output {
@@ -1953,6 +2034,7 @@ body.library-mode #topbar {
 
 /* How far a book is read: a hairline under its cover */
 .book-grid .cover-box {
+  position: relative;
   display: grid;
   gap: 6px;
 }
@@ -2164,7 +2246,7 @@ body.library-mode #topbar {
   width: 100%;
 }
 
-.android #library-sort .label {
+.android :is(#library-sort, #catalog-list .download) .label {
   display: none;
 }
 
@@ -2172,6 +2254,7 @@ body.library-mode #topbar {
 .popup-menu [role='menuitemradio'] {
   position: relative;
   display: flex;
+  align-items: center;
   padding-inline-start: 28px;
 }
 
@@ -2311,6 +2394,20 @@ body.library-mode #topbar {
 
 #catalog-list .download:hover {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+#catalog-list .actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Phone: the buttons are icons, which leaves the title its room */
+.android #catalog-list .download {
+  justify-content: center;
+}
+
+.android #catalog-list .download:disabled {
+  opacity: 0.4;
 }
 
 /* A book's menu sits where it was asked for */

@@ -92,6 +92,8 @@ describe('appearance panel (Aa)', () => {
     expect(flow).toHaveBeenCalledWith('scrolled')
     button('All settings…').click()
     expect(allSettings).toHaveBeenCalledOnce()
+    // The phone has no keyboard to press them on.
+    expect(button('All settings…').nextElementSibling?.classList.contains('desktop-only')).toBe(true)
   })
 
   it('has no mode buttons without a book', () => {

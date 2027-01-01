@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatLabel, formatOff, inLibrary, preferredFile, setFormats } from './catalog'
+import { formatLabel, formatOff, findInLibrary, preferredFile, setFormats } from './catalog'
 import type { ModuleInfo } from './settings-panel'
 
 const module = (over: Partial<ModuleInfo> & { id: string }): ModuleInfo => ({
@@ -64,15 +64,15 @@ describe('catalog', () => {
 
   it('spots books the library seems to hold', () => {
     const library = [{ title: 'Захар Беркут', authors: ['Іван Якович Франко'], catalogName: null }]
-    expect(inLibrary({ title: 'захар  беркут', authors: ['Іван Франко'] }, library)).toBe(true)
-    expect(inLibrary({ title: 'Захар Беркут', authors: ['Someone Else'] }, library)).toBe(false)
-    expect(inLibrary({ title: 'Інша книга', authors: ['Іван Франко'] }, library)).toBe(false)
+    expect(findInLibrary({ title: 'захар  беркут', authors: ['Іван Франко'] }, library)).toBe(library[0])
+    expect(findInLibrary({ title: 'Захар Беркут', authors: ['Someone Else'] }, library)).toBeUndefined()
+    expect(findInLibrary({ title: 'Інша книга', authors: ['Іван Франко'] }, library)).toBeUndefined()
   })
 
   it('spots a book its catalog calls otherwise than its file does', () => {
     const library = [{ title: 'Анабасис Кира', authors: ['Ксенофонт'], catalogName: { title: 'Анабасис', authors: ['Ксенофонт'] } }]
-    expect(inLibrary({ title: 'Анабасис', authors: ['Ксенофонт'] }, library)).toBe(true)
-    expect(inLibrary({ title: 'Анабасис Кира', authors: ['Ксенофонт'] }, library)).toBe(true)
-    expect(inLibrary({ title: 'Анабасис', authors: ['Арріан'] }, library)).toBe(false)
+    expect(findInLibrary({ title: 'Анабасис', authors: ['Ксенофонт'] }, library)).toBe(library[0])
+    expect(findInLibrary({ title: 'Анабасис Кира', authors: ['Ксенофонт'] }, library)).toBe(library[0])
+    expect(findInLibrary({ title: 'Анабасис', authors: ['Арріан'] }, library)).toBeUndefined()
   })
 })

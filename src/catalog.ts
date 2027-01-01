@@ -171,15 +171,15 @@ export interface KnownBook extends BookName {
 }
 
 /**
- * Whether the library seems to hold this book: the same title and the first
+ * The library's book that seems to be this one: the same title and the first
  * author's surname, in the file or in the catalog it was downloaded from.
  * Only a hint for the list; downloading checks the content.
  */
-export function inLibrary(book: BookName, library: KnownBook[]): boolean {
+export function findInLibrary<Book extends KnownBook>(book: BookName, library: Book[]): Book | undefined {
   const title = fold(book.title)
   const author = surname(book.authors[0] ?? '')
   const same = (name: BookName | null) => !!name && fold(name.title) === title && surname(name.authors[0] ?? '') === author
-  return library.some(b => same(b) || same(b.catalogName))
+  return library.find(b => same(b) || same(b.catalogName))
 }
 
 /** The catalog sources, or none when they can't be read. */

@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { BookView, el, type BookStyle, type Relocation } from 'reader-core'
 import { createTOCView } from 'reader-core/foliate-js/ui/tree.js'
-import { setReading } from './platform'
+import { keyHint, setReading } from './platform'
 import { createSyncManager, type SyncManager } from './sync-manager'
 import { SAVE_DELAY_MS, type Settings } from './settings'
 import { bookmarkLabel, hasBookmark, toggleBookmark, upgradeBookmarks, type Bookmark } from './bookmarks'
@@ -367,7 +367,7 @@ export function createReadingView(deps: ReadingDeps): ReadingView {
     $('bookmark-button').setAttribute('aria-pressed', String(marked))
     // The icon fills in when the page is bookmarked (style.css).
     $('bookmark-button').setAttribute('aria-label', marked ? 'Bookmarked' : 'Bookmark')
-    $('bookmark-button').title = marked ? 'Remove the bookmark on this page (B)' : 'Bookmark this page (B)'
+    $('bookmark-button').title = keyHint(marked ? 'Remove the bookmark on this page (B)' : 'Bookmark this page (B)')
   }
 
   return {

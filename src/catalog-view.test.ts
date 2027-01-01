@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCatalogView } from './catalog-view'
 import type { Source } from './catalog'
+import type { LibraryBook } from './library'
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }))
@@ -27,13 +28,13 @@ const choose = (id: string) => {
 }
 
 /** The page with these catalogs; `feed` answers for the start of each. */
-async function page(sources: Source[], feed: (id: string) => Promise<unknown>, save?: (input: { versions: string[] | null }) => unknown) {
+async function page(sources: Source[], feed: (id: string) => Promise<unknown>, save?: (input: { versions: string[] | null }) => unknown, library: LibraryBook[] = []) {
   invokeMock.mockImplementation(async (name, args) => {
     if (name === 'catalog_sources') return sources
     if (name === 'save_catalog_source') return save!(args.input)
     return feed(args.id)
   })
-  const view = createCatalogView({ library: () => [], openSettings: () => {} })
+  const view = createCatalogView({ library: () => library, openSettings: () => {} })
   await view.show()
   return view
 }
@@ -53,6 +54,33 @@ describe('downloading a book', () => {
     await page([source('a')], async () => ({ title: '', next: null, entries: [book] }))
     document.querySelector<HTMLButtonElement>('#catalog-list .download')!.click()
     await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledWith('catalog_download', { id: 'a', url: 'https://a.example/1.fb2', format: 'fb2', book }))
+  })
+})
+
+describe('a book the library seems to hold', () => {
+  const entry = { kind: 'book', id: '1', title: 'Times', authors: ['Ann Lee'], summary: '', cover: null, files: [{ href: 'https://a.example/1.fb2', format: 'fb2' }] }
+  const held: LibraryBook = { key: 'Lee/Times.fb2', fingerprint: 'f', title: 'Times', authors: ['Ann Lee'], catalogName: null, authorSort: '', series: null, seriesIndex: null, format: 'FB2', fraction: null, added: 0, hasCover: false, repaired: false, corrections: 0, disabled: false }
+  const action = (name: string) => document.querySelector<HTMLButtonElement>(`#catalog-list [aria-label="${name}"]`)!
+  const show = (library: LibraryBook[]) => page([source('a')], async () => ({ title: '', next: null, entries: [entry] }), undefined, library)
+
+  it('opens from the list, and can still be downloaded', async () => {
+    await show([held])
+    expect(action('Download FB2').hidden).toBe(false)
+    action('Read').click()
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledWith('open_library_book', { key: 'Lee/Times.fb2', fromStart: false }))
+  })
+
+  it('has no Read when it is missing or its format is turned off', async () => {
+    await show([])
+    expect(action('Read')).toBeNull()
+    await show([{ ...held, disabled: true }])
+    expect(action('Read')).toBeNull()
+  })
+
+  it('reads the copy that opens when the other format is turned off', async () => {
+    await show([{ ...held, key: 'Lee/Times.pdf', disabled: true }, held])
+    action('Read').click()
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledWith('open_library_book', { key: 'Lee/Times.fb2', fromStart: false }))
   })
 })
 

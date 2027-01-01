@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { initBrightness, pollOauthAnswer } from './platform'
+import { initBrightness, keyHint, pollOauthAnswer } from './platform'
 
 vi.mock('@tauri-apps/api/core', () => ({ addPluginListener: vi.fn(), invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/app', () => ({ onBackButtonPress: vi.fn() }))
@@ -104,6 +104,16 @@ describe('initBrightness', () => {
     expect(label.hidden).toBe(false)
     vi.advanceTimersByTime(100)
     expect(label.hidden).toBe(true)
+  })
+
+  it('leaves the keys out of the tooltips, and only the keys', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'Android' })
+    vi.resetModules()
+    const phone = await import('./platform')
+    expect(phone.keyHint('Contents (T)')).toBe('Contents')
+    expect(phone.keyHint('Settings (Ctrl+,)')).toBe('Settings')
+    expect(phone.keyHint('Scrolled (page scale)')).toBe('Scrolled (page scale)')
+    expect(keyHint('Contents (T)')).toBe('Contents (T)')
   })
 
   it('does nothing on the desktop', () => {

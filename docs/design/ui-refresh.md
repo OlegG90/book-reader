@@ -43,6 +43,8 @@ Later (issue #122, 11.2026) the library's navigation became one tree on both pla
 
 The library bar (issues #126, #127): the status chips, which scrolled sideways on the phone, became one button with the chosen status and its count, opening a menu of all four with their counts; the sort `<select>` became an icon button with its own menu; a covers / list button switches Books and a series' books to a compact list.
 
+On the phone (1.2027) the catalog's download is an icon button without the format, which the book's line names, with Read beside it for a book the library holds (finding 10), so the titles have room.
+
 ## Screens
 **D1 Library (1280×800).** Header row: padding 14/48 px, hairline bottom; brand (Cormorant 22/600), tabs (14 px; active = accent text + 1 px accent underline), search 300 px, "Open file…" (outlined), settings icon button 36 px. Content padding 32/48 px, gaps 28 px. Grid: 6 columns, gap 28×24.
 **D2 Reader + Aa.** Topbar padding 10/16. Text column 640 px centred, 19 px / 1.5, justified. Bottom row grid `260px 1fr 260px`, 13 px tabular figures. Popover 340 px, top 58 px, right 16 px, padding 20, gap 18, radius 7, shadow-lg.
