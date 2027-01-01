@@ -271,6 +271,16 @@ describe('modules section', () => {
     const { host } = page()
     expect(host.querySelector('#settings-system')?.lastElementChild?.querySelector('h3')?.textContent).toBe('Modules')
   })
+
+  it('is folded at first, and stays unfolded when a module is switched', () => {
+    const { host, panel } = page()
+    const modules = host.querySelector<HTMLDetailsElement>('details.modules')!
+    panel.setModules(fakeModules)
+    expect(modules.open).toBe(false)
+    modules.open = true
+    panel.setModules(fakeModules)
+    expect(modules.open).toBe(true)
+  })
 })
 
 describe('settings page', () => {
@@ -387,6 +397,7 @@ describe('settings page', () => {
     button('Modules…').click()
     expect(actions.openSection).toHaveBeenLastCalledWith('system')
     expect(scrolled).toHaveBeenCalled()
+    expect(host.querySelector<HTMLDetailsElement>('details.modules')!.open).toBe(true)
   })
 
   it('with every cloud turned off, points to Modules', () => {

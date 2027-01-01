@@ -525,8 +525,14 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   }
   const catalogs = el('div', { className: 'catalogs' })
   const moduleGroups = el('div')
-  const modules = group('Modules', el('p', { className: 'muted', textContent: "Turn off what this install doesn't need. A disabled module hides from the interface." }), moduleGroups)
-  modules.classList.add('modules')
+  // A long list, seldom needed: folded until its heading is pressed.
+  const modules = el(
+    'details',
+    { className: 'group modules' },
+    el('summary', {}, el('h3', { textContent: 'Modules' }), icon('chevron')),
+    el('p', { className: 'muted', textContent: "Turn off what this install doesn't need. A disabled module hides from the interface." }),
+    moduleGroups,
+  )
   const moduleBoxes = new Map<string, HTMLInputElement>()
   const shortcuts = el('div', { className: 'shortcuts' })
   const about = el('div', { className: 'about' })
@@ -713,9 +719,10 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     updateArrows()
   }
 
-  /** Opens System at its modules, which stand last there. */
+  /** Opens System at its modules, which stand last there, and unfolds them. */
   function openModules() {
     actions.openSection('system')
+    modules.open = true
     modules.scrollIntoView?.()
   }
 
