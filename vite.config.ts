@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { pdfjsAssets } from 'reader-core/vite-pdfjs'
 import { defineConfig } from 'vite'
 
@@ -22,4 +23,7 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
   },
+  // The page's tests only. Without this, vitest also runs those of every copy
+  // of the repo under .claude/worktrees.
+  test: { dir: 'src' },
 })
