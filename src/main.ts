@@ -915,6 +915,12 @@ function closeMoreMenu() {
   $('more-button').setAttribute('aria-expanded', 'false')
 }
 
+/** Shows the details of the open book. */
+function showOpenBookDetails() {
+  closePanels()
+  if (reading.book) library.showBookDetails(reading.fingerprint, $('topbar-book').textContent || 'Book')
+}
+
 // ---- The progress track ---------------------------------------------------------
 
 /** Dragging the knob: the book goes there when the finger or mouse lets go. */
@@ -1044,11 +1050,6 @@ $('flow-button').addEventListener('click', () => runCommand('toggleFlow'))
 $('bookmark-button').addEventListener('click', () => runCommand('bookmark'))
 $('fullscreen-button').addEventListener('click', () => runCommand('fullscreen'))
 $('more-button').addEventListener('click', toggleMoreMenu)
-/** Shows the details of the open book. */
-function showOpenBookDetails() {
-  closePanels()
-  if (reading.book) library.showBookDetails(reading.fingerprint, $('topbar-book').textContent || 'Book')
-}
 $('book-details-button').addEventListener('click', showOpenBookDetails)
 // A chosen item closes the menu (its own handler above does the work).
 $('more-menu').addEventListener('click', e => {

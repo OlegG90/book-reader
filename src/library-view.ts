@@ -549,7 +549,9 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     const repair = repairable ? [{ label: 'Repair EPUB…', action: () => void repairBook(book) }] : []
     const correctable = deps.hasTools() && book.corrections > 0 && !book.disabled
     const correct = correctable ? [{ label: 'Apply corrections…', detail: String(book.corrections), action: () => void correctBook(book) }] : []
-    return [...openChoices(book), ...replace, ...repair, ...correct, ...bulkChoices(page, key, book.fingerprint, book.title, statusOf(book) !== 'finished')]
+    // On Continue reading it also takes a book read to its end off the list.
+    const unfinished = page === 'recent' || statusOf(book) !== 'finished'
+    return [...openChoices(book), ...replace, ...repair, ...correct, ...bulkChoices(page, key, book.fingerprint, book.title, unfinished)]
   }
 
   /**
@@ -894,7 +896,8 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     })
     if (clouds === null) return
     endSelection()
-    $('library-books').setAttribute('aria-busy', 'true')
+    const grids = document.querySelectorAll('.book-grid')
+    for (const grid of grids) grid.setAttribute('aria-busy', 'true')
     try {
       const [from, to, old, bookmarks, corrections] = await Promise.all([
         invoke<ArrayBuffer>('read_library_book', { key: book.key }),
@@ -909,7 +912,7 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
     } catch (e) {
       deps.showError(`Can't replace “${book.title}”`, e)
     } finally {
-      $('library-books').removeAttribute('aria-busy')
+      for (const grid of grids) grid.removeAttribute('aria-busy')
     }
   }
 

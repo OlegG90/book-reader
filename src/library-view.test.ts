@@ -6,6 +6,9 @@ import type { Settings } from './settings'
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn(async (): Promise<unknown> => undefined) }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock, addPluginListener: vi.fn() }))
 
+/** A new book of the library. */
+const BOOK = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], catalogName: null, authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, corrections: 0, disabled: false }
+
 function setup(view: View | null, catalogsBack = false, seriesBack = false, hasBook = false, hasTools = false, create = createLibraryView) {
   // As on the library screen, where the settings sit in the content.
   document.body.innerHTML = '<div id="settings" class="embedded"></div><div id="cloud-offer" hidden><span id="cloud-offer-text"></span><span id="cloud-offer-buttons"><button id="cloud-download">Download</button><button id="cloud-later">Not now</button></span></div><section id="book-details" hidden><h2 id="book-details-title"></h2><dl id="book-details-rows"></dl><p id="book-details-annotation"></p><p class="book-details-actions"><button id="book-details-close">Close</button></p></section>' +
@@ -91,8 +94,7 @@ describe('selection', () => {
 
   it('chooses the cards with a click while it lasts', () => {
     const { library } = setup('books')
-    const book = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], catalogName: null, authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, corrections: 0, disabled: false }
-    const card = library.bookCard(book, 'books')
+    const card = library.bookCard(BOOK, 'books')
     document.getElementById('library-books')!.append(card)
     document.getElementById('library-select')!.click()
     card.querySelector('button')!.click()
@@ -106,7 +108,7 @@ describe('selection', () => {
 })
 
 describe('a book on the phone', () => {
-  const book = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], catalogName: null, authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: 0.4, added: 0, hasCover: false, repaired: false, corrections: 0, disabled: false }
+  const book = { ...BOOK, fraction: 0.4 }
   const menu = () => [...document.querySelectorAll('.popup-menu button')].map(b => b.textContent)
 
   /** The library as the phone has it. */
@@ -160,6 +162,18 @@ describe('a book on the phone', () => {
     expect(document.getElementById('selection-count')!.textContent).toBe('2 selected')
   })
 
+  it('can take a book read to its end off Continue reading', async () => {
+    const library = await phone()
+    const offers = (page: 'books' | 'recent') => {
+      const card = library.bookCard({ ...book, fraction: 0.985 }, page)
+      document.body.append(card)
+      hold(card)
+      return menu().includes('Mark as finished')
+    }
+    expect(offers('recent')).toBe(true)
+    expect(offers('books')).toBe(false)
+  })
+
   it('has no Select where books are not chosen together', async () => {
     const library = await phone()
     const card = library.bookCard(book)
@@ -173,14 +187,13 @@ describe('the menu of a book', () => {
   it('asks where to start a book being read, on the desktop', () => {
     const { library } = setup('books')
     invokeMock.mockClear()
-    library.bookCard({ key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], catalogName: null, authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: 0.4, added: 0, hasCover: false, repaired: false, corrections: 0, disabled: false }).querySelector('button')!.click()
+    library.bookCard({ ...BOOK, fraction: 0.4 }).querySelector('button')!.click()
     expect(invokeMock).not.toHaveBeenCalled()
     expect(document.querySelectorAll('.popup-menu button')).toHaveLength(3)
   })
 
   it('offers the tools that fit the book, while they are on', () => {
-    const epub = { key: 'a.epub', fingerprint: 'fp-a', title: 'A', authors: [], catalogName: null, authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: false, corrections: 0, disabled: false }
-    const offered = (book: typeof epub, hasTools = true, item = 'Repair EPUB…') => {
+    const offered = (book: typeof BOOK, hasTools = true, item = 'Repair EPUB…') => {
       const { library } = setup('books', false, false, false, hasTools)
       const card = library.bookCard(book)
       document.body.append(card)
@@ -189,17 +202,17 @@ describe('the menu of a book', () => {
       expect(labels).toContain('Open')
       return labels.includes(item)
     }
-    expect(offered(epub)).toBe(true)
-    expect(offered(epub, false)).toBe(false)
-    expect(offered({ ...epub, repaired: true })).toBe(false)
-    expect(offered({ ...epub, format: 'FB2' })).toBe(false)
-    expect(offered({ ...epub, disabled: true })).toBe(false)
+    expect(offered(BOOK)).toBe(true)
+    expect(offered(BOOK, false)).toBe(false)
+    expect(offered({ ...BOOK, repaired: true })).toBe(false)
+    expect(offered({ ...BOOK, format: 'FB2' })).toBe(false)
+    expect(offered({ ...BOOK, disabled: true })).toBe(false)
     // The corrections, for a book that has some; also a repaired one, or an FB2.
     const apply = 'Apply corrections…3'
-    expect(offered({ ...epub, corrections: 3 }, true, apply)).toBe(true)
-    expect(offered({ ...epub, corrections: 3, repaired: true, format: 'FB2' }, true, apply)).toBe(true)
-    expect(offered({ ...epub, corrections: 3 }, false, apply)).toBe(false)
-    expect(offered(epub, true, 'Apply corrections…0')).toBe(false)
+    expect(offered({ ...BOOK, corrections: 3 }, true, apply)).toBe(true)
+    expect(offered({ ...BOOK, corrections: 3, repaired: true, format: 'FB2' }, true, apply)).toBe(true)
+    expect(offered({ ...BOOK, corrections: 3 }, false, apply)).toBe(false)
+    expect(offered(BOOK, true, 'Apply corrections…0')).toBe(false)
   })
 })
 
@@ -216,11 +229,10 @@ describe('cloudMark', () => {
 describe('bookCard', () => {
   it('has the marks on the cover, and before the format for the list', () => {
     const { library } = setup('books')
-    const book = { key: 'a.epub', fingerprint: 'f', title: 'A', authors: [], catalogName: null, authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: true, corrections: 0, disabled: false }
     const marks = (card: HTMLElement, place: string) => card.querySelectorAll(`${place} .card-mark`).length
-    const fixed = library.bookCard(book)
+    const fixed = library.bookCard({ ...BOOK, repaired: true })
     expect([marks(fixed, '.cover-marks'), marks(fixed, '.meta')]).toEqual([1, 1])
-    const plain = library.bookCard({ ...book, repaired: false })
+    const plain = library.bookCard(BOOK)
     expect([marks(plain, '.cover-marks'), marks(plain, '.meta')]).toEqual([0, 0])
   })
 })
