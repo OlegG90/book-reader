@@ -1084,7 +1084,7 @@ button.link:hover {
 
 #phone-actions {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   margin-top: 6px;
 }
 
