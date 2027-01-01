@@ -1705,6 +1705,22 @@ body:has(#topbar.shown) :is(#brightness-level, #notice) {
   color: var(--muted);
 }
 
+#settings .modules p {
+  margin: var(--space-1) 0 0;
+  font-size: 13px;
+}
+
+/* Sync's Modules… scrolls here: the phone's header stays over the page's top */
+.android #settings.embedded .modules {
+  scroll-margin-top: calc(52px + var(--safe-top));
+}
+
+#settings .modules h4 {
+  margin: var(--space-3) 0 0 var(--space-4);
+  font-size: 13px;
+  color: var(--muted);
+}
+
 /* Grouped rows sit one step in, so they read as belonging to their heading. */
 #settings .section .group .row {
   margin-left: var(--space-4);
@@ -1756,8 +1772,9 @@ body:has(#topbar.shown) :is(#brightness-level, #notice) {
   overflow-wrap: anywhere;
 }
 
-/* The phone's header already names the page. */
+/* The phone's header already names the page (over a book, the settings' tabs do). */
 .android #removed-view h2,
+.android #settings .section h2,
 .android #recent-title {
   display: none;
 }
@@ -2134,6 +2151,49 @@ body.library-mode #topbar {
   gap: 18px 12px;
 }
 
+/* Continue reading's first book, the one read last, takes a line of its own:
+   a bigger cover, and what the book is beside it */
+.android #recent:not(.list) > li:first-child {
+  grid-column: 1 / -1;
+}
+
+.android #recent:not(.list) > li:first-child button {
+  display: grid;
+  grid-template-columns: min(40%, 180px) minmax(0, 1fr);
+  grid-template-rows: 1fr auto 1fr;
+  gap: 4px 16px;
+}
+
+.android #recent:not(.list) > li:first-child .cover-box {
+  grid-row: 1 / -1;
+  align-self: start;
+}
+
+.android #recent:not(.list) > li:first-child :is(.title, .author, .meta) {
+  grid-column: 2;
+}
+
+.android #recent:not(.list) > li:first-child .title {
+  -webkit-line-clamp: 4;
+  align-self: end;
+  font-size: 20px;
+}
+
+/* The check of a chosen book stands in the corner beside the title */
+.android #recent.selecting:not(.list) > li:first-child .title {
+  padding-inline-end: 28px;
+}
+
+.android #recent:not(.list) > li:first-child .author {
+  grid-row: 2;
+  font-size: 15px;
+}
+
+.android #recent:not(.list) > li:first-child .meta {
+  grid-row: 3;
+  font-size: 14px;
+}
+
 /* The library bar's menu buttons: the status with its count, the sort, covers / list */
 .library-tools {
   display: flex;
@@ -2169,6 +2229,8 @@ body.library-mode #topbar {
 
 .page-head .layout-switch {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   margin-inline-start: auto;
   padding: 5px 10px;
   border: 1px solid var(--line);

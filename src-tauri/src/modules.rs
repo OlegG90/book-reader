@@ -1,4 +1,4 @@
-//! The optional in-tree modules: everything Settings › Modules can turn off.
+//! The optional in-tree modules: everything Settings › System › Modules can turn off.
 //!
 //! Layer 0 (the core) is never modular: book identity and fingerprints,
 //! positions and bookmarks, the library scan and cache, the naming template,
@@ -20,7 +20,7 @@ pub enum ModuleKind {
     Capability,
 }
 
-/// One layer-1 module as the Settings › Modules section shows it.
+/// One layer-1 module as Settings › System › Modules shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Module {
@@ -258,7 +258,7 @@ pub fn check_turning_off(next: &BTreeSet<String>) -> Result<(), String> {
 
 /// The sentence a refused action reports when its module is turned off.
 pub fn off_message(label: &str) -> String {
-    format!("{label} is turned off in Settings > Modules")
+    format!("{label} is turned off in Settings > System > Modules")
 }
 
 /// Refuses with the Modules sentence when the module is turned off.
@@ -348,7 +348,7 @@ mod tests {
         let on = state_with(Map::new());
         assert_eq!(require(&on, id::CATALOGS), Ok(()));
         let off = state_with(disabled(&[id::CATALOGS]));
-        assert_eq!(require(&off, id::CATALOGS), Err("Catalogs is turned off in Settings > Modules".into()));
+        assert_eq!(require(&off, id::CATALOGS), Err("Catalogs is turned off in Settings > System > Modules".into()));
     }
 
     #[test]
@@ -363,7 +363,7 @@ mod tests {
             (id::GOOGLE_DRIVE, "Google Drive"),
         ] {
             let off = state_with(disabled(&[id]));
-            assert_eq!(require(&off, id), Err(format!("{label} is turned off in Settings > Modules")));
+            assert_eq!(require(&off, id), Err(format!("{label} is turned off in Settings > System > Modules")));
         }
     }
 

@@ -4,7 +4,7 @@ import { MODULE } from './modules'
 
 /** Everything the settings edit. */
 export interface PanelValues extends Appearance {
-  /** Layer-1 module ids turned off in Settings › Modules (backend-owned). */
+  /** Layer-1 module ids turned off in Settings › System › Modules (backend-owned). */
   disabledModules: string[]
   savePositions: boolean
   /** Offer to copy or move books opened from outside the library into it. */
@@ -116,7 +116,7 @@ export interface QuietDevice {
 
 /** Buttons in the settings page that act instead of changing a value. */
 export interface PanelActions {
-  /** Turns a layer-1 module off (or back on) in Settings › Modules. */
+  /** Turns a layer-1 module off (or back on) in Settings › System › Modules. */
   toggleModule(id: string, off: boolean): void
   /** Connects a cloud (positions, corrections and books sync through it, beside the others). */
   connectCloud(provider: CloudProviderId): void
@@ -361,18 +361,17 @@ function checkRow(label: string, hint: string, box: HTMLInputElement) {
   return el('label', { className: 'row' }, ...rowParts(label, hint, [box]))
 }
 
-/** A titled group of settings rows, as in Modules (kind), Sync (Clouds) and System (Library, History). */
+/** A titled group of settings rows, as in Sync (Clouds) and System (Library, History). */
 function group(title: string, ...rows: HTMLElement[]) {
   return el('div', { className: 'group' }, el('h3', { textContent: title }), ...rows)
 }
 
 const SECTIONS = [
   { id: 'reading', title: 'Reading' },
-  { id: 'catalogs', title: 'Catalogs' },
+  { id: 'catalogs', title: 'Catalog servers' },
   { id: 'sync', title: 'Sync' },
   { id: 'system', title: 'System' },
   { id: 'shortcuts', title: 'Shortcuts', desktopOnly: true },
-  { id: 'modules', title: 'Modules' },
   { id: 'about', title: 'About' },
 ] as const
 
@@ -400,9 +399,9 @@ function syncStatusLine(progressOn: boolean, catalogsOn: boolean, cloudsOn: bool
 
 /**
  * The settings page: a back button, the sections' names on the left as tabs,
- * and one section at a time (Reading with the appearance, Catalogs, Sync with
- * the clouds and KOSync, System with the library folder, Shortcuts, Modules,
- * About). Every change goes to `onChange` with just the changed values;
+ * and one section at a time (Reading with the appearance, Catalog servers, Sync
+ * with the clouds and KOSync, System with the library folder and the modules,
+ * Shortcuts, About). Every change goes to `onChange` with just the changed values;
  * button presses go to `actions`. `catalogs`, `shortcuts` and `about` are
  * the hosts the app fills in (the sources panel, the key list, the version).
  */
@@ -444,10 +443,10 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   // A phone, where networks can be metered: the only place the Wi-Fi rule means something.
   let onPhone = false
   const syncStatusText = el('span')
-  const syncModulesButton = el('button', { type: 'button', className: 'link', textContent: 'Modules…', onclick: () => actions.openSection('modules') })
+  const syncModulesButton = el('button', { type: 'button', className: 'link', textContent: 'Modules…', onclick: openModules })
   const syncStatus = el('p', { className: 'muted sync-status' }, syncStatusText, ' ', syncModulesButton)
   const kosyncHint = el('span', { className: 'hint' })
-  const kosyncRow = row('KOSync', kosyncHint, el('button', { type: 'button', textContent: 'Catalogs…', onclick: () => actions.openSection('catalogs') }))
+  const kosyncRow = row('KOSync', kosyncHint, el('button', { type: 'button', textContent: 'Catalog servers…', onclick: () => actions.openSection('catalogs') }))
   /** Shows what syncs and through what. Each cloud's row shows its state:
   connected (with its last failure, or what it carries), waiting for the
   browser, off, or ready to connect. A cloud whose module is off, or that has
@@ -512,8 +511,8 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     const kosync = progressOn && catalogsOn
     kosyncRow.hidden = !kosync
     kosyncHint.textContent = syncSources.length
-      ? `Reading positions sync through ${listText(syncSources)}, marked "sync" in Catalogs.`
-      : 'No catalog is marked "sync" in Catalogs.'
+      ? `Reading positions sync through ${listText(syncSources)}, marked "sync" in Catalog servers.`
+      : 'No catalog is marked "sync" in Catalog servers.'
     if (kosync) through.push(...syncSources)
     // Book files travel through the clouds, and only with progress sync.
     booksWifiRow.hidden = !(onPhone && cloudsOn && progressOn)
@@ -525,7 +524,14 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     setSectionVisible('sync', kosync || cloudShown)
   }
   const catalogs = el('div', { className: 'catalogs' })
-  const modules = el('div', { className: 'modules' })
+  const modules = el('div')
+  const modulesPart = el(
+    'div',
+    { className: 'modules' },
+    el('h3', { textContent: 'Modules' }),
+    el('p', { className: 'muted', textContent: "Turn off what this install doesn't need. A disabled module hides from the interface." }),
+    modules,
+  )
   const moduleBoxes = new Map<string, HTMLInputElement>()
   const shortcuts = el('div', { className: 'shortcuts' })
   const about = el('div', { className: 'about' })
@@ -595,7 +601,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
     for (const [kind, title] of groups) {
       const items = list.filter(m => m.kind === kind)
       if (!items.length) continue
-      const group = el('div', { className: 'group' }, el('h3', { textContent: title }))
+      const group = el('div', { className: 'group' }, el('h4', { textContent: title }))
       for (const item of items) {
         const box = el('input', { type: 'checkbox' })
         box.checked = item.enabled
@@ -618,16 +624,13 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
       swipePanelsRow,
     ],
     catalogs: [catalogs],
-    modules: [
-      el('p', { className: 'muted', textContent: "Turn off what this install doesn't need. A disabled module hides from the interface." }),
-      modules,
-    ],
     sync: [syncStatus, group('Clouds', ...cloudRows.flatMap(c => (c.provider.setup === 'form' ? [c.row, webdavForm.form] : [c.row]))), kosyncRow, booksWifiRow, devicesRow],
     system: [
       group('Library', libraryRow, offerRow, trayRow),
       group('History', continueRow, clearRow),
       fileTypesRow,
       interfaceRow,
+      modulesPart,
     ],
     shortcuts: [shortcuts],
     about: [
@@ -638,7 +641,7 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   }
 
   const sections = SECTIONS.map(({ id, title }) =>
-    el('section', { id: `settings-${id}`, className: 'section' }, el('h2', { textContent: title }), ...content[id]),
+    el('section', { id: `settings-${id}`, className: 'section', ariaLabel: title }, el('h2', { textContent: title }), ...content[id]),
   )
   const nav = SECTIONS.map(({ id, title, ...rest }) =>
     el('button', {
@@ -705,14 +708,20 @@ export function createSettingsPage(host: HTMLElement, initial: PanelValues, onCh
   }
 
   /** Hides a section's tab (a disabled module takes its interface away), or
-  shows it again, and tells the app. Hiding the section on screen moves to Modules. */
+  shows it again, and tells the app. Hiding the section on screen moves to System, which has the modules. */
   function setSectionVisible(id: SettingsSection, visible: boolean) {
     const tab = nav[tabIndex(id)]
     if (tab.hidden === !visible) return
     tab.hidden = !visible
     actions.sectionShown(id, visible)
-    if (!visible && tab.getAttribute('aria-selected') === 'true') actions.openSection('modules')
+    if (!visible && tab.getAttribute('aria-selected') === 'true') actions.openSection('system')
     updateArrows()
+  }
+
+  /** Opens System at its modules, which stand last there. */
+  function openModules() {
+    actions.openSection('system')
+    modulesPart.scrollIntoView?.()
   }
 
   /** Shows one section (a tab) and marks it in the list. */

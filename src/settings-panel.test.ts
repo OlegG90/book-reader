@@ -228,7 +228,7 @@ describe('section strip arrows', () => {
 describe('modules section', () => {
   it('renders the backend modules grouped by kind', () => {
     const { host, panel } = page()
-    panel.showSection('modules')
+    panel.showSection('system')
     panel.setModules(fakeModules)
     // Group titles are the page's chrome; module names come from the backend.
     expect(host.textContent).toContain('Formats')
@@ -267,12 +267,9 @@ describe('modules section', () => {
     expect(moduleBox(host, 'X-Fb2').checked).toBe(true)
   })
 
-  it('is a tab of its own', () => {
-    const { host, panel, button } = page()
-    panel.showSection('modules')
-    const shown = [...host.querySelectorAll<HTMLElement>('.section')].filter(s => !s.hidden).map(s => s.id)
-    expect(shown).toEqual(['settings-modules'])
-    expect(button('Modules').getAttribute('aria-selected')).toBe('true')
+  it('is the last part of System', () => {
+    const { host } = page()
+    expect(host.querySelector('#settings-system')?.lastElementChild?.querySelector('h3')?.textContent).toBe('Modules')
   })
 })
 
@@ -352,9 +349,9 @@ describe('settings page', () => {
     expect(rowsOf('History')).toEqual(['Continue reading', 'History'])
   })
 
-  it('orders the tabs Reading, Catalogs, Sync, System, Shortcuts, Modules, About', () => {
+  it('orders the tabs Reading, Catalog servers, Sync, System, Shortcuts, About', () => {
     const { host } = page()
-    expect([...host.querySelectorAll('[role="tab"]')].map(t => t.textContent)).toEqual(['Reading', 'Catalogs', 'Sync', 'System', 'Shortcuts', 'Modules', 'About'])
+    expect([...host.querySelectorAll('[role="tab"]')].map(t => t.textContent)).toEqual(['Reading', 'Catalog servers', 'Sync', 'System', 'Shortcuts', 'About'])
   })
 
   it('has its own Sync tab: the clouds, KOSync, the Wi-Fi rule and old devices', () => {
@@ -372,21 +369,24 @@ describe('settings page', () => {
   it('says what syncs and through what', () => {
     const { host, panel } = page()
     expect(syncStatus(host)).toBe('Nothing syncs yet: connect a cloud, or mark a catalog "sync".')
-    expect(rowByLabel(host, 'KOSync').hint).toBe('No catalog is marked "sync" in Catalogs.')
+    expect(rowByLabel(host, 'KOSync').hint).toBe('No catalog is marked "sync" in Catalog servers.')
     panel.setSyncSources(['Calibre'])
     panel.setClouds([{ id: 'dropbox', connected: true, lastError: null }, { id: 'google', connected: true, lastError: null }])
     expect(syncStatus(host)).toBe('Syncs through Dropbox, Google Drive and Calibre.')
-    expect(rowByLabel(host, 'KOSync').hint).toBe('Reading positions sync through Calibre, marked "sync" in Catalogs.')
+    expect(rowByLabel(host, 'KOSync').hint).toBe('Reading positions sync through Calibre, marked "sync" in Catalog servers.')
     expect(host.querySelector<HTMLElement>('.sync-status button')?.hidden).toBe(true)
   })
 
-  it('sends Catalogs… and Modules… through the navigation', () => {
-    const { panel, actions, button } = page()
-    button('Catalogs…').click()
+  it('sends Catalog servers… and Modules… through the navigation, Modules… to its place in System', () => {
+    const { host, panel, actions, button } = page()
+    button('Catalog servers…').click()
     expect(actions.openSection).toHaveBeenCalledWith('catalogs')
     panel.show({ ...initial, disabledModules: ['capability:progress-sync'] })
+    const scrolled = vi.fn()
+    host.querySelector('.modules')!.scrollIntoView = scrolled
     button('Modules…').click()
-    expect(actions.openSection).toHaveBeenCalledWith('modules')
+    expect(actions.openSection).toHaveBeenLastCalledWith('system')
+    expect(scrolled).toHaveBeenCalled()
   })
 
   it('with every cloud turned off, points to Modules', () => {
@@ -432,13 +432,13 @@ describe('settings page', () => {
     expect(syncTab(host)?.hidden).toBe(false)
   })
 
-  it('hides the Sync tab with nothing left to show, moving to Modules if it was open', () => {
+  it('hides the Sync tab with nothing left to show, moving to System if it was open', () => {
     const { host, panel, actions } = page()
     panel.showSection('sync')
     panel.show({ ...initial, disabledModules: ['capability:progress-sync', 'capability:catalogs'] })
     expect(syncTab(host)?.hidden).toBe(true)
     expect(actions.sectionShown).toHaveBeenCalledWith('sync', false)
-    expect(actions.openSection).toHaveBeenCalledWith('modules')
+    expect(actions.openSection).toHaveBeenCalledWith('system')
     panel.show(initial)
     expect(syncTab(host)?.hidden).toBe(false)
     expect(actions.sectionShown).toHaveBeenLastCalledWith('sync', true)
@@ -583,9 +583,9 @@ describe('settings page', () => {
   it('hides a section tab', () => {
     const { button, panel } = page()
     panel.setSectionVisible('catalogs', false)
-    expect(button('Catalogs').hidden).toBe(true)
+    expect(button('Catalog servers').hidden).toBe(true)
     panel.setSectionVisible('catalogs', true)
-    expect(button('Catalogs').hidden).toBe(false)
+    expect(button('Catalog servers').hidden).toBe(false)
   })
 
   it('shows one section at a time, as tabs', () => {
@@ -594,10 +594,10 @@ describe('settings page', () => {
     expect(shown()).toEqual(['settings-reading'])
     panel.showSection('catalogs')
     expect(shown()).toEqual(['settings-catalogs'])
-    expect(button('Catalogs').getAttribute('aria-selected')).toBe('true')
+    expect(button('Catalog servers').getAttribute('aria-selected')).toBe('true')
     button('System').click()
     expect(shown()).toEqual(['settings-system'])
-    expect(button('Catalogs').getAttribute('aria-selected')).toBe('false')
+    expect(button('Catalog servers').getAttribute('aria-selected')).toBe('false')
   })
 
   it('sets how many books Continue reading shows', () => {

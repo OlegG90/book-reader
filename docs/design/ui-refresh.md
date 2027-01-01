@@ -47,6 +47,8 @@ On the phone (1.2027) the reading bottom bar has Contents / Appearance / Details
 
 On the phone (1.2027) the catalog's download is an icon button without the format, which the book's line names, with Read beside it for a book the library holds (finding 10), so the titles have room.
 
+The settings (1.2027): the servers' section is Catalog servers, so the pane names Catalogs once, and Modules is the last part of System instead of a section of its own. On the phone a section's name is only in the header. Continue reading with covers gives the last book a wide card there, which replaces the "1 on phone" cards of finding 4; the rest stay three across.
+
 ## Screens
 **D1 Library (1280×800).** Header row: padding 14/48 px, hairline bottom; brand (Cormorant 22/600), tabs (14 px; active = accent text + 1 px accent underline), search 300 px, "Open file…" (outlined), settings icon button 36 px. Content padding 32/48 px, gaps 28 px. Grid: 6 columns, gap 28×24.
 **D2 Reader + Aa.** Topbar padding 10/16. Text column 640 px centred, 19 px / 1.5, justified. Bottom row grid `260px 1fr 260px`, 13 px tabular figures. Popover 340 px, top 58 px, right 16 px, padding 20, gap 18, radius 7, shadow-lg.
