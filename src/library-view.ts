@@ -569,20 +569,24 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
         },
         oncontextmenu: (e: MouseEvent) => showCardMenu(e, page, book.key, card.menu),
       },
-      coverWithProgress(book.title, book.hasCover ? book.key : null, book.fraction),
+      coverWithProgress(book.title, book.hasCover ? book.key : null, book.fraction, bookMarks(book)),
       el('span', { className: 'title', textContent: book.title }),
       el('span', { className: 'author', textContent: book.authors.join(', ') }),
       seriesLine(book),
       el(
         'span',
         { className: 'meta' },
-        cloudMark(cloudStates[book.fingerprint]),
-        fixedMark(book.repaired),
+        ...bookMarks(book),
         [book.format, book.disabled ? 'turned off' : progress].filter(Boolean).join(' · '),
       ),
     )
     onLongPress(button, at => (page ? chooseByPress(page, book.key) : showMenu(at, card.menu)))
     return cardItem(button, book.key)
+  }
+
+  /** What a book's card tells by icons: on the cover, and in the list, which has no covers, before the format. */
+  function bookMarks(book: LibraryBook) {
+    return [cloudMark(cloudStates[book.fingerprint]), fixedMark(book.repaired)].filter(mark => mark !== '')
   }
 
   /** A card's place in its list (by its key), with the check that shows while books are chosen. */
@@ -782,12 +786,12 @@ export function createLibraryView(deps: LibraryDeps): LibraryView {
   }
 
   /** A book's cover (or its title on a plain tile), with how far it is read as a line under it. */
-  function coverWithProgress(title: string, coverKey: string | null, fraction: number | null) {
+  function coverWithProgress(title: string, coverKey: string | null, fraction: number | null, marks: (HTMLElement | string)[] = []) {
     const cover = el('div', { className: 'cover' }, el('span', { textContent: title }))
     if (coverKey) loadCover(cover, coverKey)
     const line = el('span', { className: 'read-line' })
     if (fraction) line.append(el('span', { style: `width: ${Math.max(2, Math.round(fraction * 100))}%` }))
-    return el('div', { className: 'cover-box' }, cover, line)
+    return el('div', { className: 'cover-box' }, cover, el('span', { className: 'cover-marks' }, ...marks), line)
   }
 
   /**

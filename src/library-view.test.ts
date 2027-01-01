@@ -138,6 +138,18 @@ describe('cloudMark', () => {
   })
 })
 
+describe('bookCard', () => {
+  it('has the marks on the cover, and before the format for the list', () => {
+    const { library } = setup('books')
+    const book = { key: 'a.epub', fingerprint: 'f', title: 'A', authors: [], catalogName: null, authorSort: '', series: null, seriesIndex: null, format: 'EPUB', fraction: null, added: 0, hasCover: false, repaired: true, corrections: 0, disabled: false }
+    const marks = (card: HTMLElement, place: string) => card.querySelectorAll(`${place} .card-mark`).length
+    const fixed = library.bookCard(book)
+    expect([marks(fixed, '.cover-marks'), marks(fixed, '.meta')]).toEqual([1, 1])
+    const plain = library.bookCard({ ...book, repaired: false })
+    expect([marks(plain, '.cover-marks'), marks(plain, '.meta')]).toEqual([0, 0])
+  })
+})
+
 describe('fixedMark', () => {
   it('marks only a repaired copy', () => {
     expect(fixedMark(false)).toBe('')

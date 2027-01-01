@@ -191,10 +191,6 @@ input[type='range'] {
   :is(#appearance, #settings) .check {
     min-height: var(--control-min);
   }
-
-  :is(#appearance, #settings) .stepper button {
-    min-width: var(--control-min);
-  }
 }
 
 /* The window without a book: the library or the first-run setup (also shows errors) */
@@ -560,8 +556,39 @@ body.library-mode .reader-only {
   height: 12px;
 }
 
-.book-grid .meta .cloud-mark.nofit {
+.book-grid .cloud-mark.nofit {
   color: var(--danger);
+}
+
+/* With covers, the marks are on the cover instead: each on a plate of its own,
+   so it shows on any picture, in the corner the check of a chosen book leaves free */
+.book-grid:not(.list) .meta .card-mark {
+  display: none;
+}
+
+.book-grid .cover-marks {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: flex;
+  gap: 4px;
+}
+
+.book-grid .cover-marks .card-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.book-grid .cover-marks .icon {
+  width: 14px;
+  height: 14px;
 }
 
 /* The series name gives way to its number */
@@ -1503,7 +1530,7 @@ body:has(#topbar.shown) :is(#brightness-level, #notice) {
 :is(#appearance, #settings) .stepper button {
   border: 0;
   border-radius: 0;
-  min-width: 36px;
+  min-width: max(36px, var(--control-min));
 }
 
 :is(#appearance, #settings) .stepper output {
@@ -2007,6 +2034,7 @@ body.library-mode #topbar {
 
 /* How far a book is read: a hairline under its cover */
 .book-grid .cover-box {
+  position: relative;
   display: grid;
   gap: 6px;
 }
